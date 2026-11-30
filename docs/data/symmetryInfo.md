@@ -43,9 +43,31 @@ Elements are shown on every face and edge of the cell they meet (an axis on a ce
 on all four edges). The list below the toggles names each distinct element once — for example
 `2₁ ∥ [001] at x=¼, y=0`, `m ⊥ [010] at y=¼`, `-1 at (0, 0, 0)` — with the number of copies in the
 cell. Hover an entry to pick its element out in the 3D view (the rest fade), click it to keep it
-picked; the tooltip lists the symmetry operations it carries. The chips above each list show or
-hide one kind of element; a busy cell (a cubic group has over a hundred axes) starts with its
-screw axes, general glides and `-4` points hidden, and says so.
+picked; the tooltip says what the symbol means, gives a glide's vector and lists the symmetry
+operations the element carries. The chips above each list show or hide one kind of element; a busy
+cell (a cubic group has over a hundred axes) starts with its screw axes, general glides and `-4`
+points hidden, and says so.
+
+**What the symbols mean** (above the list, open the first time; it stays as you leave it) lists the
+symbols of the group in the families you have on, each drawn as in the 3D view, with one line on
+what it does — for example `2₁`: twofold screw axis, turn 180° and move ½ along the axis; `c`:
+glide plane, mirror and then move ½c; `-4`: fourfold rotoinversion, turn 90° and then invert
+through the point. It also says once how to read a screw symbol: nₘ turns by 360°/n and moves m/n
+of the lattice repeat, with n/gcd(n, m) barbs sweeping in the screw's sense and the digit m beside
+it. The chips and list entries show the same words as tooltips.
+
+**Picking elements.** Each list entry has a box to tick it. **Show only checked** then draws only
+the ticked entries — every copy of each in the cell — and hides the rest; **Show all** draws
+everything again, and **Clear** unticks them all. The family switches and the chips still apply on
+top. Ticks survive switching families and chips, carry over to a new tolerance where the same
+element is still there, and go when you switch structure.
+
+**Legend in images and videos** (off until you switch it on; remembered) puts a small legend of the
+symbols drawn — glyph, symbol and a few words, headed by the space group — on the 3D view. Drag it
+where it should sit; PNG and SVG exports (as editable shapes and text in an SVG) and videos draw it
+there, like the composition legend. It lists only what is drawn, so switching a family, a chip or
+Show only checked changes it, and with nothing drawn it is gone. Drag it off the view to remove it
+(the option switches off with it).
 
 Like the asymmetric unit, the elements are drawn in the **conventional cell**: that is the cell
 the glide letters and axis directions are named in, and a primitive cell of a centred lattice
@@ -54,7 +76,8 @@ family on first symmetrises it — the same transformation as **Conv. Cell**, ad
 `sym_conv_` structure in the Files list — and draws the elements on that. They belong to the
 structure and tolerance they were found for: switching structure or changing the cell removes
 them (the Wyckoff editor's symmetry-preserving strain is followed), and a new tolerance
-recomputes them, keeping the families and the symbols you switched on or off. Moving atoms
+recomputes them, keeping the families, the symbols you switched on or off and the entries you
+ticked — also when the new tolerance means a new group and so a newly symmetrised cell. Moving atoms
 without changing the cell does not update them yet (the asymmetric unit behaves the same); a new
 tolerance recomputes them for the atoms as they are. A structure with no symmetry besides the identity (P1) has nothing
 to draw, and the card says so. The vector SVG export includes the elements as editable shapes;

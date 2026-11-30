@@ -434,3 +434,195 @@
 .sym-el-row.is-hidden .sym-el-locus {
   color: var(--fg-50);
 }
+
+/* Entries carry a box to tick them ("Show only checked"); the entry button
+   takes the rest of the line. */
+.sym-el-item {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-1);
+}
+
+.sym-el-item .sym-el-row {
+  flex: 1;
+  min-width: 0;
+  width: auto;
+}
+
+.sym-el-pick {
+  flex: none;
+  width: 13px;
+  height: 13px;
+  margin: 0 0 0 var(--sp-1);
+  accent-color: var(--accent-fg, var(--info-bright));
+  cursor: pointer;
+}
+
+/* Show all | Show only checked, the count and Clear. */
+.sym-el-pickbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+  margin: var(--sp-1) 0 var(--sp-2);
+  font-size: var(--fs-sm);
+}
+
+.sym-el-seg {
+  display: inline-flex;
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius-9);
+  overflow: hidden;
+}
+
+.sym-el-seg-btn {
+  padding: 1px var(--sp-2);
+  border: 0;
+  background: transparent;
+  color: var(--fg-75);
+  font: inherit;
+  font-size: var(--fs-sm);
+  cursor: pointer;
+}
+
+.sym-el-seg-btn + .sym-el-seg-btn {
+  border-left: 1px solid var(--line-2);
+}
+
+.sym-el-seg-btn[aria-pressed="true"] {
+  background: var(--accent-color);
+  color: var(--fg-1);
+}
+
+.sym-el-seg-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.sym-el-pickcount {
+  color: var(--fg-50);
+}
+
+.sym-el-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent-fg);
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+/* The symbols' glyphs, in the key and the legend: the scene's own shapes
+   (render/symmetrySymbols.js), painted from the tokens ThemeManager mirrors
+   into three.js, so key, legend and picture agree in every palette. */
+.sym-glyph {
+  flex: none;
+  overflow: visible;
+}
+
+.sym-glyph-mirror { fill: var(--symel-mirror-color); }
+.sym-glyph-glide { fill: var(--symel-glide-color); }
+.sym-glyph-axis { fill: var(--symel-axis-color); }
+.sym-glyph-inversion { fill: var(--symel-inversion-color); }
+
+/* "What the symbols mean": collapsible, one line per symbol in the group. */
+.sym-el-key {
+  width: 100%;
+  margin: 0 0 var(--sp-2);
+  padding: var(--sp-1) var(--sp-2);
+  border: 1px solid var(--line-1);
+  border-radius: var(--radius-4);
+}
+
+.sym-el-key > summary {
+  color: var(--fg-85);
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-bold);
+  cursor: pointer;
+}
+
+.sym-el-key-list {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin: var(--sp-2) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.sym-el-key-row {
+  display: grid;
+  grid-template-columns: 28px 2.2em 1fr;
+  align-items: center;
+  gap: var(--sp-2);
+  font-size: var(--fs-sm);
+  color: var(--fg-75);
+}
+
+.sym-el-key-symbol {
+  font-weight: var(--fw-bold);
+  color: var(--fg-1);
+}
+
+.sym-el-key-rule {
+  margin: var(--sp-2) 0 0;
+  text-align: left;
+}
+
+/* Symmetry legend (ui/SymmetryLegendWidget.js) ---------------------------
+   A scene widget on ui/ColorBarDrag.js, like the Composition Display legend:
+   the box shrink-wraps its rows, and image and video exports redraw it from
+   these boxes, so what it looks like here is what a figure gets. */
+
+.symel-legend-widget {
+  width: fit-content;
+  touch-action: none;
+}
+
+.symel-legend-widget.cv-colorbar-floating {
+  padding: 0;
+}
+
+.symel-legend-body {
+  padding: var(--sp-2) var(--sp-3);
+  border: 1px solid var(--line-1);
+  border-radius: var(--radius-md);
+  background: var(--float-panel-bg);
+  box-shadow: var(--shadow-glow);
+  backdrop-filter: blur(10px);
+  cursor: grab;
+}
+
+.symel-legend-title {
+  margin-bottom: var(--sp-1);
+  color: var(--fg-75);
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-medium);
+  white-space: nowrap;
+}
+
+.symel-legend-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.symel-legend-row {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  white-space: nowrap;
+}
+
+.symel-legend-symbol {
+  min-width: 1.8em;
+  color: var(--fg-1);
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-bold);
+}
+
+.symel-legend-text {
+  color: var(--fg-85);
+  font-size: var(--fs-xs);
+}

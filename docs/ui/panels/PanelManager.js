@@ -100,6 +100,11 @@ const panelPrefDefaults = {
   collapsePotentialCaveat: false, // the potentials' accuracy warning folded to its ⚠ (atomistic/potentialNotice.js)
   releaseNoteSeen: '', // id of the newest release note dismissed for good (ui/ReleaseNote.js)
   legendTransparent: false, // Composition Display: no window chrome, swatches+text only
+  // Symmetry window ▸ Symmetry elements: the key's open/closed state (open
+  // the first time), and the legend on the scene and in exports
+  // (ui/SymmetryLegendWidget.js), off until asked for.
+  symmetryKeyOpen: true,
+  symmetryLegendInExports: false,
   // The on-canvas background picker: a 54px drag-and-resize affordance that
   // competes with the scene's own gestures and takes the corner a phone
   // needs for the compact icons. Off by default everywhere — a stored choice

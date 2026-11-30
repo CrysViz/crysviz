@@ -31,9 +31,10 @@ import { SvgPainter, escapeXml, num } from './exportPainters.js';
 import {
   renderStructureForExport, computeExportViewMapping, isPngCaptureInProgress, assertImageCaptureAllowed,
   drawMeasurementLabels, drawAxesLegend, drawFloatingColorBars, drawCompositionLegend,
-  gizmoOutputRect, axesLegendOutputRect, colorToCss, ndcToOutput,
+  gizmoOutputRect, axesLegendOutputRect, colorToCss, ndcToOutput, cropToOutputRect, viewFraction,
 } from './ImageExportModule.js';
 import { buildVectorStructure } from './SvgSceneVector.js';
+import { drawSymmetryLegend } from '../ui/SymmetryLegendWidget.js';
 
 export { estimateVectorPrimitiveCount } from './SvgSceneVector.js';
 
@@ -205,6 +206,10 @@ function drawOverlayLayers(painter, ex, opts) {
 
   painter.beginGroup('Composition legend', 'layer-composition');
   drawCompositionLegend(painter, ex.width, ex.height, ex.crop, ex.viewRect);
+  painter.endGroup();
+
+  painter.beginGroup('Symmetry legend', 'layer-symmetry-legend');
+  drawSymmetryLegend(painter, (rect) => cropToOutputRect(viewFraction(rect, ex.viewRect), ex.crop, ex.width, ex.height));
   painter.endGroup();
 }
 

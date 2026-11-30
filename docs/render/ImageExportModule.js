@@ -43,6 +43,7 @@ import { requestRender } from './AnimateModule.js';
 import { colorsFor, computeTicks, formatTick, currentContrastColor } from '../ui/ColorBarWidget.js';
 import { listActiveColorBars } from '../ui/ColorBarRegistry.js';
 import { repaintSwatchesForExport } from '../ui/CompositionLegendWidget.js';
+import { drawSymmetryLegend } from '../ui/SymmetryLegendWidget.js';
 import { legendPlainText, crysVizFontsLoaded } from '../utils/index.js';
 import { CanvasPainter } from './exportPainters.js';
 import { configureGizmoCameraProjection } from '../ui/GizmoLayout.js';
@@ -919,6 +920,7 @@ export function computeContentScreenBox({ structureOnly = false } = {}) {
     }
   }
   domRect(document.querySelector('.comp-legend-widget.cv-colorbar-floating'));
+  domRect(document.querySelector('.symel-legend-widget.cv-colorbar-floating'));
 
   if (!(maxX > minX) || !(maxY > minY)) return null;
   return { left: minX, top: minY, width: maxX - minX, height: maxY - minY };
@@ -1412,6 +1414,7 @@ export function drawExportOverlays(painter, ex, opts) {
     }
     drawFloatingColorBars(painter, ex.width, ex.height, ex.crop, ex.viewRect);
     drawCompositionLegend(painter, ex.width, ex.height, ex.crop, ex.viewRect);
+    drawSymmetryLegend(painter, (rect) => cropToOutputRect(viewFraction(rect, ex.viewRect), ex.crop, ex.width, ex.height));
   }
 }
 

@@ -12,7 +12,12 @@
 // positions sit on the elements the tables put there. Also the drawing's
 // economy: a cubic group with everything on is a handful of merged meshes,
 // chips and toggles re-merge without recomputing, and a new tolerance keeps
-// the chips the user set.
+// the chips the user set - also when it means a new group and a newly
+// symmetrised cell. And the parts that explain and pick: the key lists exactly
+// the group's symbols with the scene's glyphs, the chips and entries say the
+// same in their tooltips, "Show only checked" draws just the ticked entries,
+// and the legend option puts a legend on the scene that PNG and SVG exports
+// draw (and only then).
 'use strict';
 const path = require('path');
 const fs = require('fs');
@@ -44,6 +49,39 @@ Cu
 1
 Direct
 0 0 0
+`;
+
+// Rutile, P4_2/mnm: screw axes, an n-glide, -4 points - a key with every family.
+const RUTILE = `TiO2 rutile
+1.0
+4.594 0 0
+0 4.594 0
+0 0 2.959
+Ti O
+2 4
+Direct
+0 0 0
+0.5 0.5 0.5
+0.305 0.305 0
+0.695 0.695 0
+0.805 0.195 0.5
+0.195 0.805 0.5
+`;
+
+// fcc Cu written as its body-centred tetragonal cell, c a little longer than
+// a√2: I4/mmm at a tight tolerance (and already its conventional cell), Fm-3m
+// at a loose one - whose conventional cell is the 4-atom cube, so the
+// tolerance change symmetrises to a new structure.
+const CU_BCT = `Cu bct
+1.0
+2.553 0 0
+0 2.553 0
+0 0 3.625
+Cu
+2
+Direct
+0 0 0
+0.5 0.5 0.5
 `;
 
 // Three different atoms at general positions: P1.
@@ -573,6 +611,304 @@ async function elementsFitAtoms(page) {
   console.log(`  [info] Fm-3m draw calls: busy default ${cuDefault.stats.drawCalls} for ${cuDefault.drawn} elements, `
     + `all chips ${cuAll.stats.drawCalls} for ${cuAll.drawn}`);
 
+  // --- rutile: the key, the tooltips, picking, the legend --------------------
+  await load(page, RUTILE, 'rutile');
+  await openSymmetry(page);
+  await toggle(page, 'symElPlanesChk');
+  await toggle(page, 'symElAxesChk');
+  await toggle(page, 'symElInversionChk');
+  const key = await page.evaluate(async () => {
+    const render = await import('./render/index.js');
+    const symbols = await import('./render/symmetrySymbols.js');
+    const els = render.symmetryElementsModel().elements;
+    const box = document.getElementById('symElResult');
+    const details = box.querySelector('details.sym-el-key');
+    const rows = [...box.querySelectorAll('.sym-el-key-row')];
+    const chip = box.querySelector('.sym-el-chip[data-symbol="4_2"]');
+    const entry = [...box.querySelectorAll('.sym-el-row')].find((r) => r.querySelector('.sym-el-symbol').textContent === 'n');
+    return {
+      hm: render.symmetryElementsModel().info.hm,
+      open: !!details?.open,
+      summary: details?.querySelector('summary')?.textContent.trim(),
+      listed: rows.map((r) => r.dataset.symbol),
+      expected: symbols.sortSymbols(new Set(els.map((e) => e.symbol))),
+      glyphs: rows.every((r) => {
+        const tint = symbols.symbolMeaning(r.dataset.symbol).tint;
+        return !!r.querySelector(`svg.sym-glyph .sym-glyph-${tint}`);
+      }),
+      screwLine: [...(rows.find((r) => r.dataset.symbol === '4_2')?.querySelectorAll('span') ?? [])]
+        .map((span) => span.textContent).join(' '),
+      rules: [...box.querySelectorAll('.sym-el-key-rule')].map((p) => p.textContent),
+      chipTitle: chip?.title ?? '',
+      entryTitle: entry?.title ?? '',
+      meaning42: symbols.symbolMeaning('4_2').line,
+      meaningN: symbols.symbolMeaning('n').line,
+    };
+  });
+  H.check('rutile is P4_2/mnm with all three families drawn', key.hm === 'P4_2/mnm', key.hm);
+  H.check('the key is open the first time and lists exactly the group\'s symbols, in key order',
+    key.open && key.summary === 'What the symbols mean' && key.listed.join(' ') === key.expected.join(' ')
+      && key.listed.includes('4_2') && key.listed.includes('-4'), `${key.listed.join(' ')} vs ${key.expected.join(' ')}`);
+  H.check('...each with its glyph in its own tint, and one plain line',
+    key.glyphs && key.screwLine === '4₂ fourfold screw axis: turn 90° and move ½ along the axis (two barbs)',
+    key.screwLine);
+  H.check('...and how to read a screw symbol and a plane outline, once each',
+    key.rules.length === 2 && /n\/gcd\(n, m\) barbs/.test(key.rules[0]) && /dash-dot/.test(key.rules[1]), key.rules.join(' | '));
+  H.check('chips and list entries say the same meaning in their tooltips',
+    key.chipTitle.startsWith(key.meaning42) && key.entryTitle.startsWith(key.meaningN)
+      && /glide \(/.test(key.entryTitle), `${key.chipTitle} || ${key.entryTitle.split('\n').slice(0, 2).join(' / ')}`);
+
+  // The key's open state is remembered across rebuilds and panel builds.
+  const keyState = await page.evaluate(async () => {
+    const pm = await import('./ui/panels/PanelManager.js');
+    const details = document.querySelector('#symElResult details.sym-el-key');
+    details.open = false;
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    const stored = pm.getPanelPref('symmetryKeyOpen');
+    document.querySelector('#symElResult .sym-el-chip').click(); // rebuilds the card
+    document.querySelector('#symElResult .sym-el-chip').click();
+    const after = document.querySelector('#symElResult details.sym-el-key').open;
+    document.querySelector('#symElResult details.sym-el-key').open = true;
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    return { stored, after, back: pm.getPanelPref('symmetryKeyOpen') };
+  });
+  H.check('closing the key is remembered through a rebuild, and opening it again too',
+    keyState.stored === false && keyState.after === false && keyState.back === true, JSON.stringify(keyState));
+
+  // --- picking: tick two entries, show only those ----------------------------
+  const pickState = async () => page.evaluate(async () => {
+    const { groups } = await import('./state/store.js');
+    const render = await import('./render/index.js');
+    const box = document.getElementById('symElResult');
+    const items = [...box.querySelectorAll('.sym-el-item')];
+    const meshIds = new Set((groups.symmetryElementsGroup?.children ?? [])
+      .filter((m) => m.isMesh).flatMap((m) => m.userData.symIds));
+    return {
+      drawn: render.drawnSymmetryElements().sort(),
+      meshIds: [...meshIds].sort(),
+      checked: render.checkedSymmetryElements().sort(),
+      only: render.isSymmetryShowOnlyChecked(),
+      ticked: items.filter((li) => li.querySelector('.sym-el-pick').checked)
+        .flatMap((li) => li.querySelector('.sym-el-row').dataset.ids.split(' ')).sort(),
+      visibleRows: items.filter((li) => !li.querySelector('.sym-el-row').classList.contains('is-hidden')).length,
+      rows: items.length,
+      pressed: [...box.querySelectorAll('[data-only]')].map((b) => `${b.dataset.only}:${b.getAttribute('aria-pressed')}`),
+      onlyDisabled: !!box.querySelector('[data-only="true"]')?.disabled,
+      count: box.querySelector('.sym-el-pickcount')?.textContent.trim(),
+      symbols: render.drawnSymmetrySymbols(),
+    };
+  });
+  const allPicked = await pickState();
+  H.check('every entry has a box to tick, none ticked, and "Show only checked" waits for a tick',
+    allPicked.rows > 10 && allPicked.checked.length === 0 && allPicked.onlyDisabled && allPicked.count === '0 checked'
+      && allPicked.pressed.join() === 'false:true,true:false', JSON.stringify({ ...allPicked, drawn: allPicked.drawn.length }));
+  const tick = async (symbol, nth = 0) => {
+    await page.evaluate(({ symbol, nth }) => {
+      const pick = [...document.querySelectorAll('#symElResult .sym-el-item')]
+        .filter((li) => li.querySelector('.sym-el-symbol').textContent === symbol)[nth].querySelector('.sym-el-pick');
+      pick.click();
+    }, { symbol, nth });
+    await page.waitForTimeout(200);
+  };
+  await tick('4₂');
+  await tick('m');
+  const ticked = await pickState();
+  H.check('ticking entries changes nothing drawn until "Show only checked"',
+    ticked.checked.length === 2 && ticked.drawn.join() === allPicked.drawn.join() && ticked.count === '2 checked'
+      && !ticked.onlyDisabled, JSON.stringify({ checked: ticked.checked, count: ticked.count }));
+  await page.evaluate(() => document.querySelector('#symElResult [data-only="true"]').click());
+  await page.waitForTimeout(300);
+  const only = await pickState();
+  H.check('"Show only checked" draws exactly the ticked entries, every copy of each, and hides the rest',
+    only.only && only.drawn.join() === only.ticked.join() && only.meshIds.join() === only.ticked.join()
+      && only.drawn.length >= 2 && only.drawn.length < allPicked.drawn.length && only.visibleRows === 2,
+    `${only.drawn.length} drawn of ${allPicked.drawn.length}; ${only.visibleRows} rows visible`);
+  H.check('...and the drawn symbols are just theirs', only.symbols.join(' ') === 'm 4_2', only.symbols.join(' '));
+  const pickHover = await page.evaluate(async () => {
+    const render = await import('./render/index.js');
+    const rows = [...document.querySelectorAll('#symElResult .sym-el-row')];
+    const visible = rows.find((r) => !r.classList.contains('is-hidden'));
+    const hidden = rows.find((r) => r.classList.contains('is-hidden'));
+    hidden.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+    const onHidden = render.highlightedSymmetryElements().length;
+    hidden.dispatchEvent(new MouseEvent('mouseout', { bubbles: true, relatedTarget: document.body }));
+    visible.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+    const onVisible = render.highlightedSymmetryElements().join(' ') === visible.dataset.ids;
+    visible.dispatchEvent(new MouseEvent('mouseout', { bubbles: true, relatedTarget: document.body }));
+    return { onHidden, onVisible };
+  });
+  H.check('hover still picks out a shown entry, and an entry hidden by the filter lights nothing',
+    pickHover.onHidden === 0 && pickHover.onVisible, JSON.stringify(pickHover));
+  // Ticks survive families and chips; families and chips still apply on top.
+  await toggle(page, 'symElPlanesChk');
+  const pickNoPlanes = await pickState();
+  await page.evaluate(() => document.querySelector('#symElResult .sym-el-chip[data-symbol="4_2"]').click());
+  await page.waitForTimeout(300);
+  const no42 = await pickState();
+  await page.evaluate(() => document.querySelector('#symElResult .sym-el-chip[data-symbol="4_2"]').click());
+  await toggle(page, 'symElPlanesChk');
+  const back = await pickState();
+  H.check('families and chips apply on top of the ticks, which survive both',
+    pickNoPlanes.symbols.join(' ') === '4_2' && no42.symbols.length === 0 && no42.drawn.length === 0
+      && back.only && back.checked.join() === only.checked.join() && back.drawn.join() === only.drawn.join(),
+    JSON.stringify({ noPlanes: pickNoPlanes.symbols, no42: no42.symbols, back: back.drawn.length }));
+  if (SHOTS) {
+    await view(page, [1, 0.6, 0.45]);
+    await shot(page, 'p42mnm_rutile_picked', { zoom: 1 });
+  }
+
+  // --- the legend: on the scene, in a PNG and an SVG, only when asked --------
+  const exportPng = async () => page.evaluate(async () => {
+    const { captureSceneToPng } = await import('./render/index.js');
+    const legend = await import('./ui/SymmetryLegendWidget.js');
+    const view = document.getElementById('view').getBoundingClientRect();
+    const blob = await captureSceneToPng({ width: Math.round(view.width), height: Math.round(view.height) });
+    const bitmap = await createImageBitmap(blob);
+    const canvas = document.createElement('canvas');
+    canvas.width = bitmap.width;
+    canvas.height = bitmap.height;
+    const ctx = canvas.getContext('2d');
+    ctx.drawImage(bitmap, 0, 0);
+    window.__symelPng = window.__symelPng ?? [];
+    window.__symelPng.push(ctx.getImageData(0, 0, canvas.width, canvas.height));
+    return legend.lastSymmetryLegendExport();
+  });
+  const legendOff = await page.evaluate(async () => {
+    const legend = await import('./ui/SymmetryLegendWidget.js');
+    return { enabled: legend.isSymmetryLegendEnabled(), shown: legend.isSymmetryLegendShown(),
+      checkbox: document.getElementById('symElLegendChk').checked,
+      widget: !!document.querySelector('.symel-legend-widget') };
+  });
+  H.check('the legend option starts off: no legend on the scene',
+    !legendOff.enabled && !legendOff.shown && !legendOff.checkbox && !legendOff.widget, JSON.stringify(legendOff));
+  const pngOff = await exportPng();
+  await H.clickById(page, 'symElLegendChk');
+  await page.waitForTimeout(500);
+  const legendOn = await page.evaluate(async () => {
+    const pm = await import('./ui/panels/PanelManager.js');
+    const widget = document.querySelector('.symel-legend-widget.cv-colorbar-floating');
+    const view = document.getElementById('view').getBoundingClientRect();
+    const r = widget?.getBoundingClientRect();
+    return {
+      stored: pm.getPanelPref('symmetryLegendInExports'),
+      rows: widget ? [...widget.querySelectorAll('.symel-legend-row')].map((row) => row.dataset.symbol) : [],
+      title: widget?.querySelector('.symel-legend-title')?.textContent ?? '',
+      glyphs: widget ? widget.querySelectorAll('svg.sym-glyph').length : 0,
+      inView: !!r && r.left >= view.left && r.right <= view.right && r.top >= view.top && r.bottom <= view.bottom,
+      rect: r ? { x: r.left - view.left, y: r.top - view.top, w: r.width, h: r.height } : null,
+    };
+  });
+  H.check('switched on, a legend sits on the scene listing just what is drawn, and the choice is stored',
+    legendOn.stored === true && legendOn.rows.join(' ') === 'm 4_2' && legendOn.glyphs === 2 && legendOn.inView
+      && /P4₂\/mnm/.test(legendOn.title), JSON.stringify(legendOn));
+  const pngOn = await exportPng();
+  const pngDiff = await page.evaluate(({ x, y, w, h }) => {
+    const [off, on] = window.__symelPng;
+    let inside = 0;
+    let outside = 0;
+    let insideN = 0;
+    let outsideN = 0;
+    for (let py = 0; py < on.height; py += 2) {
+      for (let px = 0; px < on.width; px += 2) {
+        const k = (py * on.width + px) * 4;
+        const d = Math.abs(on.data[k] - off.data[k]) + Math.abs(on.data[k + 1] - off.data[k + 1])
+          + Math.abs(on.data[k + 2] - off.data[k + 2]);
+        const within = px >= x && px < x + w && py >= y && py < y + h;
+        if (within) { insideN += 1; if (d > 30) inside += 1; } else { outsideN += 1; if (d > 30) outside += 1; }
+      }
+    }
+    return { inside: inside / Math.max(1, insideN), outside: outside / Math.max(1, outsideN) };
+  }, legendOn.rect);
+  H.check('a PNG export draws the legend only when the option is on, where it sits on screen',
+    pngOff.rows === 0 && pngOn.rows === 2 && pngOn.symbols.join(' ') === 'm 4_2'
+      && pngDiff.inside > 0.3 && pngDiff.outside < 0.01, JSON.stringify({ pngOff, pngOn, pngDiff }));
+  const svgLegend = await page.evaluate(async () => {
+    const { captureSceneToSvg } = await import('./render/index.js');
+    const text = await (await captureSceneToSvg({ width: 640, height: 480, structure: 'vector' })).text();
+    const layer = text.match(/inkscape:label="Symmetry legend"[\s\S]*?\n\s*<\/g>/)?.[0] ?? '';
+    return {
+      layer: !!layer,
+      texts: [...layer.matchAll(/<text [^>]*>([^<]*)<\/text>/g)].map((m) => m[1]),
+      polygons: (layer.match(/<polygon /g) || []).length,
+      panel: /inkscape:label="Symmetry legend panel"/.test(layer),
+    };
+  });
+  H.check('an SVG export draws it as vector shapes and editable text in a layer of its own',
+    svgLegend.layer && svgLegend.panel && svgLegend.polygons > 4 && svgLegend.texts.includes('4₂')
+      && svgLegend.texts.includes('m') && svgLegend.texts.some((t) => /fourfold screw axis/.test(t)),
+    JSON.stringify(svgLegend));
+  // Show all again: the legend follows what is drawn.
+  await page.evaluate(() => document.querySelector('#symElResult [data-only="false"]').click());
+  await page.waitForTimeout(400);
+  const legendAll = await page.evaluate(async () => {
+    const render = await import('./render/index.js');
+    return { rows: [...document.querySelectorAll('.symel-legend-row')].map((row) => row.dataset.symbol),
+      drawn: render.drawnSymmetrySymbols() };
+  });
+  H.check('"Show all" brings every drawn symbol back onto the legend',
+    legendAll.rows.length > 2 && legendAll.rows.join(' ') === legendAll.drawn.join(' '), legendAll.rows.join(' '));
+  if (SHOTS) await shot(page, 'p42mnm_rutile_legend', { zoom: 1 });
+  await H.clickById(page, 'symElLegendChk');
+  await page.waitForTimeout(300);
+  H.check('switched off, the legend goes', await page.evaluate(() => !document.querySelector('.symel-legend-widget')));
+
+  // --- a tolerance that changes the group symmetrises again: chips and ticks stay
+  await load(page, CU_BCT, 'Cu_bct');
+  await openSymmetry(page);
+  await page.evaluate(() => {
+    const input = document.getElementById('symTolInput');
+    input.value = '0.001';
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  await toggle(page, 'symElPlanesChk');
+  await toggle(page, 'symElAxesChk');
+  const tight = await state(page);
+  await page.evaluate(() => document.querySelector('#symElResult .sym-el-chip[data-symbol="4"]').click());
+  await page.waitForTimeout(300);
+  await page.evaluate(() => {
+    const pick = [...document.querySelectorAll('#symElResult .sym-el-item')]
+      .find((li) => li.querySelector('.sym-el-symbol').textContent === 'm'
+        && li.querySelector('.sym-el-locus').textContent.includes('[001] at z=0')).querySelector('.sym-el-pick');
+    pick.click();
+  });
+  await page.waitForTimeout(300);
+  const before = await state(page);
+  const beforeChecked = await page.evaluate(async () => (await import('./render/index.js')).checkedSymmetryElements());
+  await page.evaluate(() => {
+    const input = document.getElementById('symTolInput');
+    input.value = '0.05';
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  await page.waitForTimeout(1500);
+  const loose = await state(page);
+  const after = await page.evaluate(async (ticked) => {
+    const render = await import('./render/index.js');
+    const els = render.symmetryElementsModel().elements;
+    return {
+      hidden: render.hiddenSymmetrySymbols(),
+      checked: render.checkedSymmetryElements(),
+      // The ticked mirror is still an element of the new cell (the cube's z=0 face).
+      stillThere: els.some((e) => e.classKey === ticked && e.symbol === 'm'),
+      only: render.isSymmetryShowOnlyChecked(),
+    };
+  }, beforeChecked[0]);
+  H.check('bct Cu: I4/mmm at 0.001 Å on the cell as loaded, Fm-3m at 0.05 Å, which symmetrises to the cube',
+    tight.hm === 'I4/mmm' && tight.structureName === 'Cu_bct' && loose.hm === 'Fm-3m'
+      && /^sym_conv_/.test(loose.structureName) && loose.atoms === 4,
+    `${tight.hm} ${tight.structureName} -> ${loose.hm} ${loose.structureName} (${loose.atoms} atoms)`);
+  H.check('...and the chip the user switched off stays off through the re-symmetrise',
+    before.chips.includes('4:false') && loose.chips.includes('4:false') && after.hidden.includes('4')
+      && JSON.stringify(loose.families) === JSON.stringify(before.families), loose.chips.join(' '));
+  const oldSymbols = new Set(before.chips.map((c) => c.split(':')[0]));
+  const newScrews = loose.chips.filter((c) => /[₁-₅]:/.test(c) && !oldSymbols.has(c.split(':')[0]));
+  H.check('...the busy cube starts its new screw axes hidden; the old ones keep the user\'s state',
+    newScrews.length > 0 && newScrews.every((c) => c.endsWith(':false'))
+      && before.chips.filter((c) => /[₁-₅]:/.test(c)).every((c) => loose.chips.includes(c)),
+    JSON.stringify({ before: before.chips, after: loose.chips }));
+  H.check('...and the tick carries over where its element still is',
+    beforeChecked.length === 1 && after.stillThere && after.checked.join() === beforeChecked.join(),
+    JSON.stringify({ before: beforeChecked, after: after.checked, stillThere: after.stillThere }));
+
   // --- P1: nothing to draw, said in words -----------------------------------
   await load(page, TRICLINIC, 'P1_test');
   await openSymmetry(page);
@@ -580,6 +916,10 @@ async function elementsFitAtoms(page) {
   const p1 = await state(page);
   H.check('P1: the card says there is nothing to draw', p1.hm === 'P1' && !p1.boxHidden
     && /nothing to draw/.test(p1.text) && p1.drawn === 0, `${p1.hm}: ${p1.text}`);
+  H.check('a structure switch drops the ticks with the rest of the card', await page.evaluate(async () => {
+    const render = await import('./render/index.js');
+    return render.checkedSymmetryElements().length === 0 && !render.isSymmetryShowOnlyChecked();
+  }));
 
   // --- moyo failing: reported, nothing ticked --------------------------------
   await load(page, SRTIO3, 'SrTiO3_broken');
