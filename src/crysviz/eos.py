@@ -26,3 +26,13 @@ with _as_file(_source) as _path:
 
 __all__ = list(_module.__all__)
 globals().update({name: getattr(_module, name) for name in __all__})
+
+
+def __getattr__(name):
+    # The rest of the file (A3_GPA_TO_EV, the per-form functions, helpers)
+    # as `import eos_analysis` would give it; `from crysviz.eos import *`
+    # still takes __all__ only.
+    try:
+        return getattr(_module, name)
+    except AttributeError:
+        raise AttributeError(f"module 'crysviz.eos' has no attribute {name!r}") from None
