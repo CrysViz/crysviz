@@ -13,7 +13,11 @@
 // saves what was encoded (or says nothing could be). A keyboard pan ends the
 // preview, and auto-rotation turned off during one stays off. Sizes: "½ of
 // screen" and 480p record the expected frame sizes, and Quality sets the
-// encoder's bitrate (and the file size). A free recording draws the
+// encoder's bitrate (and the file size). Detail: Fine (360° only, raster
+// here) renders each frame — structure and overlays — at 2× and the clip
+// keeps the 1× size; Normal renders at the video's size; the choice
+// persists, is hidden in free recording, and the ray-tracing warning
+// points to it. A free recording draws the
 // overlays as a PNG export of the same area and size does: the same texts
 // at the same places (a floating colour bar's Min/Max and ticks, the axes
 // legend), the gizmo rendered in the same box, and the decoded frame's
@@ -358,6 +362,124 @@ async function downloadOf(page, action, timeout = 120000) {
     }
   }
   H.check('status reports the saved file', /Saved YBCO_showroom/.test(await page.textContent('#showroomStatus')));
+
+  // --- Detail: Fine renders at 2× and scales down --------------------------------
+  // The whole view (so the axes gizmo is drawn) at "½ of screen", one 2 s
+  // turn at 24 fps, Normal then Fine. A spy on the renderer's size and on
+  // the painter that draws the gizmo sees what each frame is rendered at;
+  // ffprobe sees what is encoded.
+  await H.setSelect(page, 'showroomArea', 'view');
+  await H.setSelect(page, 'showroomResolution', 'half');
+  const detail0 = await page.evaluate(() => {
+    const sel = document.getElementById('showroomDetail');
+    return { value: sel.value, visible: sel.closest('.showroom-field').getClientRects().length > 0,
+      options: [...sel.options].map((o) => o.textContent) };
+  });
+  H.check('Detail: Normal by default, shown in the 360° mode, Normal / Fine (2×)',
+    detail0.value === 'normal' && detail0.visible && detail0.options.join('|') === 'Normal|Fine (2×)', JSON.stringify(detail0));
+  await page.evaluate(async () => {
+    const { app } = await import('./state/store.js');
+    const { CanvasPainter } = await import('./render/exportPainters.js');
+    const setSize = app.renderer.setSize;
+    const { image } = CanvasPainter.prototype;
+    app.renderer.setSize = function spySetSize(w, h, ...rest) {
+      window.__detailSpy?.sizes.push(`${w}x${h}`);
+      return setSize.call(this, w, h, ...rest);
+    };
+    CanvasPainter.prototype.image = function spyImage(el, x, y, w, h) {
+      if (window.__detailSpy && el === app.gizmoRenderer?.domElement) {
+        window.__detailSpy.gizmo.push({ canvas: [this.ctx.canvas.width, this.ctx.canvas.height], rect: [x, y, w, h] });
+      }
+      return image.call(this, el, x, y, w, h);
+    };
+    window.__undoDetailSpy = () => {
+      app.renderer.setSize = setSize;
+      CanvasPainter.prototype.image = image;
+    };
+  });
+  const recordDetail = async (detail) => {
+    await H.setSelect(page, 'showroomDetail', detail);
+    await H.waitFor(page, () => /Mbit\/s/.test(document.getElementById('showroomInfo').textContent), { timeout: 10000, interval: 100 });
+    const infoText = await page.textContent('#showroomInfo');
+    const before = await settledCamera(page);
+    await page.evaluate(() => { window.__detailSpy = { sizes: [], gizmo: [] }; });
+    const clip = await downloadOf(page, () => page.click('#showroomRecordBtn'));
+    // Both clips download under one name: keep each.
+    const kept = path.join(ARTIFACTS, `showroom-detail-${detail}.${clip.name.split('.').pop()}`);
+    fs.renameSync(clip.file, kept);
+    clip.file = kept;
+    await page.waitForTimeout(300);
+    const spy = await page.evaluate(() => {
+      const v = document.getElementById('view');
+      const out = window.__detailSpy;
+      window.__detailSpy = null;
+      // The export puts the renderer back to the view's size after each frame.
+      const view = `${v.clientWidth}x${v.clientHeight}`;
+      return { renders: [...new Set(out.sizes.filter((sz) => sz !== view))], gizmo: out.gizmo };
+    });
+    const after = await cameraState(page);
+    return { clip, spy, infoText, status: await page.textContent('#showroomStatus'), meta: probe(clip.file),
+      restored: maxDiff(after, before) };
+  };
+  const normal = await recordDetail('normal');
+  const fine = await recordDetail('fine');
+  await page.evaluate(() => window.__undoDetailSpy());
+  const [vw, vh] = (normal.infoText.match(/(\d+)×(\d+)/) || []).slice(1).map(Number);
+  H.check('Fine: the format line says it renders at 2× (~4× the time), the video size stays',
+    new RegExp(`${vw}×${vh} .*Fine: rendered at ${2 * vw}×${2 * vh}, ~4× the time`).test(fine.infoText)
+    && !/Fine/.test(normal.infoText), `${normal.infoText} | ${fine.infoText}`);
+  const dims = (sz) => sz.split('x').map(Number);
+  const [nW, nH] = dims(normal.spy.renders[0] || '0x0');
+  const [fW, fH] = dims(fine.spy.renders[0] || '0x0');
+  H.check('Fine renders the structure at twice the size Normal does',
+    normal.spy.renders.length === 1 && fine.spy.renders.length === 1 && nW > 0
+    && Math.abs(fW - 2 * nW) <= 2 && Math.abs(fH - 2 * nH) <= 2, `${normal.spy.renders} → ${fine.spy.renders}`);
+  const gz = (run) => run.spy.gizmo[0];
+  H.check('Normal: frames and overlays at the video\'s size (as before)',
+    normal.spy.gizmo.length > 0 && gz(normal).canvas.join('x') === `${vw}x${vh}`, JSON.stringify(gz(normal)));
+  H.check('Fine: the overlays are drawn on the 2× frame, the gizmo at twice the size and place',
+    fine.spy.gizmo.length > 0 && gz(fine).canvas.join('x') === `${2 * vw}x${2 * vh}`
+    && gz(fine).rect.every((v, i) => Math.abs(v - 2 * gz(normal).rect[i]) <= 1), `${JSON.stringify(gz(normal))} → ${JSON.stringify(gz(fine))}`);
+  H.check('status: Fine says it rendered at 2×, Normal does not',
+    /Saved YBCO_showroom.*rendered at 2× in/.test(fine.status) && /Saved YBCO_showroom/.test(normal.status) && !/at 2×/.test(normal.status),
+    `${normal.status} | ${fine.status}`);
+  H.check('camera restored exactly after a Fine recording', fine.restored < 1e-9 && normal.restored < 1e-9,
+    `${normal.restored.toExponential(2)} / ${fine.restored.toExponential(2)}`);
+  if (normal.meta && fine.meta) {
+    H.check('Fine is encoded at the video\'s size, Normal too: 48 frames each',
+      fine.meta.width === vw && fine.meta.height === vh && normal.meta.width === vw && normal.meta.height === vh
+      && fine.meta.frames === 48 && normal.meta.frames === 48, `${JSON.stringify(normal.meta)} | ${JSON.stringify(fine.meta)}`);
+    // The same picture, smoother: frame 0 of both differs only at edges.
+    const a = rgbOf(normal.clip.file);
+    const b = rgbOf(fine.clip.file);
+    if (a && b) {
+      const n = vw * vh * 3;
+      let sum = 0;
+      for (let k = 0; k < n; k++) sum += Math.abs(a[k] - b[k]);
+      const d = sum / n;
+      H.check('Fine shows the same picture as Normal (frame 0 differs only in the edges)', d > 0 && d < 6, `mean diff ${d.toFixed(2)}`);
+    }
+  }
+  // Persisted: the window rebuilt from the stored settings shows Fine; the
+  // free recording has no Detail.
+  const persisted = await page.evaluate(async () => {
+    const pm = await import('./ui/panels/PanelManager.js');
+    pm.closePanel('showroom');
+    pm.rebuildPanel('showroom');
+    pm.openPanel('showroom');
+    const field = () => document.getElementById('showroomDetail').closest('.showroom-field');
+    const value = document.getElementById('showroomDetail').value;
+    document.getElementById('showroomModeFree').click();
+    const free = { hidden: field().hidden, shown: field().getClientRects().length > 0 };
+    document.getElementById('showroomModeTurntable').click();
+    return { value, stored: pm.getPanelPref('showroom')?.detail, free, back: field().getClientRects().length > 0 };
+  });
+  H.check('Detail persists: reopened, the window shows Fine', persisted.value === 'fine' && persisted.stored === 'fine', JSON.stringify(persisted));
+  H.check('free recording hides Detail (it samples the live view); the 360° mode shows it again',
+    persisted.free.hidden && !persisted.free.shown && persisted.back, JSON.stringify(persisted));
+  await H.setSelect(page, 'showroomDetail', 'normal');
+  await H.setSelect(page, 'showroomArea', 'free');
+  await H.setSelect(page, 'showroomResolution', 'screen');
 
   // --- Cancel ------------------------------------------------------------------
   await page.evaluate(() => {
@@ -887,8 +1009,15 @@ async function downloadOf(page, action, timeout = 120000) {
   await H.setSelect(page, 'renderPipelineMenu', 'raytrace');
   await page.waitForTimeout(300);
   let tr = await tracerState();
-  H.check('ray tracing: the 360° mode shows a warning (slow, Quality: High)',
-    tr.warning && /Ray tracing is on/.test(tr.text) && /Quality: High/.test(tr.text), tr.text.slice(0, 120));
+  H.check('ray tracing: the 360° mode shows a warning (slow; Detail: Fine and Quality: High for sharpness)',
+    tr.warning && /Ray tracing is on/.test(tr.text) && /Detail: Fine/.test(tr.text) && /Quality: High/.test(tr.text), tr.text);
+  // With Fine chosen it says what that costs (only the setting changes:
+  // nothing is traced).
+  await H.setSelect(page, 'showroomDetail', 'fine');
+  tr = await tracerState();
+  H.check('ray tracing at Detail: Fine: the warning says each frame is traced at 2×, about 4× the time',
+    tr.warning && /at 2× \(Detail: Fine, about 4× the time/.test(tr.text) && /Quality: High/.test(tr.text), tr.text);
+  await H.setSelect(page, 'showroomDetail', 'normal');
   await page.click('#showroomModeFree');
   await page.waitForTimeout(200);
   tr = await tracerState();

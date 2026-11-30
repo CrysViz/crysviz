@@ -1,7 +1,9 @@
 // render/videoPlan.js: the Showroom window's video arithmetic — turntable
 // frame schedule and seamless loop, frame sizes (presets, the view's own
-// pixels or half of them), bitrate and its quality setting, codec levels and
-// the format choice from what the browser can do.
+// pixels or half of them), the Detail setting's render size (2×, capped to
+// what renders in one pass) and its 2×2 box downsample, bitrate and its
+// quality setting, codec levels and the format choice from what the browser
+// can do.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
@@ -11,6 +13,7 @@ import {
   TURN_SECONDS_MIN, TURN_SECONDS_MAX, TURN_SECONDS_DEFAULT, MAX_FRAME_DIM, MAX_FRAME_PIXELS,
   RESOLUTIONS, DEFAULT_RESOLUTION, QUALITIES, DEFAULT_QUALITY,
   MAX_RECORDING_BYTES, MAX_RECORDING_SECONDS,
+  DETAILS, DEFAULT_DETAIL, FINE_SCALE, MIN_FINE_SCALE, MAX_DETAIL_PIXELS, detailRenderSize, boxDownsample2x,
 } from '../../docs/render/videoPlan.js';
 
 test('one turn: N = fps × seconds frames at i·360/N, the 360° frame left out', () => {
@@ -103,6 +106,75 @@ test('limits: encoder level and GPU texture size clamp the frame, keeping its sh
   assert.ok(Math.abs(big.width / big.height - 1.6) < 0.01);
   const gpu = videoFrameSize({ resolution: '4k', aspect: 16 / 9, maxDim: 2048 });
   assert.deepEqual(gpu, { width: 2048, height: 1152 });
+});
+
+test('detail: Normal renders at the video size, Fine at 2× each way', () => {
+  assert.deepEqual(DETAILS.map((d) => d.id), ['normal', 'fine']);
+  assert.equal(DEFAULT_DETAIL, 'normal');
+  assert.equal(FINE_SCALE, 2);
+  assert.deepEqual(detailRenderSize({ width: 1920, height: 1080 }),
+    { width: 1920, height: 1080, scale: 1, capped: false, limit: null }, 'Normal by default');
+  assert.deepEqual(detailRenderSize({ width: 1920, height: 1080, detail: 'normal', maxScale: 0.5 }),
+    { width: 1920, height: 1080, scale: 1, capped: false, limit: null }, 'Normal ignores the limits');
+  assert.deepEqual(detailRenderSize({ width: 1920, height: 1080, detail: 'fine' }),
+    { width: 3840, height: 2160, scale: 2, capped: false, limit: null });
+  assert.deepEqual(detailRenderSize({ width: 488, height: 450, detail: 'fine', maxScale: 2 }),
+    { width: 976, height: 900, scale: 2, capped: false, limit: null }, 'exactly 2× fits');
+  assert.equal(detailRenderSize({ width: 1920, height: 1080, detail: 'nonsense' }).scale, 1, 'unknown: Normal');
+});
+
+test('detail: Fine is capped to what renders in one pass, and off below 1.25×', () => {
+  // 4K: 2× is 7680×4320. A raster export renders 1.25× that, so an 8192 GPU
+  // limit allows 8192 / 4800 = 1.71× in one pass.
+  const gpu = detailRenderSize({ width: 3840, height: 2160, detail: 'fine', maxScale: 8192 / 4800, maxPixels: Infinity });
+  assert.deepEqual(gpu, { width: 6144, height: 3456, scale: 1.6, capped: true, limit: 'gpu' }, 'down to a tenth, with margin');
+  // The canvas area: 4096² pixels at most, 1.42× of 4K.
+  assert.equal(MAX_DETAIL_PIXELS, 4096 * 4096);
+  const px = detailRenderSize({ width: 3840, height: 2160, detail: 'fine' });
+  assert.deepEqual([px.scale, px.capped, px.limit], [1.4, true, 'pixels']);
+  assert.ok(px.width * px.height <= MAX_DETAIL_PIXELS, `${px.width}×${px.height}`);
+  assert.deepEqual([px.width, px.height], [5376, 3024]);
+  // Whichever limit is tighter wins.
+  assert.equal(detailRenderSize({ width: 3840, height: 2160, detail: 'fine', maxScale: 1.3 }).limit, 'gpu');
+  // 1080p fits both comfortably.
+  assert.equal(detailRenderSize({ width: 1920, height: 1080, detail: 'fine', maxScale: 2.27 }).scale, 2);
+  // Too little room for Fine to be worth it: Normal, flagged as capped.
+  assert.equal(MIN_FINE_SCALE, 1.25);
+  assert.deepEqual(detailRenderSize({ width: 1920, height: 1080, detail: 'fine', maxScale: 1.2 }),
+    { width: 1920, height: 1080, scale: 1, capped: true, limit: 'gpu' });
+  assert.equal(detailRenderSize({ width: 1920, height: 1080, detail: 'fine', maxScale: 1.3 }).scale, 1, '1.3 × 0.99 → 1.2: under 1.25');
+  assert.equal(detailRenderSize({ width: 1920, height: 1080, detail: 'fine', maxScale: 1.42 }).scale, 1.4);
+  // No scene to measure (maxScale 0): Normal.
+  assert.equal(detailRenderSize({ width: 1920, height: 1080, detail: 'fine', maxScale: 0 }).scale, 1);
+  // A capped scale never exceeds its limit, whatever the size.
+  for (const [w, h, m] of [[1920, 1080, 1.999], [852, 480, 1.55], [1080, 1920, 1.71], [3840, 2160, 1.649]]) {
+    const r = detailRenderSize({ width: w, height: h, detail: 'fine', maxScale: m, maxPixels: Infinity });
+    assert.ok(r.scale <= m * 0.99 + 1e-9 && r.scale >= MIN_FINE_SCALE, `${w}×${h} @${m}: ${r.scale}`);
+    assert.deepEqual([r.width, r.height], [Math.round(w * r.scale), Math.round(h * r.scale)]);
+  }
+});
+
+test('2×2 box downsample: each output pixel the rounded mean of its block', () => {
+  // A 4×2 RGBA image → 2×1.
+  const src = Uint8ClampedArray.from([
+    0, 10, 255, 255,   4, 20, 255, 255,     100, 0, 0, 255,   101, 0, 0, 255,
+    8, 30, 255, 255,   12, 41, 255, 255,    102, 0, 0, 255,   103, 0, 0, 255,
+  ]);
+  assert.deepEqual([...boxDownsample2x(src, 4, 2)], [6, 25, 255, 255, 102, 0, 0, 255]);
+  // Rounds half up ((1+1+2+2)/4 = 1.5 → 2), stays exact for flat colour.
+  const half = Uint8ClampedArray.from([1, 1, 1, 1, 1, 1, 1, 1, 2, 2, 2, 2, 2, 2, 2, 2]);
+  assert.deepEqual([...boxDownsample2x(half, 2, 2)], [2, 2, 2, 2]);
+  // A one-pixel line (a thin bond at 2×) keeps its ink: half intensity in
+  // the one column it falls in. dst is filled in place.
+  const w = 8;
+  const h = 4;
+  const line = new Uint8ClampedArray(w * h * 4);
+  for (let y = 0; y < h; y++) line.set([200, 200, 200, 255], (y * w + 3) * 4);
+  const dst = new Uint8ClampedArray((w / 2) * (h / 2) * 4);
+  assert.equal(boxDownsample2x(line, w, h, dst), dst);
+  const reds = [];
+  for (let i = 0; i < dst.length; i += 4) reds.push(dst[i]);
+  assert.deepEqual(reds, [0, 100, 0, 0, 0, 100, 0, 0]);
 });
 
 test('bitrate: ~12 Mbit/s at 1080p30 H.264, scaling with pixels and rate, bounded', () => {

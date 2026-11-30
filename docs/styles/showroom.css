@@ -45,8 +45,11 @@
   gap: var(--sp-3);
 }
 
-/* [hidden] alone loses to the display rules above. */
+/* [hidden] alone loses to the display rules above (and below: a hidden
+   field, the 360° turn's Detail in a free recording, leaves its grid cell
+   to the next one). */
 .showroom-turntable[hidden],
+.showroom-field[hidden],
 .showroom-progress[hidden],
 .showroom-note[hidden] {
   display: none;

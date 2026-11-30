@@ -136,13 +136,13 @@ export { registerPipeline, listPipelines, getActivePipeline, setActivePipeline, 
 
 export {
   startTurntablePreview, stopTurntablePreview, isTurntablePreviewActive, recordTurntable,
-  startFreeRecording, tracerSamplesPerFrame, viewRegionPixels, showroomFrameSize, turnCenterOnScreen,
+  startFreeRecording, tracerSamplesPerFrame, viewRegionPixels, showroomFrameSize, showroomRenderSize, turnCenterOnScreen,
   IMAGE_EXPORT_BLOCKED_REASON,
 } from './ShowroomModule.js';
 export { probeVideoFormat, recordFrames, createVideoSink } from './VideoEncoderModule.js';
 export {
   TURN_SECONDS_MIN, TURN_SECONDS_MAX, TURN_SECONDS_DEFAULT, FRAME_RATES, DEFAULT_FPS, RESOLUTIONS,
-  DEFAULT_RESOLUTION, QUALITIES, DEFAULT_QUALITY, clampTurnSeconds, cleanFps, degreesPerSecond,
+  DEFAULT_RESOLUTION, QUALITIES, DEFAULT_QUALITY, DETAILS, DEFAULT_DETAIL, clampTurnSeconds, cleanFps, degreesPerSecond,
   turnFrameCount, pickBitrate, formatElapsed, videoFileName, recordingLimitSeconds, estimateBytes,
   MAX_RECORDING_BYTES,
 } from './videoPlan.js';

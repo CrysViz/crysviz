@@ -139,6 +139,85 @@ export function videoFrameSize({ resolution, aspect, screenWidth = 0, screenHeig
 }
 
 /**
+ * The Detail setting of a 360° recording: Normal renders each frame at the
+ * video's size; Fine at twice its width and height, scaled down to it before
+ * encoding (ShowroomModule.js recordTurntable) — four rendered pixels per
+ * video pixel, so thin bonds and cell edges come out smooth and a tracer's
+ * grain averages out, as in a PNG export at twice the size viewed at screen
+ * size. About 4× the render time; the video's size, bitrate and file stay
+ * those of Size and Quality.
+ * @type {{id: string, label: string}[]}
+ */
+export const DETAILS = [
+  { id: 'normal', label: 'Normal' },
+  { id: 'fine', label: 'Fine (2×)' },
+];
+export const DEFAULT_DETAIL = 'normal';
+/** Fine's render scale where nothing limits it. */
+export const FINE_SCALE = 2;
+/** Below this, a capped Fine is not worth its render time: Normal instead. */
+export const MIN_FINE_SCALE = 1.25;
+/** The largest frame Fine renders, in pixels: a 2D canvas every browser
+ *  allocates (iOS Safari's area limit is 4096×4096). */
+export const MAX_DETAIL_PIXELS = 4096 * 4096;
+
+/**
+ * The size a 360° frame is rendered at before it is scaled to the video's
+ * width×height. Normal: the video's own. Fine: FINE_SCALE× in each direction,
+ * unless that would exceed `maxScale` (what the caller can render in one pass:
+ * the GPU's size limit and the Allocated GPU memory) or `maxPixels` — then the
+ * largest scale that fits, in steps of 0.1, and none at all (Normal) below
+ * MIN_FINE_SCALE.
+ * @param {{width: number, height: number, detail?: string, maxScale?: number, maxPixels?: number}} opts
+ * @returns {{width: number, height: number, scale: number, capped: boolean, limit: 'gpu'|'pixels'|null}}
+ *   scale 1: rendered at the video's size; capped: Fine asked for, less than
+ *   FINE_SCALE given (scale 1: not available at this size); limit: what
+ *   capped it — maxScale ('gpu') or maxPixels ('pixels')
+ */
+export function detailRenderSize({ width, height, detail = DEFAULT_DETAIL, maxScale = Infinity,
+  maxPixels = MAX_DETAIL_PIXELS }) {
+  if (detail !== 'fine') return { width, height, scale: 1, capped: false, limit: null };
+  const gpu = maxScale > 0 ? maxScale : 0;
+  const pixels = Math.sqrt(Math.max(0, maxPixels) / Math.max(1, width * height));
+  const fit = Math.min(gpu, pixels);
+  if (fit >= FINE_SCALE) {
+    return { width: width * FINE_SCALE, height: height * FINE_SCALE, scale: FINE_SCALE, capped: false, limit: null };
+  }
+  const limit = gpu <= pixels ? 'gpu' : 'pixels';
+  // A 1 % margin for the renderer's own rounding up, then down to a tenth.
+  const scale = Math.floor(fit * 0.99 * 10 + 1e-9) / 10;
+  if (scale < MIN_FINE_SCALE) return { width, height, scale: 1, capped: true, limit };
+  return { width: Math.round(width * scale), height: Math.round(height * scale), scale, capped: true, limit };
+}
+
+/**
+ * Halve an RGBA image in each direction, every output pixel the rounded mean
+ * of the 2×2 block it covers: the exact filter for Fine detail's 2× (a canvas
+ * drawImage gives the same in Chromium, but not by specification).
+ * @param {Uint8ClampedArray | Uint8Array} src sw×sh RGBA
+ * @param {number} sw even @param {number} sh even
+ * @param {Uint8ClampedArray} [dst] (sw/2)×(sh/2) RGBA to fill (reused across frames)
+ * @returns {Uint8ClampedArray} dst
+ */
+export function boxDownsample2x(src, sw, sh, dst = new Uint8ClampedArray((sw >> 1) * (sh >> 1) * 4)) {
+  const dw = sw >> 1;
+  const dh = sh >> 1;
+  const row = sw * 4;
+  let o = 0;
+  for (let y = 0; y < dh; y++) {
+    let a = 2 * y * row;
+    for (let x = 0; x < dw; x++, a += 8) {
+      const b = a + row;
+      dst[o++] = (src[a] + src[a + 4] + src[b] + src[b + 4] + 2) >> 2;
+      dst[o++] = (src[a + 1] + src[a + 5] + src[b + 1] + src[b + 5] + 2) >> 2;
+      dst[o++] = (src[a + 2] + src[a + 6] + src[b + 2] + src[b + 6] + 2) >> 2;
+      dst[o++] = (src[a + 3] + src[a + 7] + src[b + 3] + src[b + 7] + 2) >> 2;
+    }
+  }
+  return dst;
+}
+
+/**
  * The Quality setting: a factor on the target bitrate (pickBitrate).
  * Balanced is the rate the line art needs to stay sharp while the whole
  * picture moves; Small file takes 40 % of it (thin lines soften and fine

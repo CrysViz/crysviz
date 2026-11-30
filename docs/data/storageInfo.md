@@ -54,6 +54,6 @@ another one for that start, which does not see them.
 
 **Trajectory memory** (Memory): how much memory a loaded trajectory's frames may take. A larger
 trajectory asks what to load: every n-th frame, the first frames that fit, or everything (this once,
-or raising this limit to fit). **Allocated GPU memory** (Graphics) applies to the PNG export only.
+or raising this limit to fit). **Allocated GPU memory** (Graphics) applies to the PNG export only, and to Showroom 360° videos, which render each frame the same way.
 
 Contact *Florian Trybel (florian.trybel@liu.se)* if you need any more information. 

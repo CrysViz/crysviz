@@ -5,7 +5,8 @@
 // - Showroom 360°: the structure turns once around a chosen axis at a chosen
 //   speed. Preview plays it live in the viewport; Record renders every frame
 //   offline at the chosen resolution (render/ShowroomModule.js recordTurntable)
-//   into a clip that loops seamlessly.
+//   into a clip that loops seamlessly — at Detail: Fine, at twice it, scaled
+//   down.
 // - Free recording: like a screen recording of the 3D view — Start, work
 //   with the structure as usual, Stop (the floating indicator, Esc, or the
 //   window) and the clip downloads. While it runs the window folds up to its
@@ -30,10 +31,10 @@ import { PIPELINE_CHANGED_EVENT } from '../render/pipeline/index.js';
 import { onActiveStructureChange, getContainerCount } from '../state/structures.js';
 import {
   startTurntablePreview, recordTurntable, startFreeRecording, probeVideoFormat,
-  tracerSamplesPerFrame, viewRegionPixels, showroomFrameSize, isTracerPipelineActive,
+  tracerSamplesPerFrame, viewRegionPixels, showroomFrameSize, showroomRenderSize, isTracerPipelineActive,
   computeContentScreenBox, turnCenterOnScreen, IMAGE_EXPORT_BLOCKED_REASON,
   TURN_SECONDS_MIN, TURN_SECONDS_MAX, TURN_SECONDS_DEFAULT, FRAME_RATES, DEFAULT_FPS, RESOLUTIONS,
-  DEFAULT_RESOLUTION, QUALITIES, DEFAULT_QUALITY, clampTurnSeconds, cleanFps, degreesPerSecond,
+  DEFAULT_RESOLUTION, QUALITIES, DEFAULT_QUALITY, DETAILS, DEFAULT_DETAIL, clampTurnSeconds, cleanFps, degreesPerSecond,
   turnFrameCount, pickBitrate,
   formatElapsed, videoFileName, recordingLimitSeconds, estimateBytes, MAX_RECORDING_BYTES,
   isPngCaptureInProgress,
@@ -54,6 +55,8 @@ import {
  *   the live view, so a preset above the view's own pixels only upscales
  * @property {string} quality the turntable's bitrate, a QUALITIES id
  * @property {string} freeQuality the free recording's
+ * @property {string} detail the turntable's render detail, a DETAILS id (a
+ *   free recording samples the live view: it has none)
  * @property {string} area an AREAS id
  * @property {boolean} structureOnly
  */
@@ -90,6 +93,7 @@ const DEFAULTS = {
   freeResolution: 'screen',
   quality: DEFAULT_QUALITY,
   freeQuality: DEFAULT_QUALITY,
+  detail: DEFAULT_DETAIL,
   area: 'view',
   structureOnly: false,
 };
@@ -111,6 +115,7 @@ function loadSettings() {
     freeResolution: pick(p.freeResolution, RESOLUTIONS.map((r) => r.id), DEFAULTS.freeResolution),
     quality: pick(p.quality, QUALITIES.map((q) => q.id), DEFAULTS.quality),
     freeQuality: pick(p.freeQuality, QUALITIES.map((q) => q.id), DEFAULTS.freeQuality),
+    detail: pick(p.detail, DETAILS.map((d) => d.id), DEFAULTS.detail),
     area: pick(p.area, AREAS.map(([id]) => id), DEFAULTS.area),
     structureOnly: !!p.structureOnly,
   };
@@ -301,17 +306,17 @@ function createShowroomDom() {
   speed.append(speedHead, speedControls);
   turn.append(turnRow, speed);
 
-  // Shared settings (Size and Quality: each mode its own).
+  // Shared settings (Size and Quality: each mode its own) and the 360°
+  // turn's Detail, in one grid: hidden in a free recording, Detail leaves
+  // Frame rate and Area the row they always had.
   const resolution = selectField('showroomResolution', 'Size', RESOLUTIONS.map((r) => [r.id, r.label]));
   const quality = selectField('showroomQuality', 'Quality', QUALITIES.map((q) => [q.id, q.label]));
-  const sizeRow = document.createElement('div');
-  sizeRow.className = 'showroom-row';
-  sizeRow.append(resolution.wrap, quality.wrap);
+  const detail = selectField('showroomDetail', 'Detail', DETAILS.map((d) => [d.id, d.label]));
   const fps = selectField('showroomFps', 'Frame rate', FRAME_RATES.map((f) => [f, `${f} fps`]));
   const area = selectField('showroomArea', 'Area', AREAS.map(([id, label]) => [id, label]));
   const sharedRow = document.createElement('div');
   sharedRow.className = 'showroom-row';
-  sharedRow.append(fps.wrap, area.wrap);
+  sharedRow.append(resolution.wrap, quality.wrap, detail.wrap, fps.wrap, area.wrap);
 
   const onlyRow = document.createElement('label');
   onlyRow.className = 'showroom-check';
@@ -320,7 +325,7 @@ function createShowroomDom() {
   structureOnly.id = 'showroomStructureOnly';
   onlyRow.append(structureOnly, document.createTextNode('Structure only (no axes, colour bars, legend)'));
 
-  fieldset.append(turn, sizeRow, sharedRow, onlyRow);
+  fieldset.append(turn, sharedRow, onlyRow);
 
   const info = document.createElement('p');
   info.className = 'showroom-info';
@@ -365,8 +370,8 @@ function createShowroomDom() {
   root.append(modes, fieldset, info, tracerWarning, note, actions, progress, status);
   return {
     root, modeTurn, modeFree, fieldset, turn, axis: axis.select, direction: direction.select,
-    slider, seconds, degOut, fps: fps.select, resolution: resolution.select, quality: quality.select, area: area.select,
-    structureOnly, info, note, tracerWarning, previewBtn, recordBtn, startBtn, progress, fill, progressText,
+    slider, seconds, degOut, fps: fps.select, resolution: resolution.select, quality: quality.select,
+    detail: detail.select, detailField: detail.wrap, area: area.select, structureOnly, info, note, tracerWarning, previewBtn, recordBtn, startBtn, progress, fill, progressText,
     cancelBtn, status,
   };
 }
@@ -388,6 +393,7 @@ export function buildShowroomPanel(body) {
   els.fps.value = String(settings.fps);
   els.resolution.value = modeResolution();
   els.quality.value = modeQuality();
+  els.detail.value = settings.detail;
   els.area.value = settings.area;
   els.structureOnly.checked = settings.structureOnly;
 
@@ -406,13 +412,14 @@ export function buildShowroomPanel(body) {
       settings.resolution = els.resolution.value;
       settings.quality = els.quality.value;
     }
+    settings.detail = DETAILS.some((d) => d.id === els.detail.value) ? els.detail.value : DEFAULT_DETAIL;
     settings.area = els.area.value;
     settings.structureOnly = els.structureOnly.checked;
     saveSettings();
     preview?.update({ axis: settings.axis, sign: sign() });
     refresh();
   };
-  for (const el of [els.axis, els.direction, els.fps, els.resolution, els.quality, els.area, els.structureOnly]) {
+  for (const el of [els.axis, els.direction, els.fps, els.resolution, els.quality, els.detail, els.area, els.structureOnly]) {
     el.addEventListener('change', onSetting);
   }
   const onSpeed = (value, from) => {
@@ -494,6 +501,8 @@ function refresh() {
   els.modeTurn.disabled = busy;
   els.modeFree.disabled = busy;
   els.turn.hidden = !turntable;
+  // A free recording samples the live view: no Detail.
+  els.detailField.hidden = !turntable;
   els.fieldset.disabled = busy;
   els.degOut.textContent = `${formatNumber(degreesPerSecond(settings.seconds))} °/s`;
 
@@ -519,14 +528,17 @@ function refresh() {
   const frames = turnFrameCount(fps, settings.seconds);
   const parts = [`${size.width}×${size.height}`, `${fps} fps`];
   if (turntable) parts.push(`${frames} frames (${formatNumber(frames / fps)} s, loops)`);
-  const extra = { size, fps, quality, seconds: turntable ? frames / fps : 0 };
+  const render = turntable ? showroomRenderSize({ ...size, crop, detail: settings.detail }) : null;
+  const detail = render && detailTexts(render, size);
+  els.detail.title = detail?.note || DETAIL_TITLE;
+  const extra = { size, fps, quality, seconds: turntable ? frames / fps : 0, tail: detail?.info ?? '' };
   // The format depends on size, rate and bitrate only: ask the encoder again
   // only when one of those changed (the speed slider fires this per step).
   const probeKey = `${size.width}x${size.height}@${fps}:${quality}${turntable ? '' : ':live'}`;
   if (probeKey === lastProbe.key && lastProbe.done) {
     setInfo(lastProbe.format, parts, extra, lastProbe.failed);
   } else {
-    setInfo(null, parts);
+    setInfo(null, parts, null, false, extra.tail);
     const token = ++probeToken;
     lastProbe = { key: probeKey, done: false, format: null, failed: false };
     probeVideoFormat({ width: size.width, height: size.height, fps, quality, realtime: !turntable }).then((format) => {
@@ -541,16 +553,10 @@ function refresh() {
   }
 
   els.tracerWarning.hidden = !tracer;
-  if (tracer) {
-    els.tracerWarning.textContent = turntable
-      ? `${tracerName()} is on: Record renders each of the ${frames} frames fully`
-        + `${tracerSamplesPerFrame() ? ` (${tracerSamplesPerFrame()} samples)` : ''}, so it can take a long time, especially `
-        + 'without a dedicated graphics card. Its fine grain also costs sharpness in a video: '
-        + 'choose Quality: High. For a quick video, pick a raster style in Visual ▸ Rendering.'
-      : freeRecordingOffText();
-  }
+  if (tracer) els.tracerWarning.textContent = render ? tracerWarningText(frames, render.scale) : freeRecordingOffText();
 
   const notes = [];
+  if (detail?.note) notes.push(detail.note);
   if (!turntable) {
     const limit = recordingLimitSeconds(pickBitrate({ width: size.width, height: size.height, fps, quality, codec: lastProbe.format?.codec ?? 'avc' }));
     notes.push(`Kept in memory until saved: stops by itself at ${Math.round(MAX_RECORDING_BYTES / 1e6)} MB `
@@ -567,16 +573,47 @@ function refresh() {
   els.note.hidden = notes.length === 0;
 }
 
+const DETAIL_TITLE = 'Fine renders each frame at twice the width and height and scales it down: '
+  + 'smoother thin lines and edges, less ray-tracing grain, about 4× the render time. '
+  + 'The video keeps its Size and Quality.';
+
+/**
+ * What the window says about the 360° turn's Detail: an addition to the
+ * format line when frames render larger than the video ("Fine: rendered at
+ * 3840×2160, ~4× the time"), and a note when Fine is capped at this size.
+ * @param {{width: number, height: number, scale: number, capped: boolean, limit: string | null}} render
+ *   showroomRenderSize
+ * @param {{width: number, height: number}} size the video's
+ */
+function detailTexts(render, size) {
+  const info = render.scale > 1
+    ? `Fine: rendered at ${render.width}×${render.height}${render.capped ? ` (${formatNumber(render.scale)}×)` : ''}, `
+      + `~${formatNumber(render.scale ** 2)}× the time`
+    : '';
+  let note = '';
+  if (render.capped) {
+    const why = `${size.width * 2}×${size.height * 2} is `
+      + (render.limit === 'pixels' ? 'too large for some browsers' : 'more than the graphics card renders in one pass');
+    note = render.scale > 1
+      ? `At this size Fine renders at ${formatNumber(render.scale)}×: ${why}`
+        + `${render.limit === 'gpu' ? ' (Settings ▸ Graphics ▸ Allocated GPU memory)' : ''}.`
+      : `Fine is not available at this size (${why}): Record uses Normal detail.`;
+  }
+  return { info, note };
+}
+
 /**
  * The format line: "MP4 (H.264) · 1920×1080 · 30 fps · 360 frames … · ~12 Mbit/s, ≈18 MB"
- * (a free recording, of no set length: "… · ~12 Mbit/s, up to ≈90 MB/min").
+ * (a free recording, of no set length: "… · ~12 Mbit/s, up to ≈90 MB/min"),
+ * then what Detail adds.
  * @param {VideoFormatPlan | null} format null while probing (or none found)
  * @param {string[]} parts
- * @param {{size: {width: number, height: number}, fps: number, quality: string, seconds: number} | null} [extra]
- *   null while probing
+ * @param {{size: {width: number, height: number}, fps: number, quality: string, seconds: number, tail?: string} | null} [extra]
+ *   null while probing; tail: detailTexts' info
  * @param {boolean} [failed]
+ * @param {string} [tail] extra's tail, while probing
  */
-function setInfo(format, parts, extra = null, failed = false) {
+function setInfo(format, parts, extra = null, failed = false, tail = extra?.tail ?? '') {
   if (!els) return;
   const head = failed ? 'Video unavailable' : format ? format.label : (extra ? 'No video encoder in this browser' : '…');
   let rate = '';
@@ -589,7 +626,7 @@ function setInfo(format, parts, extra = null, failed = false) {
     if (extra.seconds > 0) rate += `, ≈${formatSize(estimateBytes(bps, extra.seconds))}`;
     else rate += `, up to ≈${formatSize(estimateBytes(bps, 60))}/min`;
   }
-  els.info.textContent = `${head} · ${parts.join(' · ')}${rate}`;
+  els.info.textContent = `${head} · ${parts.join(' · ')}${rate}${tail ? ` · ${tail}` : ''}`;
 }
 
 function formatNumber(v) {
@@ -756,15 +793,16 @@ async function recordShowroom() {
   refresh();
   const started = performance.now();
   try {
-    const { blob } = await recordTurntable({
+    const { blob, render } = await recordTurntable({
       axis: settings.axis, sign: sign(), secondsPerTurn: settings.seconds, fps,
       width: size.width, height: size.height, crop: area.crop, structureOnly: settings.structureOnly,
-      format, quality: settings.quality, signal: abort.signal,
+      format, quality: settings.quality, detail: settings.detail, signal: abort.signal,
       onProgress: ({ frame, fraction }) => updateProgress(fraction, `Frame ${frame} / ${frames}`),
     });
     const name = videoFileName(currentBaseName(), 'showroom', format.extension);
     downloadBlob(name, blob);
-    setStatus(`Saved ${name} (${formatSize(blob.size)}, rendered in ${formatElapsed(performance.now() - started)}).`);
+    const at = render.scale > 1 ? ` at ${formatNumber(render.scale)}×` : '';
+    setStatus(`Saved ${name} (${formatSize(blob.size)}, rendered${at} in ${formatElapsed(performance.now() - started)}).`);
   } catch (e) {
     if (e?.name === 'AbortError') setStatus('Recording cancelled.');
     else {
@@ -1064,6 +1102,21 @@ let structuresWatched = false;
 /** "Ray tracing" / "Path tracing", for the active tracer. */
 function tracerName() {
   return general.renderPipeline === 'pathtrace' ? 'Path tracing' : 'Ray tracing';
+}
+
+/** The 360° mode's warning under a tracer: slow, and how to get a sharp
+ *  video (Detail: Fine averages four traced pixels into each video pixel,
+ *  as a PNG export at twice the size viewed at screen size does).
+ *  @param {number} frames @param {number} scale the frames' render scale (showroomRenderSize) */
+function tracerWarningText(frames, scale) {
+  const samples = tracerSamplesPerFrame();
+  const fine = settings.detail === 'fine';
+  const at = scale > 1 ? ` at ${formatNumber(scale)}× (Detail: Fine, about ${formatNumber(scale ** 2)}× the time of Normal)` : '';
+  return `${tracerName()} is on: Record traces each of the ${frames} frames fully`
+    + `${samples ? ` (${samples} samples)` : ''}${at}, which can take long without a dedicated graphics card. `
+    + (fine ? 'Choose Quality: High to keep it sharp in the video.'
+      : 'For PNG-like sharpness choose Detail: Fine (about 4× the time) and Quality: High.')
+    + ' For a quick video, pick a raster style in Visual ▸ Rendering.';
 }
 
 /** Why free recording is off under a tracer, and what to do instead. */

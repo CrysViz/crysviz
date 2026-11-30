@@ -1,6 +1,6 @@
 # Showroom
 
-Videos of the structure for talks and slides. Open it from **Files ▸ Download ▸ Video…** (or search for *video*). Two modes share the frame rate and area settings; each keeps its own size and quality.
+Videos of the structure for talks and slides. Open it from **Files ▸ Download ▸ Video…** (or search for *video*). Two modes share the frame rate and area settings; each keeps its own size and quality, and **Detail** is for Showroom 360° only.
 
 ## Showroom 360°
 
@@ -11,8 +11,9 @@ The structure turns once, all the way round, and the video loops seamlessly: set
 - **Speed**: seconds per full turn (2–60 s), with the angular speed in °/s. The clip is exactly one turn long.
 - **▶ Preview** plays the turn in the view at the chosen speed until **■ Stop preview**, which puts the view back where it was. Grabbing the view (drag, wheel) or loading a structure ends the preview where it is.
 - **● Record** renders every frame offline at the chosen size — independent of the screen and of how fast the computer is — then downloads `<structure>_showroom.mp4`. The view is put back exactly afterwards. **Cancel** stops it.
+- **Detail**: **Normal** renders each frame at the video's size. **Fine (2×)** renders it at twice the width and height — the structure, the axes gizmo, colour bars and legends alike, so everything keeps its size in the picture — and scales it down to the video's size (each video pixel the average of four), as an image export at twice the size looks on screen: thin bonds and cell edges come out smooth, and ray-tracing grain averages out. It takes about 4× as long to render; the video's size, bitrate and file size stay those of **Size** and **Quality**. Where twice the size is too large — more than the graphics card renders in one pass (the limit grows with **Allocated GPU memory** in **Settings ▸ Graphics**), or more than 4096×4096 pixels, which some browsers cannot draw (twice 4K is) — Fine renders at the largest scale that fits, which the window shows, or not at all below 1.25× (Record then uses Normal, and the window says so). The line under the settings shows the size frames are rendered at.
 
-With ray or path tracing on, a warning in this window says so: every frame is traced to full quality, which can take a long time (especially without a dedicated graphics card), and the fine grain of ray tracing costs some sharpness in a video, so choose **Quality: High**. Switch to a raster style in **Visual ▸ Rendering** for a quick video. Free recording is off while ray or path tracing is on, because the view is grainy whenever it moves; switching to a tracer during a free recording stops it and saves what was recorded.
+With ray or path tracing on, a warning in this window says so: every frame is traced to full quality, which can take a long time (especially without a dedicated graphics card). A video at Normal detail is less sharp than an image export, which is usually made at a larger size: for the same sharpness choose **Detail: Fine** (about 4× the time) and **Quality: High**, which keeps the fine grain from costing sharpness in the video. Switch to a raster style in **Visual ▸ Rendering** for a quick video. Free recording is off while ray or path tracing is on, because the view is grainy whenever it moves; switching to a tracer during a free recording stops it and saves what was recorded.
 
 ## Free recording
 

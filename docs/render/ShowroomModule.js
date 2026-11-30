@@ -13,7 +13,8 @@
 // - the live preview of that turn in the viewport, and the offline recording,
 //   which renders every frame through the PNG export's path
 //   (render/ImageExportModule.js renderStructureForExport) at the video's
-//   resolution, overlays (gizmo, colour bars, legend) included;
+//   resolution, overlays (gizmo, colour bars, legend) included — or, at
+//   Detail: Fine, at twice it, scaled down to it before encoding;
 // - the free recording, which samples the live view at a constant frame rate
 //   while the user works, and draws the overlays on each frame the way the
 //   PNG export does, at the video's size.
@@ -26,14 +27,14 @@ import {
 } from './AnimateModule.js';
 import {
   renderStructureForExport, drawExportOverlays, drawGizmoAndLegend, gizmoOutputRect, gizmoRenderSize,
-  restoreLiveGizmo, computeExportViewMapping, mainExportSource, colorToCss, blockImageCaptures,
+  restoreLiveGizmo, computeExportViewMapping, mainExportSource, colorToCss, blockImageCaptures, exportOnePassScale,
 } from './ImageExportModule.js';
 import { CanvasPainter } from './exportPainters.js';
 import { listActiveColorBars } from '../ui/ColorBarRegistry.js';
 import { recordFrames, createVideoSink } from './VideoEncoderModule.js';
 import {
   turntableAngle, turnFrameCount, previewAngle, clampTurnSeconds, cropToCanvasRect, videoFrameSize, MAX_FRAME_DIM,
-  MAX_RECORDING_BYTES, MAX_RECORDING_SECONDS,
+  MAX_RECORDING_BYTES, MAX_RECORDING_SECONDS, detailRenderSize, boxDownsample2x,
 } from './videoPlan.js';
 
 /** @typedef {import('./videoPlan.js').VideoFormatPlan} VideoFormatPlan */
@@ -291,25 +292,77 @@ export function stopTurntablePreview() {
 // ---- offline turntable recording -------------------------------------------------
 
 /**
+ * The size each frame of a 360° recording of `crop` at width×height is
+ * rendered at, before it is scaled to the video's size (videoPlan.js
+ * detailRenderSize): the video's own at Detail: Normal; at Fine, twice it in
+ * each direction — or the largest scale the export still renders in one pass
+ * with the pipeline active now (ImageExportModule.js exportOnePassScale: the
+ * GPU's size limit, the Allocated GPU memory) and a canvas every browser
+ * allocates, none below 1.25×.
+ * @param {{width: number, height: number, crop: Crop | null, detail?: string}} opts
+ */
+export function showroomRenderSize({ width, height, crop, detail }) {
+  const maxScale = detail === 'fine' ? exportOnePassScale({ width, height, crop: crop ?? FULL_VIEW }) : Infinity;
+  return detailRenderSize({ width, height, detail, maxScale });
+}
+
+/**
+ * What scales a frame rendered at Fine detail down to the video's
+ * width×height: an exact 2×2 box average at 2× (the same in every browser),
+ * the canvas's high-quality smoothing at a capped, fractional scale. One
+ * canvas for the whole recording (the encoder copies each frame as it takes
+ * it).
+ * @param {number} width @param {number} height
+ * @returns {(ex: {canvas: HTMLCanvasElement, ctx: CanvasRenderingContext2D}) => HTMLCanvasElement}
+ */
+function createDownsampler(width, height) {
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = /** @type {CanvasRenderingContext2D} */ (canvas.getContext('2d', { alpha: false }));
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
+  /** @type {ImageData | null} */
+  let image = null;
+  return ({ canvas: src, ctx: sctx }) => {
+    if (src.width === 2 * width && src.height === 2 * height) {
+      image ??= ctx.createImageData(width, height);
+      boxDownsample2x(sctx.getImageData(0, 0, src.width, src.height).data, src.width, src.height, image.data);
+      ctx.putImageData(image, 0, 0);
+    } else {
+      ctx.drawImage(src, 0, 0, src.width, src.height, 0, 0, width, height);
+    }
+    return canvas;
+  };
+}
+
+/**
  * Record one full turn as a video: frame i at i·360°/N (N = fps × seconds
  * per turn; the 360° frame is left out so the clip loops seamlessly),
- * rendered at width×height through the image export's renderer — the same
- * crop semantics, overlays and background as a PNG of that region. The
- * camera is restored exactly afterwards, also on cancel or error. With a
- * ray/path tracer active, each frame is traced to convergence.
+ * rendered through the image export's renderer — the same crop semantics,
+ * overlays and background as a PNG of that region — at width×height, or at
+ * Detail: Fine at showroomRenderSize's larger size (structure and overlays
+ * alike, so the overlays keep their size relative to the picture), scaled
+ * down to width×height before encoding. The camera is restored exactly
+ * afterwards, also on cancel or error. With a ray/path tracer active, each
+ * frame is traced to convergence.
  * @param {{axis: TurnAxis, sign: 1|-1, secondsPerTurn: number, fps: number,
  *   width: number, height: number, crop?: Crop | null, structureOnly?: boolean,
- *   format?: VideoFormatPlan | null, quality?: string, signal?: AbortSignal,
+ *   format?: VideoFormatPlan | null, quality?: string, detail?: string, signal?: AbortSignal,
  *   onProgress?: (p: {frame: number, frames: number, fraction: number}) => void}} opts
- *   quality: a videoPlan.js QUALITIES id (the bitrate)
- * @returns {Promise<{blob: Blob, format: VideoFormatPlan, frames: number}>}
+ *   quality: a videoPlan.js QUALITIES id (the bitrate); detail: a DETAILS id
+ * @returns {Promise<{blob: Blob, format: VideoFormatPlan, frames: number,
+ *   render: {width: number, height: number, scale: number, capped: boolean, limit: 'gpu'|'pixels'|null}}>}
+ *   render: the size the frames were rendered at (showroomRenderSize)
  */
 export async function recordTurntable({ axis, sign, secondsPerTurn, fps, width, height,
-  crop = null, structureOnly = false, format = null, quality, signal, onProgress }) {
+  crop = null, structureOnly = false, format = null, quality, detail, signal, onProgress }) {
   stopTurntablePreview();
   const snap = snapshotCamera();
   if (!snap) throw new Error('Scene is not ready.');
   const frames = turnFrameCount(fps, secondsPerTurn);
+  const render = showroomRenderSize({ width, height, crop, detail });
+  const downsample = render.scale > 1 ? createDownsampler(width, height) : null;
   const axisVec = turnAxisVector(axis, snap);
   stopControlsMomentum();
   const resumeAutoRotation = suspendAutoRotation();
@@ -335,18 +388,18 @@ export async function recordTurntable({ axis, sign, secondsPerTurn, fps, width, 
         // does not.
         syncCameraDependentState();
         return renderStructureForExport({
-          width, height, crop: crop ?? FULL_VIEW, transparent: false, structureOnly, signal,
+          width: render.width, height: render.height, crop: crop ?? FULL_VIEW, transparent: false, structureOnly, signal,
           // Tracers: a frame is many samples; report the fraction within it.
           onProgress: ({ current, target }) => {
             if (target > 0) onProgress?.({ frame: i, frames, fraction: (i + Math.min(1, current / target)) / frames });
           },
         }, async (ex) => {
           drawExportOverlays(new CanvasPainter(ex.ctx), ex, { structureOnly });
-          return ex.canvas;
+          return downsample ? downsample(ex) : ex.canvas;
         });
       },
     });
-    return { ...result, frames };
+    return { ...result, frames, render };
   } finally {
     releaseImageCaptures();
     app.controls.enabled = controlsWereEnabled;

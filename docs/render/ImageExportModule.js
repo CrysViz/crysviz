@@ -1175,6 +1175,80 @@ export function computeExportViewMapping(opts) {
   return { ...layout, map: buildOutputMap(layout, srcW, srcH) };
 }
 
+/**
+ * The source render planned for `layout`, and the limits of one GL surface.
+ *
+ * Size: the cropped region maps ~1:1 (slightly super-sampled for AA) to the
+ * output box, capped by the requested output size (memory guard —
+ * escalating the source render unboundedly, plus the tracers' float
+ * accumulation targets, OOM-crashed Firefox on ~4K exports). Take the MAX of
+ * the two fill candidates (matching #view's own aspect ratio) so the render
+ * is big enough in BOTH dimensions regardless of how the crop's aspect
+ * compares to the output's — for a crop-tool selection the two already match
+ * (CropOverlay.js enforces it), so this reduces to the exact same size either
+ * way; for the no-crop fallback (full view, output aspect unconstrained) it
+ * avoids under-sizing one axis. Tracers skip the supersample: their AA comes
+ * from the accumulation jitter.
+ *
+ * GPU-side limits. Dimensions come from the driver; MEMORY does not — the
+ * driver-reported MAX_TEXTURE_SIZE says nothing about it, and over-memory
+ * allocations tend not to fail cleanly: they crash the driver/GPU process,
+ * and Chromium answers repeated GPU crashes by disabling WebGL for the whole
+ * browser session until restart. WebGL cannot query real GPU memory, so the
+ * area budget comes from the Settings > Graphics slider (user-asserted,
+ * defaults safe for integrated GPUs). Tracers in export (paced) mode hold TWO
+ * full-size RGBA32F targets (the display snapshot is shrunk for the export —
+ * RayTracingPipeline's beginPacedRender) plus the drawing buffer; raster
+ * pipelines just the buffer.
+ * @returns {{srcW: number, srcH: number, glMaxDim: number, maxPixels: number, isTracer: boolean}}
+ */
+function planSourceRender(layout, src) {
+  const { width, height, cropFracW, cropFracH, srcAspect } = layout;
+  const isTracer = !!src.pipeline?.isConverged;
+  const SS = isTracer ? 1.0 : 1.25;
+  const scaleToFillW = width / Math.max(cropFracW, 1e-3);
+  const scaleToFillH = height / Math.max(cropFracH, 1e-3);
+  let srcW = Math.ceil(Math.max(scaleToFillW, scaleToFillH * srcAspect) * SS);
+  let srcH = Math.ceil(srcW / srcAspect);
+
+  // CPU-side sanity: the source is composited on a 2D canvas, so cap by
+  // the requested output (no point rendering beyond output x SS) and an
+  // absolute dimension guard (createVerifiedCanvas still proves whatever
+  // survives this cap actually allocates).
+  const srcCap = Math.min(Math.ceil(Math.max(width, height) * SS), 16384);
+  if (srcW > srcCap || srcH > srcCap) {
+    const k = srcCap / Math.max(srcW, srcH);
+    srcW = Math.max(1, Math.floor(srcW * k));
+    srcH = Math.max(1, Math.floor(srcH * k));
+  }
+
+  const gl = src.renderer.getContext();
+  const glMaxDim = Math.min(
+    gl.getParameter(gl.MAX_RENDERBUFFER_SIZE) || 4096,
+    gl.getParameter(gl.MAX_TEXTURE_SIZE) || 4096,
+    8192,
+  );
+  const bytesPerPixel = isTracer ? 48 : 16;
+  return { srcW, srcH, glMaxDim, maxPixels: renderMemoryBudgetBytes() / bytesPerPixel, isTracer };
+}
+
+/**
+ * How many times larger (in each direction) than opts.width×opts.height the
+ * same export could be and still render in ONE pass with the pipeline active
+ * now: one GL surface, within the GPU's size limits and the Allocated GPU
+ * memory budget (planSourceRender). Beyond it the source is rendered in tiles
+ * — or, for a perspective-camera tracer, which cannot be tiled, capped and
+ * upscaled. The Showroom's Fine detail stays within it. 0 without a scene.
+ * @param {{width:number, height:number, margin?:number,
+ *   crop?:{x0:number,y0:number,x1:number,y1:number}, source?:ExportSource}} opts
+ */
+export function exportOnePassScale(opts) {
+  const src = sourceOf(opts);
+  if (!src.renderer || !src.scene || !src.camera) return 0;
+  const { srcW, srcH, glMaxDim, maxPixels } = planSourceRender(computeExportLayout(opts, src), src);
+  return Math.min(glMaxDim / srcW, glMaxDim / srcH, Math.sqrt(maxPixels / (srcW * srcH)));
+}
+
 // --- Structure render + overlay compositing ---------------------------------
 
 /**
@@ -1212,7 +1286,7 @@ async function renderStructureForExportImpl(opts, consume) {
     throw new Error('Scene is not ready.');
   }
   const layout = computeExportLayout(opts, src);
-  const { width, height, crop, win, viewRect, cropFracW, cropFracH, srcAspect } = layout;
+  const { width, height, crop, win, viewRect } = layout;
   const transparent = !!opts.transparent;
   if (!isIdentityWindow(win) && src.pipeline?.isConverged
       && src.camera?.isOrthographicCamera !== true) {
@@ -1252,59 +1326,10 @@ async function renderStructureForExportImpl(opts, consume) {
     src.renderer.setClearAlpha(0);
     general.rtResolutionScale = 1;
 
-    const innerW = width;
-    const innerH = height;
-
-    // --- Choose the source render size so the cropped region maps ~1:1
-    //     (slightly super-sampled for AA) to the inner output box, capped by
-    //     both the GPU limits and the requested output size (memory guard —
-    //     escalating the source render unboundedly, plus the tracers' float
-    //     accumulation targets, OOM-crashed Firefox on ~4K exports). Take the
-    //     MAX of the two fill candidates (matching #view's own aspect ratio)
-    //     so the render is big enough in BOTH dimensions regardless of how
-    //     the crop's aspect compares to the output's — for a crop-tool
-    //     selection the two already match (CropOverlay.js enforces it), so
-    //     this reduces to the exact same size either way; for the no-crop
-    //     fallback (full view, output aspect unconstrained) it avoids
-    //     under-sizing one axis. Tracers skip the supersample: their AA comes
-    //     from the accumulation jitter.
-    const SS = src.pipeline?.isConverged ? 1.0 : 1.25;
-    const scaleToFillW = innerW / Math.max(cropFracW, 1e-3);
-    const scaleToFillH = innerH / Math.max(cropFracH, 1e-3);
-    let srcW = Math.ceil(Math.max(scaleToFillW, scaleToFillH * srcAspect) * SS);
-    let srcH = Math.ceil(srcW / srcAspect);
-
-    // CPU-side sanity: the source is composited on a 2D canvas, so cap by
-    // the requested output (no point rendering beyond output x SS) and an
-    // absolute dimension guard (createVerifiedCanvas still proves whatever
-    // survives this cap actually allocates).
-    const srcCap = Math.min(Math.ceil(Math.max(width, height) * SS), 16384);
-    if (srcW > srcCap || srcH > srcCap) {
-      const k = srcCap / Math.max(srcW, srcH);
-      srcW = Math.max(1, Math.floor(srcW * k));
-      srcH = Math.max(1, Math.floor(srcH * k));
-    }
-
-    // GPU-side limits. Dimensions come from the driver; MEMORY does not —
-    // the driver-reported MAX_TEXTURE_SIZE says nothing about it, and
-    // over-memory allocations tend not to fail cleanly: they crash the
-    // driver/GPU process, and Chromium answers repeated GPU crashes by
-    // disabling WebGL for the whole browser session until restart. WebGL
-    // cannot query real GPU memory, so the area budget comes from the
-    // Settings > Graphics slider (user-asserted, defaults safe for
-    // integrated GPUs). Tracers in export (paced) mode hold TWO full-size
-    // RGBA32F targets (the display snapshot is shrunk for the export —
-    // RayTracingPipeline's beginPacedRender) plus the drawing buffer;
-    // raster pipelines just the buffer.
-    const gl = src.renderer.getContext();
-    const glMaxDim = Math.min(
-      gl.getParameter(gl.MAX_RENDERBUFFER_SIZE) || 4096,
-      gl.getParameter(gl.MAX_TEXTURE_SIZE) || 4096,
-      8192,
-    );
-    const isTracer = !!src.pipeline?.isConverged;
-    const bytesPerPixel = isTracer ? 48 : 16;
-    const maxPixels = renderMemoryBudgetBytes() / bytesPerPixel;
+    // --- The source render size, and what one GL surface holds.
+    const plan = planSourceRender(layout, src);
+    let { srcW, srcH } = plan;
+    const { glMaxDim, maxPixels, isTracer } = plan;
 
     // Whether one GL surface can hold the whole source, and whether the
     // pipeline/camera combination can express tiles — everything except a
