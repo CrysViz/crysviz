@@ -443,12 +443,25 @@
   flex: none;
 }
 
+/* A line's positions on a grid: equal cells, as wide as its widest value
+   (data-cell from MoyoWASM.js picksHtml), as many per row as fit, so the
+   positions of a line stand in columns. */
 .sym-el-positions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
+  --pos-cell: 2.4em;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(var(--pos-cell), 1fr));
   gap: 2px;
   padding-top: 2px;
+}
+
+.sym-el-positions[data-cell="m"] { --pos-cell: 4.2em; }
+.sym-el-positions[data-cell="l"] { --pos-cell: 6.4em; }
+.sym-el-positions[data-cell="xl"] { --pos-cell: 8.6em; }
+
+.sym-el-positions .sym-el-pos {
+  width: 100%;
+  text-align: center;
+  white-space: nowrap;
 }
 
 /* One position: pressed = checked (drawn by Checked). */

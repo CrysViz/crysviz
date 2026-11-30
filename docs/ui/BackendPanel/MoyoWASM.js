@@ -1471,6 +1471,10 @@ function picksHtml(model, checked, ticked, pinnedKey) {
     const drawn = classes.filter((c) => c.ids.some((id) => isSymmetryElementDrawn(byId.get(id)))).length;
     const items = [...lines.entries()].map(([key, { e, orientation, classes: on }]) => {
       const { label, values } = factorPositions(on.map((c) => c.representative.locus));
+      // The positions sit on a grid whose cells fit the line's widest value:
+      // a fraction (¼), a pair (¼, ¾), a point ((½, ½, ½)) or a longer locus.
+      const longest = Math.max(...values.map((v) => [...v].length));
+      const cell = longest <= 2 ? 's' : longest <= 5 ? 'm' : longest <= 9 ? 'l' : 'xl';
       const isDrawn = (c) => c.ids.some((id) => isSymmetryElementDrawn(byId.get(id)));
       const pills = on.map((c, k) => {
         const rep = c.representative;
@@ -1499,7 +1503,7 @@ function picksHtml(model, checked, ticked, pinnedKey) {
           title="${escapeHtml(`${meaningLine(e.symbol)}\nHover to find ${on.length === 1 ? 'it' : 'them'}, click to keep ${
   on.length === 1 ? 'it' : 'them'} lit.`)}"><span class="sym-el-swatch ${symElTint(e)}" aria-hidden="true"></span><span
           class="sym-el-symbol">${escapeHtml(e.label)}</span><span class="sym-el-locus">${escapeHtml(where)}</span></button><span
-          class="sym-el-positions">${pills}</span></li>`;
+          class="sym-el-positions" data-cell="${cell}">${pills}</span></li>`;
     }).join('');
     return `<div class="sym-el-group" data-family="${family}">
         <div class="sym-el-group-title"><span>${escapeHtml(SYM_EL_FAMILY_TITLES[family])}</span>
