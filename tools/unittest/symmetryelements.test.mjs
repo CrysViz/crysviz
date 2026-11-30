@@ -100,6 +100,7 @@ const P4bm = group('-y,x,z', 'x+1/2,-y+1/2,z');
 const P6mm = group('x-y,x,z', '-y,-x,z');
 const Pn3n = group('z,x,y', '-y+1/2,x,z', '-x+1/2,-y+1/2,z', '-x,-y,-z'); // origin choice 2
 const I4mcm = group('x+1/2,y+1/2,z+1/2', '-y,x,z', '-x,y,-z+1/2', '-x,-y,-z');
+const I4cm = group('x+1/2,y+1/2,z+1/2', '-y,x,z', 'x,-y,z+1/2');
 const P42mnm = group('-y+1/2,x+1/2,z+1/2', '-x,-y,z', 'x+1/2,-y+1/2,-z+1/2', '-x,-y,-z');
 
 /** The same group with its origin moved: x' = x + s, so (W, w) -> (W, w + s - W s). */
@@ -726,7 +727,9 @@ test('the full symbols: one per group, in the standard setting, screws as n_m', 
   assert.equal(fullSymbol(2), 'P -1');
   assert.equal(fullSymbol(14), 'P 1 2_1/c 1');
   assert.equal(fullSymbol(62), 'P 2_1/n 2_1/m 2_1/a');
+  assert.equal(fullSymbol(108), 'I 4 c m');
   assert.equal(fullSymbol(136), 'P 4_2/m 2_1/n 2/m');
+  assert.equal(fullSymbol(140), 'I 4/m 2/c 2/m');
   assert.equal(fullSymbol(166), 'R -3 2/m');
   assert.equal(fullSymbol(194), 'P 6_3/m 2/m 2/c');
   assert.equal(fullSymbol(221), 'P 4/m -3 2/m');
@@ -858,6 +861,35 @@ test('the symbol view: one element per part, the copy nearest the cell centre', 
       }
     }
   }
+});
+
+test('I4cm and I4/mcm: the m across [1-10] is the mirror at x-y=±½, not the e-plane between', () => {
+  // Across [1-10] both groups have mirrors at x-y=±½ and the double glide e
+  // (c/2 and (a+b)/2) through x-y=0, the plane through the cell centre. The
+  // symbol's third part is m, so the mirror is drawn - never the e-plane,
+  // which is no plane the symbol names.
+  for (const [ops, number] of [[I4cm, 108], [I4mcm, 140]]) {
+    const { view, picks, byId } = viewOf(ops, number);
+    assert.equal(view.parts[2].text, number === 108 ? 'm' : '2/m');
+    const plane = view.parts[2].ids.map((id) => byId.get(id)).find((e) => e.family === 'planes');
+    assert.equal(plane.symbol, 'm', `${number}: ${picks[2].join(' | ')}`);
+    assert.ok(['x-y=½', 'x-y=-½'].includes(plane.locus), plane.text);
+    assert.ok(view.parts.every((p) => p.missing.length === 0), `${number}: nothing missing`);
+    // Hovering lights the mirrors across [1-10], not the e-planes.
+    assert.ok(view.parts[2].copies.map((id) => byId.get(id)).filter((e) => e.family === 'planes')
+      .every((e) => e.symbol === 'm'));
+    // The c of the second part is the c-glide across [100].
+    assert.ok(picks[1].some((t) => t.startsWith('c ⊥ [100]')), picks[1].join(' | '));
+  }
+});
+
+test('a part whose letter the cell lacks is missing, not stood in for by another plane', () => {
+  // I4/mcm's elements without its mirrors across [1-10]: the m is missing,
+  // the e-planes left there do not stand in for it.
+  const elements = symmetryElementsInCell(I4mcm).filter((e) => !(e.symbol === 'm' && e.plane.h.join() === '1,-1,0'));
+  const view = symbolView(elements, { number: 140, lattice: CELLS.tetragonal });
+  assert.deepEqual(view.parts[2].missing, ['m']);
+  assert.ok(view.parts[2].ids.every((id) => elements.find((e) => e.id === id).family !== 'planes'));
 });
 
 test('every group in the tables finds what its full symbol names', () => {

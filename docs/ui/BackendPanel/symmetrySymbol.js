@@ -34,7 +34,10 @@
  * standard setting (moyo's 'Standard' cell): the reference settings' hm_full
  * of data/symmetry_basics.json, screws written n_m, except Nos. 47-74, which
  * that table gives in short form - there the full symbols of the
- * International Tables (Vol. A, Table 4.3.2.1) are used.
+ * International Tables (Vol. A, Table 4.3.2.1) are used - and Nos. 108 and
+ * 140, where the table writes "I 4 c c" and "I 4/m 2/c 2/c": across [1-10]
+ * these groups have mirrors (and the double glide e between them), no c, and
+ * the tables' symbols are I 4 c m and I 4/m 2/c 2/m.
  */
 export const FULL_SYMBOLS = [
   "P 1", "P -1", "P 1 2 1", "P 1 2_1 1", "C 1 2 1", "P 1 m 1",
@@ -54,13 +57,13 @@ export const FULL_SYMBOLS = [
   "P 4/n", "P 4_2/n", "I 4/m", "I 4_1/a", "P 4 2 2", "P 4 2_1 2",
   "P 4_1 2 2", "P 4_1 2_1 2", "P 4_2 2 2", "P 4_2 2_1 2", "P 4_3 2 2", "P 4_3 2_1 2",
   "I 4 2 2", "I 4_1 2 2", "P 4 m m", "P 4 b m", "P 4_2 c m", "P 4_2 n m",
-  "P 4 c c", "P 4 n c", "P 4_2 m c", "P 4_2 b c", "I 4 m m", "I 4 c c",
+  "P 4 c c", "P 4 n c", "P 4_2 m c", "P 4_2 b c", "I 4 m m", "I 4 c m",
   "I 4_1 m d", "I 4_1 c d", "P -4 2 m", "P -4 2 c", "P -4 2_1 m", "P -4 2_1 c",
   "P -4 m 2", "P -4 c 2", "P -4 b 2", "P -4 n 2", "I -4 m 2", "I -4 c 2",
   "I -4 2 m", "I -4 2 d", "P 4/m 2/m 2/m", "P 4/m 2/c 2/c", "P 4/n 2/b 2/m", "P 4/n 2/n 2/c",
   "P 4/m 2_1/b 2/m", "P 4/m 2_1/n 2/c", "P 4/n 2_1/m 2/m", "P 4/n 2_1/c 2/c", "P 4_2/m 2/m 2/c", "P 4_2/m 2/c 2/m",
   "P 4_2/n 2/b 2/c", "P 4_2/n 2/n 2/m", "P 4_2/m 2_1/b 2/c", "P 4_2/m 2_1/n 2/m", "P 4_2/n 2_1/m 2/c", "P 4_2/n 2_1/c 2/m",
-  "I 4/m 2/m 2/m", "I 4/m 2/c 2/c", "I 4_1/a 2/m 2/d", "I 4_1/a 2/c 2/d", "P 3", "P 3_1",
+  "I 4/m 2/m 2/m", "I 4/m 2/c 2/m", "I 4_1/a 2/m 2/d", "I 4_1/a 2/c 2/d", "P 3", "P 3_1",
   "P 3_2", "R 3", "P -3", "R -3", "P 3 1 2", "P 3 2 1",
   "P 3_1 1 2", "P 3_1 2 1", "P 3_2 1 2", "P 3_2 2 1", "R 3 2", "P 3 m 1",
   "P 3 1 m", "P 3 c 1", "P 3 1 c", "R 3 m", "R 3 c", "P -3 1 2/m",
@@ -366,15 +369,13 @@ export function symbolView(elements, { number, lattice, conventional = null, sho
     if (plane) {
       const planes = elements.filter((e) => e.family === 'planes' && direction
         && parallel(e.direction, direction, lattice));
-      // The symbol's letter; else the same plane under another name: a double
-      // glide e carries the symbol's c (I4/mcm's diagonal planes), and
-      // whatever glide is there beats nothing.
-      const found = nearestCentre(planes.filter((e) => e.symbol === plane), lattice)
-        ?? (plane !== 'm' ? nearestCentre(planes.filter((e) => e.symbol === 'e'), lattice)
-          ?? nearestCentre(planes.filter((e) => e.kind === 'glide'), lattice) : null);
+      // Exactly the symbol's letter: a plane of another letter is another
+      // element, so none of it is missing rather than stood in for.
+      const named = planes.filter((e) => e.symbol === plane);
+      const found = nearestCentre(named, lattice);
       if (found) {
         ids.push(found.id);
-        copies.push(...planes.filter((e) => e.symbol === found.symbol));
+        copies.push(...named);
       } else {
         missing.push(plane);
       }
