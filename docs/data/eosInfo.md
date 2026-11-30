@@ -78,14 +78,16 @@ jump checks. The same checks are in Python: `from crysviz.eos import analyze_eos
 
 ## Copying the results
 
-The **⧉** beside the P-V Fit and E-V Fit headings copies that fit as text, as the Files window's
-Parameters blocks do: a heading line with the equation of state and the number of points, then
-V₀, K₀, K₀′ (and E₀) with their errors and units, and the RMS error and largest residual — the
-values the table shows. The two-branch view's **⧉** copies both branches' fits, the transition
-pressure and the volume collapse. **Copy all** (under the results) copies everything at once: what
-was fitted, both fits, the reference fit, the two branches when a jump was found, and every point
-as a tab-separated V E P table (with each point's structure), which pastes into a spreadsheet or
-a script. A single value still copies with a click on it.
+The **⧉** beside the P-V Fit and E-V Fit headings copies that fit, as the Files window's Parameters
+blocks do: a heading line with the equation of state and the number of points, then a
+space-separated table, one row per parameter — name, value, error, unit (V₀, K₀, K₀′, E₀, the RMS
+error and the largest residual; "fixed" as the error of K₀′ in 2nd-order Birch–Murnaghan). The
+numbers are rounded to what an EOS is good for: volumes to 0.01 Å³, K₀ and pressures to 0.01 GPa,
+K₀′ to 0.01, energies to 0.1 meV. The two-branch view's **⧉** copies both branches' fits, the
+transition pressure and the volume collapse. **Copy all** (under the results) copies everything at
+once: what was fitted, both fits, the reference fit, the two branches when a jump was found, and
+every point as a V E P table at full precision (with each point's structure last), so the points can
+be fitted again elsewhere. A single value still copies, unrounded, with a click on it.
 
 ## EOS trajectory
 

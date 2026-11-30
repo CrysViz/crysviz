@@ -1,9 +1,10 @@
 // EOS Fitting's copy buttons (ui/EOSPanel.js eosCopyText, eos/eosCopyText.js),
 // as the Files window's Parameters blocks have: a ⧉ beside the P-V Fit and
-// E-V Fit headings copies that fit as text — the very values the tables show
-// — and flashes; "Copy all" adds what was fitted, the reference fit and every
-// point (tab-separated); the two-branch view's ⧉ copies both branches and the
-// transition. The status line keeps what it says about the fit; with no
+// E-V Fit headings copies that fit as a space-separated table (parameter
+// value error unit) — the tables' values rounded to 0.01 Å³, 0.01 GPa, 0.01
+// in K0', 0.1 meV — and flashes; "Copy all" adds what was fitted, the
+// reference fit and every point (V E P at full precision); the two-branch
+// view's ⧉ copies both branches and the transition. The status line keeps what it says about the fit; with no
 // clipboard it says so instead.
 // Needs SciPy in Pyodide from jsdelivr; offline, point CRYSVIZ_PYODIDE_DIR at
 // an unpacked Pyodide 0.25.0 (harness.js).
@@ -84,23 +85,29 @@ const TWO = ['# V E P',
   H.check('a ⧉ beside the P-V Fit and E-V Fit headings, and Copy all beside Create EOS trajectory',
     buttons.pv && buttons.ev && buttons.all === 'Copy all', JSON.stringify(buttons));
 
+  // A copied table's rows (no comment lines), split on whitespace; a table
+  // cell "40.001884 ± 0.010425 Å³" as [value, error] rounded to `d` decimals.
+  const cells = (text) => (text ?? '').split('\n').filter((l) => l && !l.startsWith('#')).map((l) => l.trim().split(/\s+/));
+  const rounded = (cell, d) => cell.split('±').map((x) => parseFloat(x).toFixed(d));
   const table = await page.evaluate(() => Object.fromEntries(
     ['pv-V0', 'pv-K0', 'pv-K0Prime', 'pv-rms', 'pv-maxres', 'ev-E0', 'ev-V0', 'ev-K0', 'ev-K0Prime', 'ev-rms', 'ev-maxres']
       .map((k) => [k, document.getElementById(`eos-${k}`)?.textContent ?? ''])));
   const pv = await copy('[data-eos-copy="pv"]');
-  H.check('P-V ⧉ copies the fit as the table shows it, and flashes',
-    pv.flashed && pv.text === [
-      '# P-V fit: Birch–Murnaghan (3rd order), 10 points',
-      `V₀ = ${table['pv-V0']}`, `K₀ = ${table['pv-K0']}`, `K₀′ = ${table['pv-K0Prime']}`,
-      `RMS error = ${table['pv-rms']}`, `Max residual = ${table['pv-maxres']}`,
-    ].join('\n'), JSON.stringify(pv));
+  H.check('P-V ⧉ copies the fit as a table: the window\'s values to 0.01 Å³, 0.01 GPa, 0.01 in K₀′; flashes',
+    pv.flashed && /^# P-V fit: Birch–Murnaghan \(3rd order\), 10 points\n# parameter +value +error +unit\n/.test(pv.text ?? '')
+      && JSON.stringify(cells(pv.text)) === JSON.stringify([
+        ['V₀', ...rounded(table['pv-V0'], 2), 'Å³'], ['K₀', ...rounded(table['pv-K0'], 2), 'GPa'],
+        ['K₀′', ...rounded(table['pv-K0Prime'], 2), '-'],
+        ['RMS', rounded(table['pv-rms'], 2)[0], '-', 'GPa'], ['max_residual', rounded(table['pv-maxres'], 2)[0], '-', 'GPa'],
+      ]), JSON.stringify(pv));
   const ev = await copy('[data-eos-copy="ev"]');
-  H.check('E-V ⧉ copies E₀, V₀, K₀, K₀′ and the residuals as the table shows them',
-    ev.flashed && ev.text === [
-      '# E-V fit: Birch–Murnaghan (3rd order), 10 points',
-      `E₀ = ${table['ev-E0']}`, `V₀ = ${table['ev-V0']}`, `K₀ = ${table['ev-K0']}`, `K₀′ = ${table['ev-K0Prime']}`,
-      `RMS error = ${table['ev-rms']}`, `Max residual = ${table['ev-maxres']}`,
-    ].join('\n'), JSON.stringify(ev));
+  H.check('E-V ⧉ copies E₀ (0.1 meV), V₀, K₀, K₀′ and the residuals in eV',
+    ev.flashed && /^# E-V fit: Birch–Murnaghan \(3rd order\), 10 points\n/.test(ev.text ?? '')
+      && JSON.stringify(cells(ev.text)) === JSON.stringify([
+        ['E₀', ...rounded(table['ev-E0'], 4), 'eV'], ['V₀', ...rounded(table['ev-V0'], 2), 'Å³'],
+        ['K₀', ...rounded(table['ev-K0'], 2), 'GPa'], ['K₀′', ...rounded(table['ev-K0Prime'], 2), '-'],
+        ['RMS', rounded(table['ev-rms'], 4)[0], '-', 'eV'], ['max_residual', rounded(table['ev-maxres'], 4)[0], '-', 'eV'],
+      ]), JSON.stringify(ev));
   H.check('the status line still says what it said about the fit', (await status()) === st, await status());
 
   await page.evaluate(() => document.querySelector('#cvPanelBody-eos .eos-collapsible:last-of-type')?.setAttribute('open', ''));
@@ -108,13 +115,13 @@ const TWO = ['# V E P',
   await waitFor(() => /Reference data loaded/.test(document.querySelector('#cvPanelBody-eos .eos-status')?.textContent ?? ''));
   const all = await copy('#eosCopyAllBtn');
   const lines = (all.text ?? '').split('\n');
-  const headIdx = lines.indexOf('# V (Å³)\tE (eV)\tP (GPa)');
-  const rows = headIdx >= 0 ? lines.slice(headIdx + 1).filter(Boolean).map((l) => l.split('\t').map(Number)) : [];
+  const headIdx = lines.findIndex((l) => /^# +V\(Å³\) +E\(eV\) +P\(GPa\)$/.test(l));
+  const rows = headIdx >= 0 ? lines.slice(headIdx + 1).filter(Boolean).map((l) => l.trim().split(/\s+/).map(Number)) : [];
   H.check('Copy all: the form, what was fitted, both fits, the reference fit',
     all.flashed && lines[0] === '# EOS fit: Birch–Murnaghan (3rd order)' && /^# .*bm3\.dat/.test(lines[1])
-      && all.text.includes(`${pv.text}\n\n${ev.text}`) && /\n# Reference P-V fit \(ref\.dat\): Birch–Murnaghan \(3rd order\), 4 points\nV₀ = /.test(all.text),
+      && all.text.includes(`${pv.text}\n\n${ev.text}`) && /\n# Reference P-V fit \(ref\.dat\): Birch–Murnaghan \(3rd order\), 4 points\n# parameter.*\nV₀ +\d/.test(all.text),
     all.text);
-  H.check('Copy all ends with every point, V E P tab-separated in volume order',
+  H.check('Copy all ends with every point, V E P space-separated at full precision in volume order',
     rows.length === VOLUMES.length && rows.every((r, i) => r.length === 3 && Math.abs(r[0] - VOLUMES[i]) < 1e-9)
       && Math.abs(rows[0][2] - (bm3P(33, 40, 100, 4.5) - 0.05)) < 1e-5, JSON.stringify(rows.slice(0, 2)));
 
@@ -127,8 +134,9 @@ const TWO = ['# V E P',
   const head = await page.evaluate(() => document.querySelector('.eos-checks .eos-block-head h4')?.textContent ?? '');
   const br = await copy('.eos-checks [data-eos-copy="branches"]');
   H.check('the two-branch table has a "Two branches" heading whose ⧉ copies both fits and the transition',
-    head === 'Two branches' && br.flashed && /^# Low-volume branch \(E-V fit, 6 points\)\nE₀ = /.test(br.text ?? '')
-      && /\n# High-volume branch \(E-V fit, 7 points\)\n/.test(br.text) && /\nTransition pressure = [\d.]+ GPa \(where the enthalpies cross\)\nVolume collapse = [\d.]+ Å³$/.test(br.text),
+    head === 'Two branches' && br.flashed && /^# Low-volume branch \(E-V fit, 6 points\)\n# parameter.*\nE₀ +-9\.6000 /.test(br.text ?? '')
+      && /\n# High-volume branch \(E-V fit, 7 points\)\n/.test(br.text) && /\n# Transition \(where the enthalpies cross\)\n/.test(br.text)
+      && /\nP_transition +\d+\.\d\d +- +GPa\nΔV +\d+\.\d\d +- +Å³$/.test(br.text),
     JSON.stringify(br));
   const all2 = await copy('#eosCopyAllBtn');
   H.check('Copy all carries the two branches too', (all2.text ?? '').includes(br.text), all2.text);
