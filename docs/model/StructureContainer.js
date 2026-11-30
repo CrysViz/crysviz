@@ -42,6 +42,11 @@ export class StructureContainer {
     // by widget mode (extra dropdown items). The full app ignores it.
     /** @type {{label:string, url:string}[] | null} */
     this.menuLinks = null;
+    // An EOS trajectory's fit (eos/eosRecord.js): set by the EOS window's
+    // Create EOS trajectory, saved in and restored from a .crysviz session's
+    // top-level `eos`. Frame k is the fit's point k. null otherwise.
+    /** @type {object | null} */
+    this.eos = null;
     // Soft, non-fatal load warnings a reader attaches for data it could NOT
     // read even though the structure loaded (e.g. an FHI-aims run that is
     // spin-polarised but whose per-atom moments were in an unparsed format).

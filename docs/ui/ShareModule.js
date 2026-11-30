@@ -131,6 +131,7 @@ import { setLoadStep, finishLoadProgress, nextPaint, isLoadProgressShown } from 
 import { listActiveColorBars } from './ColorBarRegistry.js';
 import { captureStructurePrefField, restoreStructurePrefField } from '../state/structurePrefs.js';
 import { getContainerForStructure } from '../state/structures.js';
+import { sanitizeEOSRecord } from '../eos/eosRecord.js';
 
 // Share links carry their payload in the URL fragment, which browsers never
 // send to the server — so there is no server URL limit (crysviz.org answers 414
@@ -432,6 +433,7 @@ export function captureState({ includeFrames = false, includeFields = false } = 
   let frames;
   let selectedFrameIndex;
   let containerSource = null;
+  let eosRecord = null;
   if (includeFrames) {
     const activeContainer = structureShip.container?.[fileBrowser.selectedRowIndex];
     // Through the container seam: a store-backed trajectory serves frame
@@ -474,6 +476,9 @@ export function captureState({ includeFrames = false, includeFields = false } = 
     selectedFrameIndex = Math.max(0, activeContainer ? activeContainer.frameIndexOf(structure) : 0);
     // Where the file's energies, forces and stress came from ("VASP").
     containerSource = cleanDataSource(activeContainer?.dataSource);
+    // An EOS trajectory's fit (eos/eosRecord.js), when it still matches the
+    // frames being saved.
+    eosRecord = sanitizeEOSRecord(activeContainer?.eos, frames.length);
   }
 
   // The errors read from a CIF (model/cifErrors.js), for the viewed
@@ -488,6 +493,9 @@ export function captureState({ includeFrames = false, includeFields = false } = 
     version: '2.16',
     ...(frames ? { frames, selectedFrameIndex } : {}),
     ...(containerSource ? { dataSource: containerSource } : {}),
+    // Optional, .crysviz only: the EOS fit an EOS trajectory carries. Older
+    // versions ignore the key and load the frames.
+    ...(eosRecord ? { eos: eosRecord } : {}),
     ...(cifErrors ? { cifErrors } : {}),
     ...(fields ? { fields } : {}),
     // The viewed frame lives in `frames[selectedFrameIndex]` when frames are
@@ -1719,6 +1727,10 @@ function applySharedStateHeld(state, fileName) {
         && state.frameKinds.every((k) => typeof k === 'string')) {
         trajectoryContainer.frameKinds = state.frameKinds.slice();
       }
+      // An EOS trajectory's fit (eos/eosRecord.js); dropped unless it matches
+      // the frames. loadCrysvizFile shows it in the EOS window.
+      const eosRecord = sanitizeEOSRecord(state.eos, frames.length);
+      if (eosRecord) trajectoryContainer.eos = eosRecord;
       initializeUIOnLoad(trajectoryContainer, { restoreStoredPrefs: false });
       // Land on the frame the user was viewing before colors/fields are applied,
       // so `structure` below is that frame (also draws its arrows via the gated
@@ -1894,6 +1906,13 @@ export async function loadCrysvizFile(content, fileName = 'file.crysviz') {
   container.cameraRestored = !!(state.camera?.position && state.camera?.target);
   // Optional embedder-supplied menu links (widget mode only; full app ignores).
   container.menuLinks = validateMenuLinks(state.menuLinks);
+  // An EOS trajectory: its fit opens in the EOS window (not in widget mode,
+  // which has no windows).
+  if (container.eos && !document.body.classList.contains('widget-mode')) {
+    import('./EOSPanel.js')
+      .then((m) => m.showStoredEOS(container))
+      .catch((error) => console.error('Could not show the saved EOS:', error));
+  }
   return container;
 }
 

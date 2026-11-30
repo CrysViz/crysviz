@@ -27,7 +27,9 @@ import { setRedrawHandler, setPlotVisible, getShowErrorPlots } from './EOSPlotsP
 import { openPanel, closePanel, getPanel } from './panels/PanelManager.js';
 import { ensureActiveCalculator, snapshotCurrentStructure } from './BackendPanel/AtomisticPanels.js';
 import { mountPotentialNotice, potentialLabel, potentialSource } from '../atomistic/potentialNotice.js';
-import { createRow, updateRow, selectStructure, onRowOrderChange } from './FileBrowswerPanel.js';
+import { createRow, updateRow, selectStructure, onRowOrderChange, openNamePopup } from './FileBrowswerPanel.js';
+import { initializeUIOnLoad } from './StructureInputModule.js';
+import { eosRecordFromFit, eosRecordToFit } from '../eos/eosRecord.js';
 import { selectedTrajectoryContainer, checkedStructurePoints, trajectoryPoints } from './filesTablePoints.js';
 import { latticePointSeries } from '../lattice/latticeSeries.js';
 import { eosDatasetFromSeries } from '../eos/eosPoints.js';
@@ -67,6 +69,9 @@ const state = {
   follow: null,
   // What the followed fit was made from: refit only when it changes.
   followKey: null,
+  // In words, what the fitted points are ("5 checked structures, each at
+  // its last frame"): the source an EOS trajectory's record keeps.
+  sourceLabel: '',
 };
 
 // The "From loaded structures" choices, kept across rebuilds (a structure
@@ -249,6 +254,27 @@ function updateResultsUI(container) {
   }
 
   container.querySelector('.eos-results').hidden = false;
+  updateTrajectoryButton(container);
+}
+
+/** Whether the shown fit can become an EOS trajectory: its points are frames
+ *  of structures still loaded. */
+function canCreateTrajectory() {
+  const points = state.framePoints;
+  return !!(points?.length && state.volumes?.length === points.length && (state.pvResult || state.evResult)
+    && points.every((p) => structureShip.container.includes(p.container)));
+}
+
+function updateTrajectoryButton(container) {
+  const btn = /** @type {HTMLButtonElement|null} */ (container?.querySelector('#eosCreateTrajBtn'));
+  if (!btn) return;
+  const ok = canCreateTrajectory();
+  btn.disabled = !ok;
+  btn.title = ok
+    ? 'Make a new trajectory of the fitted structures (in volume order) that carries this fit; Download ▸ CrysViz saves both as a .crysviz session'
+    : (state.framePoints?.length
+      ? 'A fitted structure is no longer loaded: fit again to make a trajectory'
+      : 'Only a fit of structures (loaded or computed) can become a trajectory: a data file has no structures');
 }
 
 /** Drop the shown fit: its tables and curves belong to the data it was
@@ -493,6 +519,7 @@ export async function ingestComputedScan(scan, { potential = general.atomisticPo
   setFramePoints(scanContainer ? Array.from({ length: scan.volumes.length }, (_, step) => ({ container: scanContainer, step })) : null,
     scanContainer ? scan.volumes.map((_, k) => `point ${k + 1} (frame ${k + 1})`) : null);
 
+  state.sourceLabel = `computed with ${label}`;
   setDataInfo(container, `Computed with ${label}: ${scan.volumes.length} points`
     + (state.framePoints ? ' — click a plot point to view its structure.' : ''));
   return fitAndDisplay(container);
@@ -705,6 +732,12 @@ function updateStructControls() {
   }
   const fitBtn = body.querySelector('#eosStructFitBtn');
   if (fitBtn) fitBtn.textContent = state.follow ? 'Refit structures' : 'Fit structures';
+  // The selected row is an EOS trajectory: its saved fit can be shown.
+  const storedBtn = /** @type {HTMLButtonElement|null} */ (body.querySelector('#eosShowStoredBtn'));
+  if (storedBtn) {
+    const selected = structureShip.container[fileBrowser.selectedRowIndex];
+    storedBtn.hidden = !eosRecordToFit(selected?.eos, selected?.frameCount ?? 0);
+  }
 }
 
 /** The data line for a fit of loaded structures. */
@@ -781,6 +814,9 @@ async function fitFromStructures({ explicit = false } = {}) {
     used.map((p) => pointLabel(p, follow.source)),
     follow.source === 'selected' ? 'row' : 'frame');
   setDataInfo(body, structureInfo(follow, used.length, dataset.notes));
+  state.sourceLabel = follow.source === 'trajectory'
+    ? `frames of ${follow.container?.fileName ?? 'a trajectory'}`
+    : `${used.length} checked structures, each at its ${follow.frame} frame`;
   return fitAndDisplay(body, { openPlots: explicit });
 }
 
@@ -849,6 +885,10 @@ onRowOrderChange(() => scheduleFollowRefresh());
 // A selection settled (row click, step change, a plot click): the ring moves
 // to the frame on screen, and a followed source re-reads its points.
 onActiveStructureChange(() => {
+  // The source counts and "Show saved EOS" follow the selected row; Create
+  // EOS trajectory turns off once a fitted row is gone.
+  updateStructControls();
+  updateTrajectoryButton(builtBody());
   if (state.follow) {
     scheduleFollowRefresh();
   } else if (state.framePoints) {
@@ -856,6 +896,111 @@ onActiveStructureChange(() => {
     safeRedraw('pv-plot');
   }
 });
+
+// ---- EOS trajectory ----------------------------------------------------------
+
+/** A name for an EOS trajectory of the shown fit: eos_<form>_<source>. */
+function defaultTrajectoryName() {
+  const form = (state.evResult ?? state.pvResult)?.form ?? eosFormChoice;
+  const n = state.volumes?.length ?? 0;
+  const follow = state.follow;
+  const from = follow?.source === 'trajectory' && follow.container?.fileName
+    ? follow.container.fileName
+    : `${n}_structures`;
+  return `eos_${form}_${from}`;
+}
+
+/**
+ * Make an "EOS trajectory" of the shown fit: a new Files-table row (selected)
+ * whose frames are copies of the fitted structures in volume order — frame k
+ * is plotted point k — carrying the fit as its EOS record
+ * (eos/eosRecord.js), which a .crysviz save of the row keeps. Resolves to
+ * the new container.
+ * @param {string} [name] the row's name (default eos_<form>_<source>)
+ */
+export async function createEOSTrajectory(name) {
+  if (!canCreateTrajectory()) throw new Error('There is no fit of loaded structures to make a trajectory of.');
+  const rowName = String(name ?? '').trim() || defaultTrajectoryName();
+  const points = state.framePoints.slice();
+  const fit = {
+    form: (state.evResult ?? state.pvResult).form ?? eosFormChoice,
+    volumes: state.volumes, energies: state.energies, pressures: state.pressures,
+    evResult: state.evResult, pvResult: state.pvResult,
+    names: state.frameLabels, source: state.sourceLabel,
+  };
+  const frames = [];
+  for (const p of points) {
+    // Detached copies (a store-backed trajectory materialises the frame).
+    const frame = await Promise.resolve(p.container.frameAtDetached(p.step));
+    if (!frame) throw new Error('A fitted structure is no longer loaded: fit again first.');
+    frames.push(frame);
+  }
+  const container = TrajectoryContainer.fromStructures(rowName, frames);
+  container.eos = eosRecordFromFit(fit);
+  initializeUIOnLoad(container, { restoreStoredPrefs: false });
+  return container;
+}
+
+/** The Create EOS trajectory button: ask for a name, then make it. */
+function promptCreateTrajectory(body) {
+  if (!canCreateTrajectory()) return;
+  const n = state.volumes.length;
+  const label = eosForm((state.evResult ?? state.pvResult).form).label;
+  openNamePopup({
+    prompt: `Name of the EOS trajectory (${n} frames, the fitted structures in volume order, with the ${label} fit; Download ▸ CrysViz saves both):`,
+    defaultName: defaultTrajectoryName(),
+    confirmLabel: 'Create',
+  }, (name) => {
+    createEOSTrajectory(name).then((container) => {
+      setStatus(builtBody() ?? body, `Created ${container.fileName}: ${n} frames with the ${label} fit. `
+        + 'Download ▸ CrysViz in the Files window saves it as a .crysviz session.');
+    }).catch((error) => {
+      setStatus(builtBody() ?? body, `Error: ${error.message}`);
+      console.error(error);
+    });
+  });
+}
+
+/**
+ * Show the fit an EOS trajectory carries (its EOS record, e.g. from a loaded
+ * .crysviz session) in this window, as it was saved — no SciPy needed; a
+ * switch of the equation of state refits its points. Stops following.
+ * Resolves true when shown, false when the container has no usable record.
+ * @param {object} container
+ */
+export async function showStoredEOS(container) {
+  const fit = eosRecordToFit(container?.eos, container?.frameCount ?? container?.structures?.length ?? 0);
+  if (!fit) return false;
+  if (!getPanel('eos')?.built) openPanel('eos');
+  const body = builtBody();
+  if (!body) return false;
+  fitGeneration += 1; // a fit still running must not replace this one
+  stopFollowing();
+  pickForm(fit.form);
+  state.originalColumnData = {
+    volumes: fit.volumes, energies: fit.energies, pressures: fit.pressures, native: true,
+    columnInfo: { p: 2, e: 1, v: 0, headers: null, hasHeaders: false, hasEnergy: !!fit.energies },
+  };
+  state.volumes = fit.volumes;
+  state.energies = fit.energies;
+  state.pressures = fit.pressures;
+  state.minEnergy = fit.energies ? Math.min(...fit.energies) : null;
+  state.pvResult = fit.pvResult;
+  state.evResult = fit.evResult;
+  state.sourceLabel = fit.source;
+  setFramePoints(fit.volumes.map((_, step) => ({ container, step })),
+    fit.names ?? fit.volumes.map((_, k) => `frame ${k + 1}`));
+  setDataInfo(body, `${container.fileName}: the EOS saved with this trajectory (${fit.volumes.length} points`
+    + `${fit.source ? `; ${fit.source}` : ''}). Click a plot point to view its structure.`);
+  ensurePlotsWindowOpen();
+  updateResultsUI(body);
+  setPlotVisible('ev-plot', !!fit.evResult);
+  setPlotVisible('pv-plot', true);
+  if (fit.evResult) await redraw('ev-plot');
+  await redraw('pv-plot');
+  setStatus(body, `Saved ${eosForm(fit.form).label} fit shown. Pick another equation of state to refit its points.`);
+  return true;
+}
 
 /** Recompute state.referenceRaw from the raw parsed file using the current
  *  volume divisor (primitive/conventional cell conversion). Pure/sync so
@@ -972,6 +1117,7 @@ export function addEOSPanel(target = 'cvPanelBody-eos') {
         </div>
       </div>
       <div class="eos-primary-actions-row">
+        <button type="button" id="eosShowStoredBtn" class="eos-pane-btn" hidden title="Show the fit this EOS trajectory was saved with">Show saved EOS</button>
         <button type="button" id="eosStructFitBtn" class="eos-pane-btn" title="Fit the volume, energy and pressure of these structures; the fit then follows the Files window">Fit structures</button>
       </div>
     </div>
@@ -1107,6 +1253,9 @@ export function addEOSPanel(target = 'cvPanelBody-eos') {
           Points: <span id="eos-ev-points"></span>
         </div>
       </div>
+      <div class="eos-primary-actions-row">
+        <button type="button" id="eosCreateTrajBtn" class="eos-pane-btn" disabled>Create EOS trajectory…</button>
+      </div>
     </div>
   `;
 
@@ -1154,6 +1303,13 @@ export function addEOSPanel(target = 'cvPanelBody-eos') {
   structFrameSel.addEventListener('change', () => {
     structFrameChoice = /** @type {'last' | 'shown'} */ (structFrameSel.value);
     if (state.follow?.source === 'selected') startFollowing().catch((error) => console.error(error));
+  });
+  container.querySelector('#eosCreateTrajBtn').addEventListener('click', () => promptCreateTrajectory(container));
+  container.querySelector('#eosShowStoredBtn').addEventListener('click', () => {
+    showStoredEOS(structureShip.container[fileBrowser.selectedRowIndex]).catch((error) => {
+      setStatus(container, `Error: ${error.message}`);
+      console.error(error);
+    });
   });
   container.querySelector('#eosStructFitBtn').addEventListener('click', () => {
     startFollowing().catch((error) => {

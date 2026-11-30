@@ -4,6 +4,7 @@ Load phonopy output and look at the modes: the band structure (with the DOS, if 
 in the **Phonon Plots** window in the wide dock on the right, and clicking any point animates that mode
 on the atoms in the 3D view. Imaginary modes (negative frequencies) are listed separately, and their
 potential-energy surface along the mode can be mapped with the built-in interatomic potentials.
+The **A** slider beside a plot's buttons sets that plot's font size (60–250 %, remembered for each plot; double-click it for 100 %).
 
 ## Files
 

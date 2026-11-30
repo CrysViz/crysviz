@@ -6,7 +6,7 @@ list. Every card starts collapsed to just its header; click its ▾ to expand, o
 All** for all of them at once. **Bin width** at the top sets the bin width for every card; faint
 lines mark the bin edges. Drag a card's own slider (under its chart) to give just that card a custom
 view — the ↺ button resets it. Each card's 🌓 switches just that chart between dark and light,
-📥 saves it as a PNG and ⛶ expands it. Drag a chart's bottom-right corner to make it taller.
+📥 saves it as a PNG and ⛶ expands it. Drag a chart's bottom-right corner to make it taller. The **A** slider beside a plot's buttons sets that plot's font size (60–250 %, remembered for each plot; double-click it for 100 %).
 
 Click a bar (or a pair's segment of it) to highlight the bonds it represents in the 3D view; the
 bar gets an outline in every card that shows it. Click it again to clear; clearing the highlight

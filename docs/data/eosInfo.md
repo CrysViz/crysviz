@@ -4,7 +4,7 @@ Fits an equation of state — Birch–Murnaghan of third or second order, or Vin
 structures, typically the same cell at several volumes or pressures, relaxed. The data come from one of three places: the
 structures you have loaded, a scan computed with a potential, or a P/E/V data file. The fit plots
 open in a separate EOS Fit window in the wide dock on the right of the 3D scene; like any window,
-they can be dragged out to float or into the left bar.
+they can be dragged out to float or into the left bar. The **A** slider beside a plot's buttons sets that plot's font size (60–250 %, remembered for each plot; double-click it for 100 %).
 
 ## From loaded structures
 
@@ -41,6 +41,21 @@ fit); switching it refits the data on show.
   show K₀′ as "4 (fixed)". For few points or a narrow volume range, where K₀′ is poorly
   determined.
 - *Vinet* — fits E₀, V₀, K₀ and K₀′; often the better form under strong compression.
+
+## EOS trajectory
+
+**Create EOS trajectory…** (under the fit results) turns a fit of structures — loaded or computed —
+into a new row in the Files window: a trajectory of the fitted structures in volume order (frame k is
+plotted point k), each with its energy and stress, carrying the fit itself: the equation of state,
+the points, both fits with their errors (K₀′ marked fixed for 2nd-order Birch–Murnaghan), and what
+each point was. It asks for a name first. **Download ▸ CrysViz** in the Files window saves the row
+as a .crysviz session with the fit in it (under the key `eos`, in plain JSON).
+
+Opening such a session restores the trajectory and shows its fit in this window straight away, as
+saved; picking another equation of state refits its points. **Show saved EOS** (under From loaded
+structures) brings the saved fit back whenever an EOS trajectory is the selected row. Older CrysViz
+versions open the same file as a plain trajectory. A fit of a data file has no structures, so it
+cannot become a trajectory.
 
 ## From a data file
 

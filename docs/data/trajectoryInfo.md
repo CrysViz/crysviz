@@ -8,7 +8,7 @@ During a relaxation or MD run, and for trajectories with energies, forces or str
 the player shows each quantity (temperature, energy, mean force, pressure) in its own plot,
 labelled with its unit and its minimum and maximum. The plots are stacked, or side by side when
 the plot is wide and short (the side dock along the bottom, a landscape phone in full screen).
-Click a plot to jump to that frame; ⛶ opens it full screen and 📥 saves it as a PNG.
+Click a plot to jump to that frame; ⛶ opens it full screen and 📥 saves it as a PNG. The **A** slider beside a plot's buttons sets that plot's font size (60–250 %, remembered for each plot; double-click it for 100 %).
 
 **Memory.** A trajectory's frames stay in memory: 24 bytes per atom per frame for the positions,
 as much again for forces. 100,000 atoms over 200 frames with forces take about 1 GB. Above the

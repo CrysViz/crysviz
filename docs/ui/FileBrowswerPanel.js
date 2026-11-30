@@ -61,7 +61,7 @@ const AVERAGE_DEFAULT_NAME = 'Average Structure';
 /** Small centered modal asking for a name; calls onConfirm(name) if
  *  confirmed, else onCancel(). `prompt` labels the field, `defaultName`
  *  fills it and `confirmLabel` names the confirm button. */
-function openNamePopup({ prompt, defaultName, confirmLabel, onCancel = () => {} }, onConfirm) {
+export function openNamePopup({ prompt, defaultName, confirmLabel, onCancel = () => {} }, onConfirm) {
   const overlay = document.createElement('div');
   overlay.className = 'combine-name-popup-overlay';
 
