@@ -33,8 +33,11 @@
 // of a centred lattice, another setting), it hands that cell's own operations
 // - a supercell's extra lattice translations among them, which come out as
 // centring vectors and so tile the elements through it - with the map to the
-// conventional cell, and the glide letters are still read there (see
-// conventionalFrame); directions and positions are in the cell's own axes.
+// conventional cell. Directions and positions are in the cell's own axes, and
+// so are the glide letters of another setting of the same lattice (Pbnm's
+// b ⊥ [100]); a supercell's or a primitive cell's are read in the
+// conventional cell (lettersInOwnAxes, conventionalFrame). Each plane also
+// carries its conventional cell's letter, which the symbol is written in.
 
 /**
  * A Seitz operation in the cell's fractional coordinates.
@@ -54,6 +57,13 @@
  * @property {number} order        n of the n-fold axis (2 for planes and -1)
  * @property {number} screw        screw index (0 for a pure rotation)
  * @property {number[]|null} glide canonical glide vector (planes; zero for m)
+ * @property {number[][]|null} glides every glide the plane's letter names, the
+ *   first equal to `glide`: two for the double glide plane e (a/2 and b/2, or
+ *   c/2 and (a+b)/2), one otherwise; null for axes and points
+ * @property {string|null} conventionalSymbol a plane's letter read in the
+ *   conventional cell, the one the space-group symbol is written in: `symbol`
+ *   unless the cell is another setting whose own axes name it differently
+ *   (lettersInOwnAxes); null for axes and points
  * @property {number[]|null} direction integer axis direction, or the plane
  *   normal as a lattice direction; null for -1
  * @property {{h: number[], d: number}|null} plane  h . x = d (planes)
@@ -683,19 +693,31 @@ function halfOfTwo(g) {
   return mags.length === 2 && mags.every((m) => Math.abs(m - 0.5) < 1e-4);
 }
 
+/** v with float noise folded to 0 (and -0 to 0). */
+function tidy(v) {
+  return v.map((x) => (Math.abs(x) < 1e-9 ? 0 : x + 0));
+}
+
 /**
- * The glide letter of a reflection with glide part g (in the plane), and the
- * representative of g modulo the in-plane lattice the letter was read from.
+ * The glide letter of a reflection with glide part g (in the plane), the
+ * representative of g modulo the in-plane lattice the letter was read from,
+ * and every glide the letter names (`glides`, its first entry `vector`).
  *
  * The letter belongs to the glide vector modulo lattice vectors IN THE PLANE,
  * centrings included, so every representative is tried and the most specific
  * name wins: m, then a/b/c, then n, then d, then the general g. A plane that
  * carries two glides at once - they differ by an in-plane centring vector - is
- * the double glide plane e: a/2 and b/2 on z = const (Cmce), and on a
- * diagonal plane of an I cell c/2 together with (a+b)/2 (Im-3m, I4/mmm).
+ * the double glide plane e, and `glides` holds both: a/2 and b/2 on z = const
+ * (Cmce), and on a diagonal plane of an I cell c/2 together with (a+b)/2
+ * (Im-3m, I4/mcm). The planes that contain a hexagonal or rhombohedral
+ * lattice's 3-fold axis are read by hexagonalGlide instead.
+ * @param {number[]} g
+ * @param {number[]} h
+ * @param {LetterContext} context
+ * @returns {{letter: string, vector: number[], glides: number[][]}}
  */
-function classifyGlide(g, h, centrings, cache) {
-  const { basis, inPlane } = planeLattice(h, centrings, cache);
+function classifyGlide(g, h, context) {
+  const { basis, inPlane } = planeLattice(h, context.centrings, context.cache);
   const axial = h.filter((c) => c !== 0).length === 1;
   /** @type {number[][]} */
   const starts = [];
@@ -712,8 +734,11 @@ function classifyGlide(g, h, centrings, cache) {
     starts.push(v);
   }
   let best = null;
-  const axialLetters = new Set();
-  let diagonalHalf = false;
+  // The shortest a/2, b/2 or c/2 on the plane, by letter, and an (a+b)/2-type
+  // vector on a diagonal plane: the glides of a double glide plane.
+  /** @type {Map<string, number[]>} */
+  const axialGlides = new Map();
+  let diagonalHalf = null;
   for (const start of starts) {
     for (let i = -1; i <= 1; i += 1) {
       for (let j = -1; j <= 1; j += 1) {
@@ -721,20 +746,138 @@ function classifyGlide(g, h, centrings, cache) {
           ? add3(start, add3(scale3(basis[0], i), scale3(basis[1], j)))
           : start;
         const cls = glideClass(v, axial);
-        if (cls.kind === 'axial') axialLetters.add(cls.letter);
-        if (!axial && halfOfTwo(v)) diagonalHalf = true;
-        const rank = RANK[cls.kind];
         const size = dot3(v, v);
+        if (cls.kind === 'axial') {
+          const known = axialGlides.get(cls.letter);
+          if (!known || size < dot3(known, known) - 1e-9) axialGlides.set(cls.letter, tidy(v));
+        }
+        if (!axial && !diagonalHalf && halfOfTwo(v)) diagonalHalf = tidy(v);
+        const rank = RANK[cls.kind];
         if (!best || rank < best.rank || (rank === best.rank && size < best.size - 1e-9)) {
-          best = { rank, size, letter: cls.letter, vector: v.map((x) => (Math.abs(x) < 1e-9 ? 0 : x)) };
+          best = { rank, size, letter: cls.letter, vector: tidy(v) };
         }
       }
     }
   }
-  if (best.letter !== 'm' && best.rank === RANK.axial && (axialLetters.size >= 2 || diagonalHalf)) {
-    return { letter: 'e', vector: best.vector };
+  if (best.letter === 'm') return { letter: 'm', vector: best.vector, glides: [best.vector] };
+  const hexagonal = hexagonalGlide(g, h, context);
+  if (hexagonal) return hexagonal;
+  if (best.rank === RANK.axial && (axialGlides.size >= 2 || diagonalHalf)) {
+    const other = [...axialGlides].find(([letter]) => letter !== best.letter)?.[1] ?? diagonalHalf;
+    return { letter: 'e', vector: best.vector, glides: [best.vector, other] };
   }
-  return { letter: best.letter, vector: best.vector };
+  return { letter: best.letter, vector: best.vector, glides: [best.vector] };
+}
+
+/**
+ * The letter of a plane that contains the 3-fold axis of a hexagonal or
+ * rhombohedral lattice, one letter for every plane of a set of symmetry-
+ * equivalent ones, as the extended symbols of the International Tables give
+ * it (Vol. A, Table 4.3.2.1; P6mm: b across <100>, a across <1-10>).
+ *
+ * Read in hexagonal axes the glides of such a set differ from plane to plane:
+ * across [120], [210] and [1-10] P31m's are a/2, b/2 and (a+b)/2, and across
+ * [100] P3m1's are (a+2b)/2, none of a, b, n. The tables read them in the
+ * C-centred orthohexagonal cell A = a_i, B ⊥ A in the plane of the a-axes,
+ * the cell their extended symbols share with the orthohexagonal subgroup
+ * (P6mm's "b a" is Cmm2's, P6_3cm's "n a" is Ccm2_1's): a plane across an
+ * a-axis is across A and glides along B, a "b"; a plane containing an a-axis
+ * is across B and glides along A, an "a". Every plane of the set gets the
+ * cell of its own a-axis, so all of them carry the same letter, in any cell
+ * of the lattice: the shortest lattice vector u along the plane's horizontal
+ * line is an a-axis exactly when (u - W u)/3, W the 3-fold, is no lattice
+ * vector (for u = a_1 - a_2 it is -a_2).
+ *
+ *   c   half the shortest lattice vector along the axis (hexagonal c)
+ *   a   u/2, u an a-axis in the plane          (tertiary, across <1-10>)
+ *   b   u/2, the plane across an a-axis        (secondary, across <100>)
+ *   n   (u + c)/2
+ *   e   both u/2 and c/2 (no group has it; for completeness)
+ *
+ * With the lattice's own vectors and centrings these cover every glide such
+ * a plane can have, an R centring's g(1/6,-1/6,1/3) of R3m among them (it is
+ * (a-b)/2 modulo the centring in the plane). Null for any other plane, and
+ * for a cell without exactly one 3-fold axis direction (cubic has four).
+ * @param {number[]} g
+ * @param {number[]} h
+ * @param {LetterContext} context
+ */
+function hexagonalGlide(g, h, { trigonal, centrings }) {
+  if (!trigonal || Math.abs(dot3(h, trigonal.axis)) > 1e-9) return null;
+  const inCoset = (v) => Math.abs(dot3(h, v)) < 1e-5 && inLattice(sub3(v, g), centrings);
+  const c = tidy(scale3(trigonal.axis, axisPeriod(trigonal.axis, centrings) / 2));
+  const along = primitiveDirection(cross3(h, trigonal.k));
+  const u = tidy(scale3(along, axisPeriod(along, centrings) / 2));
+  const full = scale3(u, 2);
+  const acrossAxis = inLattice(scale3(sub3(full, apply3(trigonal.W, full)), 1 / 3), centrings);
+  const hasC = inCoset(c);
+  const hasU = inCoset(u);
+  if (hasC && hasU) return { letter: 'e', vector: c, glides: [c, u] };
+  if (hasC) return { letter: 'c', vector: c, glides: [c] };
+  if (hasU) return { letter: acrossAxis ? 'b' : 'a', vector: u, glides: [u] };
+  const diagonal = tidy(add3(u, c));
+  if (inCoset(diagonal)) return { letter: 'n', vector: diagonal, glides: [diagonal] };
+  return null;
+}
+
+/**
+ * What the glide letters of one cell are read against.
+ * @typedef {object} LetterContext
+ * @property {number[][]} centrings  the cell's centring vectors
+ * @property {{W: number[], axis: number[], k: number[]} | null} trigonal  its 3-fold
+ *   rotation, the axis, and the row k with k . v = 0 for the vectors across it,
+ *   when the cell has exactly one 3-fold axis direction (hexagonal and
+ *   rhombohedral lattices); null otherwise
+ * @property {Map<string, any>} cache  planeLattice's, per plane orientation
+ */
+
+/**
+ * @param {number[][]} rotations the cell's rotation parts, row-major
+ * @param {number[][]} centrings
+ * @returns {LetterContext}
+ */
+function letterContext(rotations, centrings) {
+  return { centrings, trigonal: trigonalAxis(rotations), cache: new Map() };
+}
+
+/** The 3-fold rotation of the rotations, if they hold 3-folds about one axis only. */
+function trigonalAxis(rotations) {
+  let found = null;
+  for (const W of rotations) {
+    if (rotationType(W) !== 3) continue;
+    const rows = independentRows(W.map((v, k) => v - IDENTITY[k]));
+    if (!rows) continue;
+    const axis = primitiveDirection(rows.cross);
+    if (!found) found = { W, axis };
+    else if (found.axis.some((v, k) => v !== axis[k])) return null;
+  }
+  if (!found) return null;
+  // 1 + W + W^2 kills every vector across the axis and has rank 1: its rows
+  // are multiples of k.
+  const square = mul3(found.W, found.W);
+  const sum = IDENTITY.map((v, i) => v + found.W[i] + square[i]);
+  const rowK = [0, 1, 2].map((i) => row(sum, i)).sort((p, q) => dot3(q, q) - dot3(p, p))[0];
+  return { ...found, k: primitiveDirection(rowK) };
+}
+
+/**
+ * Whether glide letters are read in the drawn cell's own axes, given the map
+ * x_conv = P x to its conventional cell (symmetryElementsInCell's
+ * `conventional`). They are when the cell is a re-setting of the conventional
+ * one - |det P| = 1: the axes in another order or direction, the origin
+ * elsewhere, another cell of the same lattice (P2_1/n for P2_1/c) - so that a
+ * Pbnm cell lists "b ⊥ [100]" where its conventional Pnma has a ⊥ [001]. A
+ * supercell or a primitive cell of a centred lattice (|det P| ≠ 1) has
+ * glides that are no half lattice vector of its own, or centrings it does not
+ * show; there they are read in the conventional cell (conventionalFrame).
+ * Without P (the cell is the conventional one, or it is not known) the
+ * letters are the cell's own.
+ * @param {number[] | null | undefined} conventional row-major P
+ * @returns {boolean}
+ */
+export function lettersInOwnAxes(conventional) {
+  if (!conventional) return true;
+  return Math.abs(Math.abs(det3(conventional)) - 1) < 1e-6;
 }
 
 /**
@@ -744,11 +887,13 @@ function classifyGlide(g, h, centrings, cache) {
  * vector nor a plane's orientation sees). The conventional cell's centrings
  * are this cell's lattice vectors and centrings seen through P, modulo 1: a
  * supercell's extra translations become whole conventional vectors, a
- * primitive cell's vectors become the centrings it hides.
+ * primitive cell's vectors become the centrings it hides. Its rotations are
+ * P W P^-1.
  * @param {number[]} P row-major
  * @param {number[][]} centrings this cell's
+ * @param {number[][]} rotations this cell's, row-major
  */
-function conventionalFrame(P, centrings) {
+function conventionalFrame(P, centrings, rotations) {
   const inverse = inverse3(P);
   /** @type {number[][]} */
   const conventional = [[0, 0, 0]];
@@ -762,7 +907,26 @@ function conventionalFrame(P, centrings) {
       }
     }
   }
-  return { P, inverse, centrings: conventional, cache: new Map() };
+  const conjugated = rotations.map((W) => mul3(P, mul3(W, inverse)))
+    .filter((W) => W.every((v) => nearlyInteger(v, 1e-6))).map((W) => W.map((v) => Math.round(v) + 0));
+  const context = letterContext(conjugated, conventional);
+  // A supercell can keep only a subgroup without the 3-fold (moyo gives the
+  // operations that are integral in the cell: an orthohexagonal or 2x1x1 cell
+  // of a hexagonal crystal). The conventional cell is in a standard setting,
+  // where only hexagonal axes have rotations that are no signed permutation
+  // (x-y, -y, -z), so there the 3-fold is the axes' own 3+ about [001].
+  if (!context.trigonal && conjugated.some((W) => !signedPermutation(W))) {
+    context.trigonal = trigonalAxis([HEXAGONAL_THREEFOLD]);
+  }
+  return { P, inverse, context };
+}
+
+/** 3+ about [001] in hexagonal axes: -y, x-y, z. */
+const HEXAGONAL_THREEFOLD = [0, -1, 0, 1, -1, 0, 0, 0, 1];
+
+/** Whether each row of W holds a single +/-1. */
+function signedPermutation(W) {
+  return [0, 1, 2].every((i) => row(W, i).map(Math.abs).sort().join() === '0,0,1');
 }
 
 /**
@@ -850,13 +1014,14 @@ function lineAnchor(direction, point) {
  * @param {{handedness?: number, conventional?: number[] | null}} [options]
  *   handedness: the sign of the lattice's determinant. A left-handed basis
  *   mirrors the screw senses. conventional: for a cell that is not the
- *   conventional one, the row-major P with x_conv = P x, so that the glide
- *   letters are read in the conventional cell (conventionalFrame).
+ *   conventional one, the row-major P with x_conv = P x. The glide letters of
+ *   a supercell or a primitive cell are then read in the conventional cell,
+ *   those of another setting in its own axes (lettersInOwnAxes); every plane's
+ *   conventionalSymbol is read in the conventional cell.
  * @returns {SymmetryElement[]}
  */
 export function symmetryElementsInCell(operations, { handedness = 1, conventional = null } = {}) {
   const centrings = centringVectors(operations);
-  const frame = conventional ? conventionalFrame(conventional, centrings) : null;
   /** @type {Map<string, any>} */
   const byRotation = new Map();
   for (const op of operations) {
@@ -869,9 +1034,15 @@ export function symmetryElementsInCell(operations, { handedness = 1, conventiona
     }
   }
 
+  const rotations = [...byRotation.values()].map(({ W }) => W);
+  const letters = {
+    own: letterContext(rotations, centrings),
+    frame: conventional ? conventionalFrame(conventional, centrings, rotations) : null,
+    ownAxes: lettersInOwnAxes(conventional),
+  };
+
   /** @type {Map<string, any>} */
   const found = new Map();
-  const planeCache = new Map();
   const periods = new Map();
 
   for (const { W, translations } of byRotation.values()) {
@@ -892,7 +1063,7 @@ export function symmetryElementsInCell(operations, { handedness = 1, conventiona
         } else if (info.kind === 'line') {
           collectLine(found, info, located, intrinsic, centrings, periods);
         } else {
-          collectPlane(found, info, located, intrinsic, centrings, planeCache, frame);
+          collectPlane(found, info, located, intrinsic, letters);
         }
       }
     }
@@ -1119,7 +1290,12 @@ function collectLine(found, info, located, intrinsic, centrings, periods) {
   });
 }
 
-function collectPlane(found, info, located, intrinsic, centrings, planeCache, frame = null) {
+/**
+ * A reflection's plane, its letter read in the cell's own axes or in the
+ * conventional cell (letters.ownAxes), and the conventional letter as well.
+ * @param {{own: LetterContext, frame: any, ownAxes: boolean}} letters
+ */
+function collectPlane(found, info, located, intrinsic, letters) {
   const h = info.h;
   const d = located[info.planeRow] * info.planeScale;
   const polygon = clipPlane(h, d);
@@ -1129,8 +1305,9 @@ function collectPlane(found, info, located, intrinsic, centrings, planeCache, fr
   if (existing) {
     return;
   }
-  const glide = (frame && conventionalGlide(intrinsic, h, frame))
-    || classifyGlide(intrinsic, h, centrings, planeCache);
+  const own = classifyGlide(intrinsic, h, letters.own);
+  const conventional = letters.frame ? conventionalGlide(intrinsic, h, letters.frame) : null;
+  const glide = (!letters.ownAxes && conventional) || own;
   const op = operationToXyz(info.W, add3(located, glide.vector));
   found.set(id, {
     id,
@@ -1140,7 +1317,9 @@ function collectPlane(found, info, located, intrinsic, centrings, planeCache, fr
     order: 2,
     screw: 0,
     letter: glide.letter,
+    conventionalLetter: (conventional ?? own).letter,
     glide: glide.vector,
+    glides: glide.glides,
     direction: info.direction,
     plane: { h, d },
     polygon,
@@ -1152,16 +1331,16 @@ function collectPlane(found, info, located, intrinsic, centrings, planeCache, fr
 
 /**
  * classifyGlide in the conventional cell: the glide vector and the plane's
- * normal taken there, the letter read there, the canonical vector brought
+ * normal taken there, the letter read there, the canonical vectors brought
  * back into this cell. Null when the normal does not map to a lattice plane
  * there (P was not a cell transformation).
  */
 function conventionalGlide(g, h, frame) {
   const hc = conventionalNormal(h, frame);
   if (!hc) return null;
-  const glide = classifyGlide(apply3(frame.P, g), hc, frame.centrings, frame.cache);
-  const vector = apply3(frame.inverse, glide.vector).map((x) => (Math.abs(x) < 1e-9 ? 0 : x));
-  return { letter: glide.letter, vector };
+  const glide = classifyGlide(apply3(frame.P, g), hc, frame.context);
+  const back = (v) => tidy(apply3(frame.inverse, v));
+  return { letter: glide.letter, vector: back(glide.vector), glides: glide.glides.map(back) };
 }
 
 function finishElement(raw) {
@@ -1176,6 +1355,8 @@ function finishElement(raw) {
     order: raw.order,
     screw: raw.screw,
     glide: raw.glide ?? null,
+    glides: raw.glides ?? null,
+    conventionalSymbol: raw.conventionalLetter ?? null,
     direction: raw.direction,
     plane: raw.plane ?? null,
     point: raw.point,

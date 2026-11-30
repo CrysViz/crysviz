@@ -10,7 +10,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
   symmetryElementsInCell, groupByLatticeTranslation, countByFamily, rowMajorOperations,
-  rotationType, centringVectors, formatFraction, operationToXyz, conventionalTransform,
+  rotationType, centringVectors, formatFraction, operationToXyz, conventionalTransform, lettersInOwnAxes,
 } from '../../docs/ui/BackendPanel/symmetryElements.js';
 import {
   SYMMETRY_SYMBOLS, GLYPH_HALF, symbolMeaning, symbolGlyph, symbolGlyphSvg, symbolLabel, sortSymbols,
@@ -290,8 +290,13 @@ test('R-3m (hexagonal axes): 3 at the three R lattice rows, 3_1 and 3_2 between 
     assert.ok([[0, 0], [1 / 3, 2 / 3], [2 / 3, 1 / 3]].some(([a, b]) => near(x, a) && near(y, b)), e.text);
   }
   assert.ok(of(els, (e) => e.symbol === 'm').length > 0);
-  // R-centring gives glides that are none of a, b, c, n, d: the general g.
-  assert.ok(of(els, (e) => e.symbol === 'g').length > 0);
+  // The R centring's glides between the mirrors - g(1/6,-1/6,1/3) in the
+  // tables' listing - are (a-b)/2 modulo the centring in the plane: the b of
+  // the extended symbol R -3 2/m // 2_1/b, half a <1-10> vector across <100>.
+  const glides = of(els, (e) => e.kind === 'glide');
+  assert.ok(glides.length > 0 && glides.every((e) => e.symbol === 'b'), [...new Set(glides.map((e) => e.symbol))].join());
+  assert.ok(glides.every((e) => e.glide[2] === 0 && e.glide.filter((v) => v !== 0).length === 2
+    && e.glide.every((v) => [0, 0.5, 1].includes(Math.abs(v)))), glides.map((e) => e.glide).join(' | '));
 });
 
 test('P6_3/mmc: 6_3 through the origin, -6 at z=¼ on the 3-fold rows, c-glides on x-y=0', () => {
@@ -441,13 +446,15 @@ test('diagonal planes: (a+b)/2 is g, n only for (a+b+c)/2; axial planes unchange
   assert.deepEqual(letters(P4bm, (e) => !diagonal(e)), ['a y=¼', 'a y=¾', 'b x=¼', 'b x=¾']);
   const gxx = of(symmetryElementsInCell(P4bm), (e) => e.symbol === 'g' && e.locus === 'x-y=0')[0];
   assert.ok(nearVec(gxx.glide.map(Math.abs), [0.5, 0.5, 0]), String(gxx.glide));
-  // P6mm: mirrors and the glides between them; nothing in either family is n.
+  // P6mm: mirrors and the glides between them, nothing n; the glides are
+  // the extended symbol's P 6 m m // b a whatever the plane's equation (the
+  // hexagonal rule: see 'hexagonal and trigonal' below).
   const p6 = classesBySymbol(P6mm);
-  assert.ok(!('n' in p6), JSON.stringify(p6));
+  assert.ok(!('n' in p6) && !('g' in p6), JSON.stringify(p6));
   assert.deepEqual(letters(P6mm, (e) => ['1,-1,0', '1,1,0'].includes(e.plane.h.join()) && e.symbol !== 'm'),
-    ['g x+y=½', 'g x-y=-½']);
+    ['a x-y=-½', 'b x+y=½']);
   assert.deepEqual(letters(P6mm, (e) => e.plane.h.filter((c) => c !== 0).length === 1 && e.symbol !== 'm'),
-    ['a y=½', 'b x=½']);
+    ['a x=½', 'a y=½']);
   // Pm-3m: m and the six g between the diagonal mirrors - no n at all.
   const pm = symmetryElementsInCell(Pm3m);
   assert.equal(of(pm, (e) => e.symbol === 'n').length, 0);
@@ -463,6 +470,144 @@ test('diagonal planes: (a+b)/2 is g, n only for (a+b+c)/2; axial planes unchange
   // I4/mcm: on x,x,z the I centring turns c/2 into (a+b)/2 as well - both
   // glides on one plane, the double glide plane e; m between them.
   assert.deepEqual(letters(I4mcm, diagonal), ['e x+y=1', 'e x-y=0', 'm x+y=½', 'm x-y=-½']);
+});
+
+// --- hexagonal and trigonal: one letter per set of equivalent planes ---------
+
+/** The reference setting of space group `number` in symmetry_basics.json, as operations. */
+function referenceOps(number, code = '') {
+  const data = JSON.parse(readFileSync(new URL('../../docs/data/symmetry_basics.json', import.meta.url), 'utf8'));
+  const sg = data.spacegroups.find((g) => g.it_number === number
+    && (code ? g.it_coordinate_system_code === code : g.is_reference_setting));
+  return sg.symops_xyz.map(parseXyz);
+}
+
+/** The planes of each set of hexagonal vertical planes: across <100> (secondary) and across <1-10> (tertiary). */
+function hexagonalSets(els) {
+  const secondary = ['1,0,0', '0,1,0', '1,1,0'];
+  const tertiary = ['1,-1,0', '1,2,0', '2,1,0'];
+  const lettersOf = (dirs) => [...new Set(of(els, (e) => e.family === 'planes' && dirs.includes(e.direction.join()))
+    .map((e) => e.symbol))].sort().join(' ');
+  return { secondary: lettersOf(secondary), tertiary: lettersOf(tertiary) };
+}
+
+test('hexagonal and trigonal: one letter per set of equivalent planes, as the extended symbols', () => {
+  // ITA's extended symbols name the glides between the vertical mirrors (or
+  // c-glides) b across <100>, a across <1-10>, n with c/2 added: read in the
+  // orthohexagonal cell, as the orthohexagonal subgroups' symbols do (P6mm's
+  // "b a" is Cmm2's, P6_3cm's "n a" is Ccm2_1's). Before, the planes of one
+  // set got a, b or g by their equation.
+  const want = {
+    156: ['b m', ''], 157: ['', 'a m'], 158: ['c n', ''], 160: ['b m', ''], 161: ['c n', ''], 164: ['b m', ''],
+    165: ['c n', ''], 166: ['b m', ''], 167: ['c n', ''], 162: ['', 'a m'], 163: ['', 'c n'], 183: ['b m', 'a m'],
+    184: ['c n', 'c n'], 185: ['c n', 'a m'], 186: ['b m', 'c n'], 191: ['b m', 'a m'], 193: ['c n', 'a m'],
+    194: ['b m', 'c n'],
+  };
+  for (const [number, [secondary, tertiary]] of Object.entries(want)) {
+    const sets = hexagonalSets(symmetryElementsInCell(referenceOps(Number(number))));
+    assert.deepEqual(sets, { secondary, tertiary }, `No. ${number}`);
+  }
+  // The rhombohedral settings read the same letters, c and n (not n and c) for R3c.
+  assert.deepEqual([...new Set(symmetryElementsInCell(referenceOps(161, 'r')).map((e) => e.symbol))].filter(
+    (x) => /^[a-z]$/.test(x)).sort(), ['c', 'n']);
+  assert.ok(symmetryElementsInCell(referenceOps(160, 'r')).filter((e) => e.kind === 'glide').every((e) => e.symbol === 'b'));
+  // P31m's a-glides are half of whichever a-axis lies in the plane: a/2 on
+  // y=½, b/2 on x=½, (a+b)/2 on x-y=-½ - one letter, three a-axes.
+  const p31m = symmetryElementsInCell(referenceOps(157));
+  const glideAt = (locus) => of(p31m, (e) => e.symbol === 'a' && e.locus === locus)[0].glide.map(Math.abs);
+  assert.deepEqual([glideAt('y=½'), glideAt('x=½'), glideAt('x-y=-½')], [[0.5, 0, 0], [0, 0.5, 0], [0.5, 0.5, 0]]);
+});
+
+test('hexagonal and trigonal: a plane\'s letter never depends on which equivalent copy it is', () => {
+  // Every plane mapped by every operation of the group lands on a plane of
+  // the same letter, in all hexagonal and trigonal settings of the data.
+  const data = JSON.parse(readFileSync(new URL('../../docs/data/symmetry_basics.json', import.meta.url), 'utf8'));
+  const key = (h, d) => {
+    const sign = Math.sign(h.find((c) => c !== 0));
+    return `${h.map((c) => c * sign + 0).join()}|${Math.round(wrap(d * sign + 1e-7) * 1e4) % 1e4}`;
+  };
+  let images = 0;
+  for (const sg of data.spacegroups.filter((g) => g.it_number >= 143 && g.it_number <= 194)) {
+    const ops = sg.symops_xyz.map(parseXyz);
+    const planes = of(symmetryElementsInCell(ops), (e) => e.family === 'planes');
+    const letterAt = new Map(planes.map((e) => [key(e.plane.h, e.plane.d), e.symbol]));
+    for (const e of planes) {
+      for (const { rotation: W, translation: w } of ops) {
+        // h . x = d goes to h' . x = d + h' . w with h' = h W^-1; W^-1 = W^(order - 1).
+        let inverse = W;
+        for (let k = 0; k < 10; k += 1) {
+          const next = [0, 1, 2].flatMap((i) => [0, 1, 2].map((j) => inverse[3 * i] * W[j] + inverse[3 * i + 1] * W[3 + j]
+            + inverse[3 * i + 2] * W[6 + j]));
+          if (next.join() === '1,0,0,0,1,0,0,0,1') break;
+          inverse = next;
+        }
+        const h = e.plane.h;
+        const h2 = [0, 1, 2].map((j) => h[0] * inverse[j] + h[1] * inverse[3 + j] + h[2] * inverse[6 + j]);
+        const other = letterAt.get(key(h2, e.plane.d + h2[0] * w[0] + h2[1] * w[1] + h2[2] * w[2]));
+        if (other === undefined) continue;
+        images += 1;
+        assert.equal(other, e.symbol, `No. ${sg.it_number} ${sg.it_coordinate_system_code}: ${e.text} under ${operationToXyz(W, w)}`);
+      }
+    }
+  }
+  assert.ok(images > 5000, `${images} images`);
+});
+
+test('the other systems keep their letters: per-system counts over every setting', () => {
+  // Monoclinic, orthorhombic, tetragonal and cubic letters (e and d included)
+  // were checked against the tables plane by plane; this pins them.
+  const data = JSON.parse(readFileSync(new URL('../../docs/data/symmetry_basics.json', import.meta.url), 'utf8'));
+  const counts = {};
+  for (const sg of data.spacegroups.filter((g) => g.it_number < 143 || g.it_number > 194)) {
+    const system = crystalSystem(sg.it_number);
+    counts[system] = counts[system] ?? {};
+    for (const e of symmetryElementsInCell(sg.symops_xyz.map(parseXyz))) {
+      if (e.family === 'planes') counts[system][e.symbol] = (counts[system][e.symbol] ?? 0) + 1;
+    }
+  }
+  const sorted = (o) => Object.fromEntries(Object.entries(o).sort());
+  assert.deepEqual(Object.fromEntries(Object.entries(counts).map(([k, v]) => [k, sorted(v)])), {
+    triclinic: {},
+    monoclinic: { a: 64, b: 64, c: 64, m: 78, n: 96 },
+    orthorhombic: { a: 266, b: 266, c: 266, d: 51, e: 102, m: 519, n: 420 },
+    tetragonal: { a: 45, b: 47, c: 141, d: 52, e: 16, g: 56, m: 190, n: 177 },
+    cubic: { a: 52, b: 52, c: 52, d: 117, e: 42, g: 231, m: 186, n: 84 },
+  });
+});
+
+// --- the double glide plane e carries both its glides -----------------------
+
+test('double glide planes carry both glides; every other plane one', () => {
+  const inPlaneLattice = (e, v, centrings) => {
+    const diff = v.map((x, k) => x - e.glide[k]);
+    return Math.abs(e.plane.h.reduce((acc, c, k) => acc + c * v[k], 0)) < 1e-9
+      && centrings.some((c) => diff.every((x, k) => near(wrap(x - c[k] + 1e-9), 0, 1e-6) || near(wrap(x - c[k] + 1e-9), 1, 1e-6)));
+  };
+  const sorted = (vs) => vs.map((v) => v.map(Math.abs).join()).sort();
+  // Cmce at z=¼: a/2 and b/2.
+  const cmce = of(symmetryElementsInCell(Cmce), (e) => e.symbol === 'e');
+  assert.ok(cmce.length > 0);
+  for (const e of cmce) {
+    assert.equal(e.glides.length, 2);
+    assert.deepEqual(e.glides[0], e.glide);
+    assert.deepEqual(sorted(e.glides), ['0,0.5,0', '0.5,0,0']);
+  }
+  // I4/mcm on x-y=0: c/2 and (a+b)/2.
+  const i4 = of(symmetryElementsInCell(I4mcm), (e) => e.symbol === 'e' && e.locus === 'x-y=0')[0];
+  assert.deepEqual(i4.glides[0], i4.glide);
+  assert.deepEqual(sorted(i4.glides), ['0,0,0.5', '0.5,0.5,0']);
+  // Everywhere: each glide is one of the plane's (it differs from the first
+  // by a lattice vector in the plane), and only e has two.
+  for (const ops of [Cmce, Fm3m, Im3m, I4mcm, Fd3m, Ia3d, Pnma, P63mmc, R3m, Pm3m]) {
+    const centrings = centringVectors(ops);
+    for (const e of of(symmetryElementsInCell(ops), (el) => el.family === 'planes')) {
+      assert.equal(e.glides.length, e.symbol === 'e' ? 2 : 1, e.text);
+      assert.deepEqual(e.glides[0], e.glide, e.text);
+      for (const g of e.glides) assert.ok(inPlaneLattice(e, g, centrings), `${e.text}: ${g}`);
+      if (e.symbol === 'e') assert.notDeepEqual(sorted([e.glides[0]]), sorted([e.glides[1]]), e.text);
+    }
+  }
+  assert.equal(symmetryElementsInCell(Pm3m).find((e) => e.symbol === '4').glides, null, 'axes have none');
 });
 
 // --- invariants over every group above ------------------------------------
@@ -508,7 +653,9 @@ test('every element is fixed by the operations it carries, and lies in the cell'
 /**
  * A group's operations in another cell, x_conv = P x: (W, w) -> (P^-1 W P,
  * P^-1 w), with the conventional translations that are not whole vectors of
- * the new cell (a supercell's) added as pure translations.
+ * the new cell (a supercell's) added as pure translations. An operation whose
+ * rotation is not integral there (a 3-fold in a 2x1x1 cell of a hexagonal
+ * crystal) is left out, as moyo leaves it out.
  */
 function inOtherCell(ops, P, inverse) {
   const mul = (a, b) => [0, 1, 2].flatMap((i) => [0, 1, 2].map((j) => a[3 * i] * b[j] + a[3 * i + 1] * b[3 + j]
@@ -516,7 +663,9 @@ function inOtherCell(ops, P, inverse) {
   const apply = (m, v) => [0, 1, 2].map((i) => m[3 * i] * v[0] + m[3 * i + 1] * v[1] + m[3 * i + 2] * v[2]);
   const out = new Map();
   for (const { rotation, translation } of ops) {
-    const W = mul(inverse, mul(rotation, P)).map((v) => Math.round(v) + 0);
+    const raw = mul(inverse, mul(rotation, P));
+    if (!raw.every((v) => near(v, Math.round(v), 1e-9))) continue;
+    const W = raw.map((v) => Math.round(v) + 0);
     for (let x = 0; x <= 1; x += 1) {
       for (let y = 0; y <= 1; y += 1) {
         for (let z = 0; z <= 1; z += 1) {
@@ -938,17 +1087,22 @@ test('along a direction: the axes along it and the planes containing it, every c
 
 test('another cell: the parts land on the cell\'s own directions, letters and all', () => {
   // Pnma with its axes relabelled (the cell's a is the conventional c, b the
-  // a, c the b): x_conv = P x. What the symbol says about [100] is about the
-  // cell's [010] now.
+  // a, c the b): x_conv = P x, the Pbnm setting. What the symbol says about
+  // [100] is about the cell's [010] now, and the letters are the cell's own:
+  // the a-glide across the conventional c is a b-glide across this cell's a.
   const P = [0, 1, 0, 0, 0, 1, 1, 0, 0];
   const inverse = [0, 0, 1, 1, 0, 0, 0, 1, 0];
   const ops = inOtherCell(Pnma, P, inverse);
   const lattice = [[7, 0, 0], [0, 5, 0], [0, 0, 6]];
-  const { view, picks } = viewOf(ops, 62, { conventional: P, lattice });
+  const { view, picks, byId } = viewOf(ops, 62, { conventional: P, lattice });
   assert.deepEqual(view.parts.map((p) => p.direction), [[0, 1, 0], [0, 0, 1], [1, 0, 0]]);
   assert.deepEqual(view.parts.map((p) => p.conventionalDirection), [[1, 0, 0], [0, 1, 0], [0, 0, 1]]);
   assert.deepEqual(picks.map((p) => p.map((t) => t.split(' at ')[0])),
-    [['2₁ ∥ [010]', 'n ⊥ [010]'], ['2₁ ∥ [001]', 'm ⊥ [001]'], ['2₁ ∥ [100]', 'a ⊥ [100]']]);
+    [['2₁ ∥ [010]', 'n ⊥ [010]'], ['2₁ ∥ [001]', 'm ⊥ [001]'], ['2₁ ∥ [100]', 'b ⊥ [100]']]);
+  // The symbol's a is that plane: its conventional letter is a.
+  const b = byId.get(view.parts[2].ids[1]);
+  assert.equal(b.conventionalSymbol, 'a');
+  assert.ok(view.parts.every((p) => p.missing.length === 0));
 
   // Rutile as a 2x2x1 supercell: the same directions, picks nearest the big cell's centre.
   const S = [2, 0, 0, 0, 2, 0, 0, 0, 1];
@@ -974,4 +1128,62 @@ test('another cell: the parts land on the cell\'s own directions, letters and al
   assert.deepEqual(rh.picks.map((p) => p.map((t) => t.split(' at ')[0])),
     [['-3 ∥ [111]', '3 ∥ [111]'], ['2 ∥ [1-10]', 'm ⊥ [1-10]']]);
   assert.ok(rh.view.parts.every((p) => p.missing.length === 0 && p.along.length > 0));
+});
+
+test('another setting reads its letters in its own axes; a supercell or primitive cell in the conventional cell', () => {
+  assert.equal(lettersInOwnAxes(null), true, 'no frame: the cell is the conventional one');
+  assert.equal(lettersInOwnAxes([1, 0, 0, 0, 1, 0, 0, 0, 1]), true);
+  assert.equal(lettersInOwnAxes([0, 1, 0, 0, 0, 1, 1, 0, 0]), true, 'axes permuted');
+  assert.equal(lettersInOwnAxes([0, 1, 0, 1, 0, 0, 0, 0, -1]), true, 'axes swapped and turned, det -1');
+  assert.equal(lettersInOwnAxes([1, 0, 1, 0, 1, 0, 0, 0, 1]), true, 'another cell of the same lattice');
+  assert.equal(lettersInOwnAxes([2, 0, 0, 0, 1, 0, 0, 0, 1]), false, 'supercell');
+  assert.equal(lettersInOwnAxes([0, 0.5, 0.5, 0.5, 0, 0.5, 0.5, 0.5, 0]), false, 'primitive cell of F');
+  const lettersByNormal = (els) => [...new Set(of(els, (e) => e.family === 'planes')
+    .map((e) => `${e.symbol} ⊥ ${e.direction.join('')}`))].sort();
+
+  // Pbnm: b ⊥ [100], n ⊥ [010], m ⊥ [001]; the conventional letters a, n, m.
+  const pbnmP = [0, 1, 0, 0, 0, 1, 1, 0, 0];
+  const pbnm = symmetryElementsInCell(inOtherCell(Pnma, pbnmP, [0, 0, 1, 1, 0, 0, 0, 1, 0]), { conventional: pbnmP });
+  assert.deepEqual(lettersByNormal(pbnm), ['b ⊥ 100', 'm ⊥ 001', 'n ⊥ 010']);
+  assert.ok(of(pbnm, (e) => e.symbol === 'b').every((e) => e.conventionalSymbol === 'a' && nearVec(e.glide.map(Math.abs), [0, 0.5, 0])));
+  assertElementsFixed(pbnm);
+
+  // P2_1/c in the cell c' = a + c (x_conv = P x): the c-glide is the n of P2_1/n.
+  const nP = [1, 0, 1, 0, 1, 0, 0, 0, 1];
+  const p21n = inOtherCell(P21c, nP, [1, 0, -1, 0, 1, 0, 0, 0, 1]);
+  const els = symmetryElementsInCell(p21n, { conventional: nP });
+  const planes = of(els, (e) => e.family === 'planes');
+  assert.ok(planes.length > 0 && planes.every((e) => e.symbol === 'n' && e.conventionalSymbol === 'c'
+    && e.direction.join() === '0,1,0'), planes.map((e) => `${e.text} (${e.conventionalSymbol})`).join(' | '));
+  assert.ok(planes.every((e) => nearVec(e.glide.map(Math.abs), [0.5, 0, 0.5])), planes.map((e) => e.glide).join(' | '));
+  assertElementsFixed(els);
+  const { view, picks } = viewOf(p21n, 14, { conventional: nP, lattice: [[5, 0, 0], [0, 6, 0], [3.8, 0, 6.8]] });
+  assert.deepEqual(picks[1].map((t) => t.split(' at ')[0]), ['2₁ ∥ [010]', 'n ⊥ [010]']);
+  assert.ok(view.parts.every((p) => p.missing.length === 0));
+
+  // The hexagonal rule is the lattice's, not the axes': P6mm with a and b
+  // swapped, or turned by 60°, has the same letters on the same planes.
+  const p6mm = symmetryElementsInCell(P6mm);
+  for (const [P, inverse] of [[[0, 1, 0, 1, 0, 0, 0, 0, 1], [0, 1, 0, 1, 0, 0, 0, 0, 1]],
+    [[1, -1, 0, 1, 0, 0, 0, 0, 1], [0, 1, 0, -1, 1, 0, 0, 0, 1]]]) {
+    const other = symmetryElementsInCell(inOtherCell(P6mm, P, inverse), { conventional: P });
+    assert.deepEqual(classesBySymbol(inOtherCell(P6mm, P, inverse)), classesBySymbol(P6mm));
+    assert.ok(of(other, (e) => e.family === 'planes').every((e) => e.symbol === e.conventionalSymbol), P.join());
+  }
+  assert.ok(of(p6mm, (e) => e.family === 'planes').every((e) => e.symbol === e.conventionalSymbol));
+});
+
+test('a supercell that keeps no 3-fold still reads hexagonal letters in the conventional cell', () => {
+  // P6_3/mmc in a 2x1x1 cell: only the operations integral there survive,
+  // no 3-fold among them. The glides between the mirrors across [010] are
+  // still the b of P 6_3/m 2/m 2/c // 2_1/b 2_1/n, not g.
+  const S = [2, 0, 0, 0, 1, 0, 0, 0, 1];
+  const ops = inOtherCell(P63mmc, S, [0.5, 0, 0, 0, 1, 0, 0, 0, 1]);
+  assert.ok(ops.length < 2 * P63mmc.length && !ops.some((o) => Math.abs(rotationType(o.rotation)) === 3
+    || Math.abs(rotationType(o.rotation)) === 6), 'the 3-fold is gone');
+  const els = symmetryElementsInCell(ops, { conventional: S });
+  const glides = of(els, (e) => e.kind === 'glide');
+  assert.ok(glides.some((e) => e.symbol === 'b'), glides.map((e) => e.text).join(' | '));
+  assert.ok(glides.every((e) => ['b', 'c', 'n'].includes(e.symbol)), glides.map((e) => e.text).join(' | '));
+  assertElementsFixed(els);
 });

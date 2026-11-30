@@ -26,6 +26,9 @@
 // Elements drawn in another cell (a supercell, a primitive cell, other axes:
 // the card's "Draw in this cell") are in that cell's axes, and the symbol's
 // directions are taken there through x_conv = P x (conventionalTransform).
+// The symbol is the conventional cell's, so its plane letters are matched
+// against each plane's conventional letter (conventionalSymbol): in a Pbnm
+// cell the a of P 2_1/n 2_1/m 2_1/a is the plane its own axes call b ⊥ [100].
 //
 // Pure arithmetic: node imports it (tools/unittest/symmetryelements.test.mjs).
 
@@ -369,9 +372,10 @@ export function symbolView(elements, { number, lattice, conventional = null, sho
     if (plane) {
       const planes = elements.filter((e) => e.family === 'planes' && direction
         && parallel(e.direction, direction, lattice));
-      // Exactly the symbol's letter: a plane of another letter is another
-      // element, so none of it is missing rather than stood in for.
-      const named = planes.filter((e) => e.symbol === plane);
+      // Exactly the symbol's letter, read where the symbol is (the conventional
+      // cell): a plane of another letter is another element, so none of it is
+      // missing rather than stood in for.
+      const named = planes.filter((e) => (e.conventionalSymbol ?? e.symbol) === plane);
       const found = nearestCentre(named, lattice);
       if (found) {
         ids.push(found.id);
