@@ -241,33 +241,48 @@ const VULGAR = {
 
 /** The denominators of a cell's coordinates: a group's own, and those an n×n×n supercell divides them into. */
 const CRYSTALLOGRAPHIC_DENOMINATORS = new Set([1, 2, 3, 4, 6, 8, 12, 24]);
-const DENOMINATORS = [...Array.from({ length: 24 }, (_, i) => i + 1).filter((n) => ![5, 10, 20].includes(n)), 36, 48, 72];
+const DENOMINATORS = [...Array.from({ length: 24 }, (_, i) => i + 1), 36, 48, 72];
+
+/** Whether p/q in lowest terms is a short exact decimal that is no binary fraction: q = 2^a 5^b, b >= 1. */
+function decimalDenominator(q) {
+  let rest = q;
+  while (rest % 2 === 0) rest /= 2;
+  if (rest % 5 !== 0) return false;
+  while (rest % 5 === 0) rest /= 5;
+  return rest === 1;
+}
 
 /**
  * A coordinate as a fraction - ½, ¼, 1/12 - when it is one with a small
- * denominator, else a short decimal. The tables' own denominators (2, 3, 4,
- * 6, 8, 12, 24) are read through the noise a symmetry search leaves on its
- * translations; the others - 1/9 and 1/18 of a 3×1×1 supercell, 1/16 of a
- * 2×2×2 one - only when nearly exact, so an arbitrary decimal is not passed
- * off as one. Fifths, tenths and twentieths are left as the exact decimals
- * they are (0.1, 0.55: an origin moved by a tenth).
+ * denominator, else a short decimal. One rule, on the fraction in lowest
+ * terms p/q (q one of 1-24, 36, 48, 72):
+ *
+ *   - q one of the tables' own denominators (1, 2, 3, 4, 6, 8, 12, 24): read
+ *     through the noise a symmetry search leaves on its translations (1e-4);
+ *   - any other q - 1/9 and 1/18 of a 3×1×1 supercell, 1/16 of a 2×2×2 one,
+ *     1/15 - only when nearly exact (1e-5), so an arbitrary decimal is not
+ *     passed off as one;
+ *   - but a q of the form 2^a 5^b with b >= 1 (5, 10, 20, 40, ...) is written
+ *     as the exact decimal it is: 0.1, 0.6, 0.55 (an origin moved by a
+ *     tenth), whichever multiple of q the value was found with;
+ *   - no such q: a decimal to four places.
  * @param {number} x
  * @param {{unicode?: boolean}} [options] unicode: vulgar-fraction glyphs (½)
  *   rather than "1/2"
  * @returns {string}
  */
 export function formatFraction(x, { unicode = true } = {}) {
+  if (Math.abs(x) <= 1e-4) return '0';
   for (const den of DENOMINATORS) {
     const num = Math.round(x * den);
+    // Lowest terms only: the rule below reads the reduced denominator, and a
+    // fraction that reduces was already tried at its own (smaller) one.
+    if (gcd(num, den) !== 1) continue;
     if (Math.abs(num / den - x) > (CRYSTALLOGRAPHIC_DENOMINATORS.has(den) ? 1e-4 : 1e-5)) continue;
-    if (num === 0) return '0';
-    const g = gcd(num, den);
-    const n = Math.abs(num) / g;
-    const dd = den / g;
-    const sign = num < 0 ? '-' : '';
-    if (dd === 1) return `${sign}${n}`;
-    const plain = `${n}/${dd}`;
-    return sign + (unicode ? (VULGAR[plain] ?? plain) : plain);
+    if (den === 1) return `${num}`;
+    if (decimalDenominator(den)) return String(Number((num / den).toFixed(6)));
+    const plain = `${Math.abs(num)}/${den}`;
+    return (num < 0 ? '-' : '') + (unicode ? (VULGAR[plain] ?? plain) : plain);
   }
   return String(Number(x.toFixed(4)));
 }
