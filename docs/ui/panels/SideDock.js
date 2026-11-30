@@ -620,6 +620,18 @@ export function closeExpandedSplitItem() {
   viewArea?.classList.remove('split-item-expanded');
 }
 
+/** Close the expanded item the way its own ✕ does (a click on the backdrop,
+ *  Escape): the ✕ is where its module learns the item is back in its card
+ *  and redraws the chart at the card's sizes. Clearing the classes alone
+ *  left the chart drawn with the expanded view's large fonts, and the
+ *  module still drawing it as expanded. */
+function closeExpandedLikeItsButton() {
+  const item = document.querySelector('.split-item.expanded, .trajPlot.expanded');
+  const closeBtn = /** @type {HTMLElement|null} */ (item?.querySelector(':scope > .split-item-close-btn') ?? null);
+  if (closeBtn) closeBtn.click();
+  else closeExpandedSplitItem();
+}
+
 // ---- one-time wiring ------------------------------------------------------------
 
 export function initSideDock(h) {
@@ -689,8 +701,16 @@ function wireOnce() {
   }
 
   if (overlay) {
-    overlay.addEventListener('click', () => closeExpandedSplitItem());
+    overlay.addEventListener('click', () => closeExpandedLikeItsButton());
   }
+  // Escape closes an expanded item too, unless something else (a menu, a
+  // dialog) took the key first.
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape' || e.defaultPrevented) return;
+    if (!document.querySelector('.split-item.expanded, .trajPlot.expanded')) return;
+    e.preventDefault();
+    closeExpandedLikeItsButton();
+  });
 
   // A plain browser window resize changes #view's pixel size too (the pane's
   // width is a fraction of the viewport) — keep the reserve/dot/renderer in

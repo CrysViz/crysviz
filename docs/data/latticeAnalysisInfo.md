@@ -5,7 +5,7 @@ structures, so a relaxation, a pressure scan or a series of separately loaded fi
 off as "how did the cell change". **Show plots** opens them in a separate Lattice Plots window
 in the wide dock on the right of the 3D scene: one card with a, b, c, one with all three angles,
 and one card per angle. Like any window, the plots can be dragged out to float or into the left
-bar; drag a plot's bottom-right corner to change its height (as in the Bond Length Histogram). The **A** slider beside a plot's buttons sets the font size of every plot at once, as the size of the tick labels (7–28 px, shown beside it; the other text scales with it; remembered). The ↺ next to it, or a double-click, goes back to 11 px. All plots, and the PNGs saved from them, share one font size.
+bar; drag a plot's bottom-right corner to change its height (as in the Bond Length Histogram). The **A** slider beside a plot's buttons sets the font size of every plot at once, as the size of the tick labels (7–28 px, shown beside it; the other text scales with it; remembered). The ↺ next to it, or a double-click on the **A** or the size, goes back to 11 px. All plots, and the PNGs saved from them, share one font size.
 
 The table lists each parameter for the frame on screen and its range over all points. Select
 values to copy them, **Copy table** copies the whole table as tab-separated text (pastes into a

@@ -4,7 +4,7 @@ Load phonopy output and look at the modes: the band structure (with the DOS, if 
 in the **Phonon Plots** window in the wide dock on the right, and clicking any point animates that mode
 on the atoms in the 3D view. Imaginary modes (negative frequencies) are listed separately, and their
 potential-energy surface along the mode can be mapped with the built-in interatomic potentials.
-The **A** slider beside a plot's buttons sets the font size of every plot at once, as the size of the tick labels (7–28 px, shown beside it; the other text scales with it; remembered). The ↺ next to it, or a double-click, goes back to 11 px. All plots, and the PNGs saved from them, share one font size.
+The **A** slider beside a plot's buttons sets the font size of every plot at once, as the size of the tick labels (7–28 px, shown beside it; the other text scales with it; remembered). The ↺ next to it, or a double-click on the **A** or the size, goes back to 11 px. All plots, and the PNGs saved from them, share one font size.
 
 ## Files
 

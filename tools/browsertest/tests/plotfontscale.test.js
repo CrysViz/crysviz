@@ -20,7 +20,10 @@
 //     rendered with the same tick size (no export-only enlargement)
 //   - the slider sits level with the buttons beside it
 //   - the px value follows every slider; the reset button (greyed at 11 px)
-//     and a double-click set every chart back to 11 px; a reload keeps the size
+//     and a double-click on the A or the px value set every chart back to
+//     11 px (a double-click on the track does not); a reload keeps the size
+//   - more: plotfontscalewindows.test.js (closed windows, narrow rows, the
+//     histograms at a large size, closing an expanded chart)
 'use strict';
 const H = require('../harness');
 const fs = require('fs');
@@ -289,12 +292,24 @@ const OUTCAR = [
   H.check('the reset button sets every slider, readout and chart back to 11 px, and greys out', reset.ok, JSON.stringify(reset));
   await slide('phonon-band-plot', 18);
   await until(async () => { const c = await chart('pv-plot'); return { ok: near(c.tick, 18) }; });
+  // A double-click on the track is two clicks moving the slider: no reset.
   await page.evaluate(() => {
-    const group = document.querySelector('input[data-plot-font-scale="phonon-band-plot"]').closest('.plot-font-scale');
-    group.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+    document.querySelector('input[data-plot-font-scale="phonon-band-plot"]').dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
   });
+  await page.waitForTimeout(400);
+  const track = await allAt(['phonon-band-plot', 'pv-plot'], 18);
+  H.check('a double-click on the slider\'s track leaves the size (18 px)', track.ok, JSON.stringify(track.charts));
+  const group = (plotId) => `.plot-font-scale:has(input[data-plot-font-scale="${plotId}"])`;
+  await page.dblclick(`${group('phonon-band-plot')} .plot-font-scale-value`);
   const dbl = await until(() => allAt(['phonon-band-plot', 'pv-plot', 'ev-plot'], 11));
-  H.check('a double-click on a slider does the same', dbl.ok, JSON.stringify(dbl.charts));
+  H.check('a double-click on the size readout resets every chart, as ↺ does', dbl.ok, JSON.stringify(dbl.charts));
+  await slide('phonon-band-plot', 16);
+  await until(async () => { const c = await chart('pv-plot'); return { ok: near(c.tick, 16) }; });
+  await page.dblclick(`${group('phonon-band-plot')} .plot-font-scale-icon`);
+  const dblA = await until(() => allAt(['phonon-band-plot', 'pv-plot', 'ev-plot'], 11));
+  H.check('a double-click on the A does the same', dblA.ok, JSON.stringify(dblA.charts));
+  const title = await page.evaluate((sel) => document.querySelector(sel).title, group('phonon-band-plot'));
+  H.check('the slider\'s title names ↺ and a double-click on the A or the size', /↺, or a double-click on the A or the size/.test(title), title);
   await slide('phonon-band-plot', 14);
   await page.waitForTimeout(300);
 

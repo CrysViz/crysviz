@@ -251,11 +251,17 @@ body.panel-hidden #viewArea.split-dock-bottom .split-handle {
   border-radius: var(--radius-sm);
 }
 
+/* Too narrow for one line (a narrow side dock, the phone sheet's cards side
+   by side): the row wraps rather than running out of the card — with
+   flex-end, what did not fit went off its LEFT edge, out of reach. A query
+   container, so the font slider can take a line of its own (below). */
 .split-item-actions {
   display: flex;
-  gap: var(--sp-2);
+  flex-wrap: wrap;
+  gap: var(--sp-1) var(--sp-2);
   justify-content: flex-end;
   margin-top: var(--sp-1);
+  container-type: inline-size;
 }
 
 .split-item-action-btn {
@@ -285,6 +291,31 @@ body.panel-hidden #viewArea.split-dock-bottom .split-handle {
   color: var(--muted-fg);
   font-size: var(--fs-sm);
   cursor: pointer;
+}
+
+/* A row too narrow for the slider and its buttons side by side: the slider
+   takes a line of its own above them, rather than the buttons splitting
+   over two lines. 260 px holds the slider and three buttons; the Trajectory
+   plot's toolbar also holds "Compute step stats" (trajectoryPanel.css). */
+@container (max-width: 260px) {
+  .split-item-actions .plot-font-scale,
+  .trajPlotToolbar > .plot-font-scale {
+    flex-basis: 100%;
+  }
+
+  /* The P vs V card's slider and buttons are a group of their own beside
+     its toggles (EOSPanel.css): that group wraps too. */
+  .eos-plot-actions-right {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    row-gap: var(--sp-1);
+  }
+}
+
+@container (max-width: 420px) {
+  .trajPlotToolbar:has(> .trajPlotComputeBtn:not([hidden])) > .plot-font-scale {
+    flex-basis: 100%;
+  }
 }
 
 /* The expanded view's toggles grow (EOSPanel.css .eos-mini-toggle): the A

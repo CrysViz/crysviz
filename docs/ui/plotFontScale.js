@@ -15,11 +15,18 @@
 // Trajectory plot) pass every layout through withPlotFontScale() as they
 // draw, so a chart redrawn for any reason keeps the size; the slider
 // re-scales each chart as it stands (its live layout, with whatever the
-// module relayouted since — bin edges, a cursor — by the ratio of new to
-// drawn size; Plotly.react, data untouched), with no help from the module.
+// module relayouted since — a cursor — by the ratio of new to drawn size;
+// Plotly.react, data untouched), with no help from the module. Charts that
+// lay themselves out by their font size (the histograms' tick steps and
+// margins, the Trajectory plot's rows) pass their own redraw instead.
 // The slider is added to a card the first time its chart draws
 // (mountPlotFontSlider), so cards built later — the Bond Length Histogram's
 // one per pair — get one too.
+//
+// A chart in a closed window (PanelManager detaches the window's element,
+// content kept) is out of the page while the size changes: it is left alone
+// then, and caught up — its slider, and the chart unless its module redraws
+// it anyway — when its card comes back into view (watchSlider).
 
 import { getPanelPref, setPanelPref } from './panels/PanelManager.js';
 import { loadPlotly } from '../utils/plotlyLoader.js';
@@ -35,9 +42,10 @@ export const PLOT_TICK_PX = Object.freeze({ min: 7, max: 28, default: PLOT_FONT_
 // Plotly's own base font size, used when a layout leaves it unset.
 const PLOTLY_BASE_FONT = 12;
 
-/** @type {Map<string, {scale: number, config: object, onRescale?: (() => void) | null}>}
- *  plot id -> the font scale it is drawn at, the config its module draws
- *  with, and its own redraw for a size change (withPlotFontScale) */
+/** @type {Map<string, {el: HTMLElement | null, scale: number, config: object, onRescale?: (() => void) | null}>}
+ *  plot id -> the chart's div, the font scale it is drawn at, the config
+ *  its module draws with, and its own redraw for a size change
+ *  (withPlotFontScale) */
 const drawn = new Map();
 
 /** The tick labels' size (whole px) at a font scale. */
@@ -127,18 +135,19 @@ export function scaleLayoutFonts(layout, scale) {
  */
 export function withPlotFontScale(plotId, layout, config = { responsive: true, displayModeBar: false }, { prescaled = false, onRescale = null } = {}) {
   const scale = getPlotFontScale();
-  drawn.set(plotId, { scale, config, onRescale });
+  drawn.set(plotId, { el: document.getElementById(plotId), scale, config, onRescale });
   mountPlotFontSlider(plotId);
   return prescaled ? layout : scaleLayoutFonts(layout, scale);
 }
 
 /** Redraw one chart at the remembered font size: its live layout scaled by
- *  new / drawn size (data untouched). A chart not drawn yet, or no longer on
- *  the page, is left alone (it is drawn at the new size when it next draws). */
+ *  new / drawn size (data untouched), or through its module's own redraw.
+ *  A chart not drawn yet, or out of the page (a closed window), is left
+ *  alone: it is caught up when it next draws or comes back into view. */
 export async function rescalePlot(plotId) {
   const was = drawn.get(plotId);
-  const el = /** @type {any} */ (document.getElementById(plotId));
-  if (!was || !el || !Array.isArray(el.data) || !el.layout) return;
+  const el = /** @type {any} */ (was?.el);
+  if (!was || !el?.isConnected || !Array.isArray(el.data) || !el.layout) return;
   const scale = getPlotFontScale();
   if (scale === was.scale) return;
   if (was.onRescale) {
@@ -148,14 +157,14 @@ export async function rescalePlot(plotId) {
     return;
   }
   const Plotly = await loadPlotly();
-  if (!document.body.contains(el)) return;
+  if (!el.isConnected || drawn.get(plotId)?.el !== el) return;
   drawn.set(plotId, { ...was, scale });
   await Plotly.react(el, el.data, scaleLayoutFonts(el.layout, scale / was.scale), was.config);
 }
 
 function sliderTitle(scale) {
   return `Font size of all plots: tick labels ${tickPxOf(scale)} px (${Math.round(scale * 100)} %), `
-    + `the other text in step; remembered. Double-click or ↺ to reset to ${PLOT_TICK_PX.default} px.`;
+    + `the other text in step; remembered. ↺, or a double-click on the A or the size, resets it to ${PLOT_TICK_PX.default} px.`;
 }
 
 /** Show a scale on one slider group: the slider, the px value, the reset. */
@@ -185,7 +194,12 @@ export function mountPlotFontSlider(plotId) {
     ?? card.querySelector('[data-split-action="export"]');
   if (!anchor?.parentElement) return;
   const row = anchor.parentElement;
-  if (row.querySelector(`input[data-plot-font-scale="${CSS.escape(plotId)}"]`)) return;
+  const existing = row.querySelector(`input[data-plot-font-scale="${CSS.escape(plotId)}"]`)?.closest('.plot-font-scale');
+  if (existing) {
+    // A window closed while the size changed missed the update.
+    showScale(existing, getPlotFontScale());
+    return;
+  }
   const group = document.createElement('span');
   group.className = 'plot-font-scale';
   group.setAttribute('role', 'group');
@@ -207,6 +221,33 @@ export function mountPlotFontSlider(plotId) {
   group.append(input, value, reset);
   showScale(group, getPlotFontScale());
   row.insertBefore(group, anchor);
+  watchSlider(plotId, group);
+}
+
+// Each chart's slider is watched for coming into view (a window reopened, a
+// side-dock tab brought to the front): the slider and its chart then catch
+// up with a size set while they were out of the page.
+/** @type {Map<string, Element>} plot id -> its slider group */
+const sliderGroups = new Map();
+/** @type {IntersectionObserver | null} */
+let visibility = null;
+
+/** @param {string} plotId @param {Element} group */
+function watchSlider(plotId, group) {
+  if (typeof IntersectionObserver === 'undefined') return;
+  visibility ??= new IntersectionObserver((entries) => {
+    for (const entry of entries) {
+      if (!entry.isIntersecting) continue;
+      const input = /** @type {HTMLInputElement|null} */ (entry.target.querySelector('input[data-plot-font-scale]'));
+      showScale(entry.target, getPlotFontScale());
+      if (input) rescalePlot(input.dataset.plotFontScale).catch((error) => console.error('Plot font size change failed:', error));
+    }
+  });
+  // A rebuilt card's slider replaces the old one, which is no longer watched.
+  const old = sliderGroups.get(plotId);
+  if (old && old !== group) visibility.unobserve(old);
+  sliderGroups.set(plotId, group);
+  visibility.observe(group);
 }
 
 // One redraw of every chart per frame while a slider is dragged.
@@ -215,11 +256,16 @@ function scheduleRescaleAll() {
   if (pending) return;
   pending = requestAnimationFrame(() => {
     pending = 0;
-    for (const plotId of drawn.keys()) {
-      if (!document.getElementById(plotId)) {
+    for (const [plotId, { el }] of drawn) {
+      // Gone for good: the div was cleared (Plotly.purge), or a rebuilt card
+      // holds a new one under the same id (noted again when it is drawn).
+      const current = document.getElementById(plotId);
+      if (!el || !(/** @type {any} */ (el).data) || (current && current !== el)) {
         drawn.delete(plotId);
         continue;
       }
+      // Out of the page (a closed window): caught up when back in view.
+      if (!el.isConnected) continue;
       rescalePlot(plotId).catch((error) => console.error('Plot font size change failed:', error));
     }
   });
@@ -245,7 +291,9 @@ document.addEventListener('click', (e) => {
   const reset = e.target instanceof Element ? e.target.closest('.plot-font-scale-reset') : null;
   if (reset) applyPlotFontScale(1);
 });
+// A double-click on the A or the size readout resets too; not on the track,
+// where two quick clicks moving the slider would lose the size set.
 document.addEventListener('dblclick', (e) => {
-  const group = e.target instanceof Element ? e.target.closest('.plot-font-scale') : null;
-  if (group && !(e.target instanceof Element && e.target.closest('.plot-font-scale-reset'))) applyPlotFontScale(1);
+  const target = e.target instanceof Element ? e.target : null;
+  if (target?.closest('.plot-font-scale-icon, .plot-font-scale-value')) applyPlotFontScale(1);
 });
