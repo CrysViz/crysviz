@@ -713,8 +713,11 @@ export function idealOperations(operations, lattice, tolerance) {
  * is a linear form a . s with small integer a that the operations see - in
  * the row space of the matrices I - W (an origin moved along a polar axis
  * changes no operation): the cell axes x, y, z, the short forms across a
- * polar axis, then the short rows of the I - W (x - y, y - z: a plane's
- * position). Each counts as rational when the planes a . x = const it moves
+ * polar axis, the row itself when the operations see one direction only (a
+ * cell that keeps just the mirror x + 2y = 0 of a hexagonal crystal), then
+ * the short rows of the I - W (x - y, y - z: a plane's position). Longer
+ * rows are no simplest form of anything and would only make more arbitrary
+ * origins look rational. Each counts as rational when the planes a . x = const it moves
  * stay within half the tolerance, and within a tenth of the grid's step in
  * that direction: a symmetry search's origin for a relaxed structure is an
  * average over its atoms, off by a small part of the tolerance (under a
@@ -770,7 +773,11 @@ function idealOrigin(IminusWs, s, natural, lattice, tolerance) {
   // a . f changes by |L^-1 a| per Å along the normal of the planes a . x = const.
   const inverse = inverse3(lattice.flat());
   const perAngstrom = (a) => norm3(apply3(inverse, a));
-  const forms = [[1, 0, 0], [0, 1, 0], [0, 0, 1], ...(polar ? exactPlaneBasis(polar) : []), ...rows.filter((a) => size(a) <= 2)];
+  // The simplest forms of what the operations see first: the cell axes, the
+  // polar plane's basis, the one row of a cell that keeps reflections of one
+  // orientation only (x + 2y of a √3×√3 cell's mirror); then short rows.
+  const forms = [[1, 0, 0], [0, 1, 0], [0, 0, 1], ...(polar ? exactPlaneBasis(polar) : []), ...(rank === 1 ? basis : []),
+    ...rows.filter((a) => size(a) <= 2)];
   /** @type {number[][]} */
   const chosen = [];
   /** @type {number[]} */

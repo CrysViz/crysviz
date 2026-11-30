@@ -430,3 +430,22 @@ test('a 2×1×1 cell of an F primitive cell, its origin moved by tenths: drawn w
     assert.deepEqual(texts(symmetryElementsInCell(ops, { ...options, tolerance: 0.01 })), texts(symmetryElementsInCell(ops, options)), `${number}`);
   }
 });
+
+test('a cell that keeps reflections of one orientation only, its origin a little off: brought back, no sliver on an edge', () => {
+  // The operations see one direction, x + 2y (or 2x - 3y): no cell axis, no
+  // polar plane - the row itself is what is put on the grid. Off by 1e-5 of
+  // the cell, a plane through the cell's edge cut a sliver of it and was listed.
+  for (const [number, P] of [[156, [2, 1, 0, -1, 1, 0, 0, 0, 1]], [158, [2, 1, 0, -1, 1, 0, 0, 0, 1]],
+    [161, [1, 0, 0, 0, 3, 0, 0, 0, 1]], [161, [3, 0, 0, 0, 1, 0, 0, 0, 1]]]) {
+    const conventional = latticeFor(number);
+    const lattice = [0, 1, 2].map((i) => [0, 1, 2].map((k) => P[i] * conventional[0][k] + P[3 + i] * conventional[1][k]
+      + P[6 + i] * conventional[2][k]));
+    const options = { conventional: P, hexagonal: true, cubic: false, lattice, tolerance: 0.01 };
+    const ops = cellOps(tableGroup(number), P);
+    const exact = symmetryElementsInCell(ops, options);
+    assert.equal(new Set(exact.filter((e) => e.family === 'planes').map((e) => e.direction.join())).size, 1, `${number} ${P}`);
+    for (const s of [[3e-5, -2e-5, 1e-5], [-4e-5, 1e-5, 0]]) {
+      assert.deepEqual(symmetryElementsInCell(moved(ops, s), options), exact, `${number} ${P} moved by ${s}`);
+    }
+  }
+});
