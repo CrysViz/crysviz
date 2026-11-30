@@ -252,12 +252,6 @@ export function pointSymbol(order, unit = 1) {
   return { shapes: [open], polygons: [mark], ring: null, ball: S.smallBall * unit };
 }
 
-/** A point symbol's filled parts as convex polygons: its shapes cut up, then its marks. */
-export function pointSymbolPolygons(order, unit = 1) {
-  const symbol = pointSymbol(order, unit);
-  return [...symbol.shapes.flatMap(shapePolygons), ...symbol.polygons];
-}
-
 /** Where the subscript's box starts (bottom-left), for a symbol of `radius`. */
 export function subscriptOrigin(radius) {
   const h = SYMBOL_SIZES.subscript * radius;
@@ -366,7 +360,7 @@ export function edgeMarks(length, style, dash, arrow = 0) {
   };
 }
 
-const dot = (u, v) => u.reduce((s, x, i) => s + x * v[i], 0);
+const dotProduct = (u, v) => u.reduce((s, x, i) => s + x * v[i], 0);
 
 /**
  * The smallest integer vector along a fractional direction (an outline
@@ -421,13 +415,13 @@ export function edgeLineStyle(glides, along, across, diamond = null) {
   const g = real[0];
   const up = positiveSense(across);
   // g = alpha along + beta up, solved on the normal equations.
-  const aa = dot(along, along);
-  const ab = dot(along, up);
-  const bb = dot(up, up);
+  const aa = dotProduct(along, along);
+  const ab = dotProduct(along, up);
+  const bb = dotProduct(up, up);
   const det = aa * bb - ab * ab;
   if (!(Math.abs(det) > 1e-12)) return { style: letterLineStyle('n'), arrow: 0 };
-  const ga = dot(g, along);
-  const gb = dot(g, up);
+  const ga = dotProduct(g, along);
+  const gb = dotProduct(g, up);
   const alpha = fold((ga * bb - gb * ab) / det);
   const beta = fold((gb * aa - ga * ab) / det);
   const zero = (x) => Math.abs(x) < 1e-4;
@@ -465,7 +459,7 @@ export function planeEdgeStyles(polygon, glides, lattice = null, diamond = null)
     let across = null;
     let best = 1 - 1e-6;
     units.forEach((u, j) => {
-      const cos = Math.abs(dot(u, units[k]));
+      const cos = Math.abs(dotProduct(u, units[k]));
       if (cos < best) { best = cos; across = dirs[j]; }
     });
     return across ? edgeLineStyle(glides, along, across, diamond) : { style: 'dash-dot', arrow: 0 };
