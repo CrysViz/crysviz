@@ -502,6 +502,28 @@ function denominatorWithin(x, tol, max) {
   return 0;
 }
 
+/**
+ * What idealOperations needs of a rotation W, whatever the translation.
+ * @typedef {{type: number | null, IminusW: number[], rank: number, S: number[] | null}} RotationParts
+ */
+
+/**
+ * @param {number[]} W integer, row-major
+ * @returns {RotationParts} S = sum of W^j, j < order, for the intrinsic part
+ */
+function rotationParts(W) {
+  const type = rotationType(W);
+  const IminusW = IDENTITY.map((v, k) => v - W[k] + 0);
+  if (type === null) return { type, IminusW, rank: rank3(IminusW), S: null };
+  let S = [0, 0, 0, 0, 0, 0, 0, 0, 0];
+  let power = IDENTITY;
+  for (let j = 0; j < ORDER[type]; j += 1) {
+    S = S.map((v, k) => v + power[k]);
+    power = mul3(power, W);
+  }
+  return { type, IminusW, rank: rank3(IminusW), S };
+}
+
 /** The rank of an integer 3x3: how many independent rows. */
 function rank3(m) {
   if (det3(m) !== 0) return 3;
@@ -522,24 +544,15 @@ function rank3(m) {
  * changes no operation) is completed by unit rows with b = 0, the one that
  * keeps |det A| least: s is then the axis's point where a coordinate whose
  * direction component is +/-1 is zero.
- * @param {{W: number[], w: number[]}[]} ops
+ * @param {{w: number[], info: RotationParts}[]} ops one per rotation: any
+ *   will do, they differ by lattice translations
  * @returns {{A: number[], b: number[]}} A row-major, integer, invertible
  */
 function originEquations(ops) {
   /** @type {{a: number[], b: number, rank: number, size: number}[]} */
   const candidates = [];
-  for (const { W, w } of ops) {
-    const IminusW = IDENTITY.map((v, k) => v - W[k] + 0);
-    const rank = rank3(IminusW);
-    if (!rank) continue;
-    const type = rotationType(W);
-    if (type === null) continue;
-    let S = [0, 0, 0, 0, 0, 0, 0, 0, 0];
-    let power = IDENTITY;
-    for (let j = 0; j < ORDER[type]; j += 1) {
-      S = S.map((v, k) => v + power[k]);
-      power = mul3(power, W);
-    }
+  for (const { w, info: { type, IminusW, rank, S } } of ops) {
+    if (!rank || type === null) continue;
     const located = sub3(w, scale3(apply3(S, w), 1 / ORDER[type]));
     for (let i = 0; i < 3; i += 1) {
       const a = row(IminusW, i);
@@ -622,7 +635,20 @@ export function idealOperations(operations, lattice, tolerance) {
   const integral = ({ rotation, translation }) => rotation?.length === 9 && translation?.length === 3
     && rotation.every((v) => nearlyInteger(v, 1e-6)) && translation.every(Number.isFinite);
   if (!list.every(integral)) return list;
-  const ops = list.map(({ rotation, translation }) => ({ W: rotation.map((v) => Math.round(v) + 0), w: translation }));
+  // What depends on the rotation alone, once per rotation (a supercell has
+  // hundreds of operations per rotation).
+  /** @type {Map<string, RotationParts>} */
+  const byRotation = new Map();
+  const ops = list.map(({ rotation, translation }) => {
+    const W = rotation.map((v) => Math.round(v) + 0);
+    const key = W.join();
+    let info = byRotation.get(key);
+    if (!info) {
+      info = rotationParts(W);
+      byRotation.set(key, info);
+    }
+    return { W, w: translation, info };
+  });
   // How far the tolerance reaches along each axis, in fractions of it.
   const reach = lengths.map((l) => tolerance / l);
   const cartesian = (v) => norm3([0, 1, 2].map((k) => v[0] * lattice[0][k] + v[1] * lattice[1][k] + v[2] * lattice[2][k]));
@@ -638,7 +664,10 @@ export function idealOperations(operations, lattice, tolerance) {
   }
   if (divisions > MAX_CELL_DIVISION) return list;
 
-  const { A, b } = originEquations(ops);
+  /** @type {Map<RotationParts, {w: number[], info: RotationParts}>} */
+  const firstOf = new Map();
+  for (const op of ops) if (!firstOf.has(op.info)) firstOf.set(op.info, op);
+  const { A, b } = originEquations([...firstOf.values()]);
   const det = Math.round(det3(A));
   if (!det) return list;
   const adjugate = adjugate3(A);
@@ -650,14 +679,13 @@ export function idealOperations(operations, lattice, tolerance) {
 
   /** @type {({IminusW: number[], rest: number[]} | null)[]} */
   const parts = [];
-  for (const { W, w } of ops) {
+  for (const { w, info: { type, IminusW } } of ops) {
     // No crystallographic rotation (a shear): no element either
     // (symmetryElementsInCell skips it), so it is left as it is.
-    if (rotationType(W) === null) {
+    if (type === null) {
       parts.push(null);
       continue;
     }
-    const IminusW = IDENTITY.map((v, k) => v - W[k]);
     const remainder = sub3(w, apply3(IminusW, origin));
     const rest = remainder.map((v) => Math.round(v * grid) / grid);
     const off = sub3(remainder, rest);
@@ -665,7 +693,8 @@ export function idealOperations(operations, lattice, tolerance) {
     parts.push({ IminusW, rest });
   }
 
-  const shift = idealOrigin(parts.filter(Boolean).map((p) => p.IminusW), origin, 24 * divisions, lattice, tolerance);
+  const kept = [...byRotation.values()].filter((info) => info.type !== null).map((info) => info.IminusW);
+  const shift = idealOrigin(kept, origin, 24 * divisions, lattice, tolerance);
   const exact = shift.grid ? lcm(grid, shift.grid) : 0;
   return list.map((op, n) => {
     if (!parts[n]) return op;
