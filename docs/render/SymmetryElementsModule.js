@@ -21,11 +21,15 @@
 // cell and facing along it, so looking down an axis shows them as the tables
 // do: a lens for 2, a triangle for 3, a square for 4, a hexagon for 6. A screw
 // axis n_m gets n/gcd(n,m) barbs turning in its screw sense - 4₁ four, 4₂ two;
-// 6₁ six, 6₂ three, 6₃ two - and its subscript m beside the symbol. Each
-// symbol sits just OUTSIDE its face, on the axis extended: at a cubic corner a
-// dozen axes meet, and each then stands off along its own axis instead of on
-// one point. A glide plane has a dashed outline (dash-dot for n, d, e and g)
-// and its letter on the plane, by the edge. Rotoinversions get an open polygon
+// 6₁ six, 6₂ three, 6₃ two - and its subscript m beside the symbol. A screw
+// has the same hand seen from either end, so its barbs are laid twice, back
+// to back, each copy showing only from its own side: whichever end, and from
+// inside the cell or out, a 3₁ reads as a 3₁ and never as its mirror image 3₂.
+// Each symbol sits just OUTSIDE its face, on the axis extended: at a cubic
+// corner a dozen axes meet, and each then stands off along its own axis
+// instead of on one point. A glide plane has its letter on the plane, by the
+// edge, and an outline dashed for a, b, c, dash-dot for n, e and g and
+// dash-dot-dot for d (solid for a mirror). Rotoinversions get an open polygon
 // at their inversion point, -1 a ball. The flat glyphs, the stroke font and
 // the dash patterns live in symmetrySymbols.js, which the card's key and the
 // legend draw from too.
@@ -55,8 +59,8 @@ import { fracToCartPoint } from '../math/index.js';
 import { latticesMatch } from './AsymmetricUnitModule.js';
 import { symmetryInputs, symmetryInputsChanged, SYMMETRY_STALE_EVENT } from './symmetryInputs.js';
 import {
-  CHAR_WIDTH, SYMBOL_SIZES, axisSymbolPolygons, dashIntervals, dashPattern, rotoinversionPolygons,
-  sortSymbols, subscriptOrigin, textAdvance, textQuads,
+  CHAR_WIDTH, SYMBOL_SIZES, dashIntervals, dashPattern, rotoinversionPolygons, screwBarbs, screwTurn,
+  sortSymbols, subscriptOrigin, symbolOutline, textAdvance, textQuads,
 } from './symmetrySymbols.js';
 
 /** Fired whenever what is drawn changes from outside the panel (dropped on a structure switch). */
@@ -199,9 +203,10 @@ function stateOpacity(part, state) {
  *   face   a plane's translucent fill: lit, so overlapping planes at
  *          different angles shade apart
  *   solid  lines and symbols: unlit, so a symbol reads as a flat glyph
- *   text   glide letters and screw subscripts: unlit and one-sided - each
- *          is laid twice, back to back, so it reads the right way round from
- *          either side
+ *   text   glide letters, screw subscripts and screw barbs: unlit and
+ *          one-sided - a letter or a screw's barbs are laid twice, back to
+ *          back, so they read the right way round from either side; a
+ *          subscript once per end, facing out
  *   ball   inversion points: lit, so they read as points in space
  */
 function materialFor(part, tint, state) {
@@ -550,22 +555,37 @@ function buildAxis(shape, element, lattice, size) {
 
   const [e1, e2] = symbolFrame(axis, lattice);
   const radius = size.symbol;
-  // Outline and screw barbs, shared with the card's key (symmetrySymbols.js).
-  const glyph = axisSymbolPolygons(element.order, element.screw, radius);
-  solid.glyph(glyph, start, e1, e2);
-  solid.glyph(glyph, end, e1, e2);
+  // The outline, shared with the card's key (symmetrySymbols.js): the same
+  // from either side, so one two-sided polygon per end.
+  const outline = [symbolOutline(element.order, radius)];
+  solid.glyph(outline, start, e1, e2);
+  solid.glyph(outline, end, e1, e2);
+  if (!element.screw) return;
+
+  // The barbs are what carries the screw's hand, and a flat chiral glyph
+  // seen from behind is its mirror image: one glyph for both ends would read
+  // as 3₂ from the -axis end of a 3₁. A screw is right- or left-handed
+  // from either end, so each end gets two one-sided copies back to back:
+  // facing +axis the barbs sweep in the screw's sense about +axis (as the
+  // key draws it), facing -axis the opposite way about +axis - the same
+  // sense about -axis. Whichever copy faces the camera reads true.
+  const text = shape.layer('text', 'axis');
+  const turn = screwTurn(element.order, element.screw);
+  const front = screwBarbs(element.order, element.screw, radius, turn);
+  const back = screwBarbs(element.order, element.screw, radius, -turn).map((tri) => [...tri].reverse());
+  for (const centre of [start, end]) {
+    text.glyph(front, centre, e1, e2);
+    text.glyph(back, centre, e1, e2);
+  }
 
   // The subscript, low and right of the symbol as it is written (4₂), facing
-  // out of the cell like the symbol: looking down the axis shows the near
-  // end's digit, not also the far end's mirrored through it.
-  if (element.screw) {
-    const text = shape.layer('text', 'axis');
-    const [along, down] = subscriptOrigin(radius);
-    for (const [centre, outward] of [[start, -1], [end, 1]]) {
-      const right = e1.clone().multiplyScalar(outward);
-      const origin = centre.clone().addScaledVector(right, along).addScaledVector(e2, down);
-      layText(text, String(element.screw), origin, right, e2, size.subscript);
-    }
+  // out of the cell: looking down the axis shows the near end's digit, not
+  // also the far end's mirrored through it.
+  const [along, down] = subscriptOrigin(radius);
+  for (const [centre, outward] of [[start, -1], [end, 1]]) {
+    const right = e1.clone().multiplyScalar(outward);
+    const origin = centre.clone().addScaledVector(right, along).addScaledVector(e2, down);
+    layText(text, String(element.screw), origin, right, e2, size.subscript);
   }
 }
 

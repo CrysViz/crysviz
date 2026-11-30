@@ -55,24 +55,42 @@ export function symbolOutline(order, radius) {
 
 function gcd(a, b) { return b ? gcd(b, a % b) : a; }
 
+// The screw symbols are the International Tables' (ITA Vol. A, symbols of
+// symmetry axes normal to the plane of projection), as Ulrich Müller's cryst
+// font draws them (CTAN fonts/cryst, "cf. International Tables Vol. A"): the
+// n-gon with n/gcd(n, m) tails on evenly spaced vertices - 2₁ two (at the
+// lens's points), 3₁ and 3₂ three, 4₁ and 4₃ four, 4₂ two on opposite
+// corners, 6₁ and 6₅ six, 6₂ and 6₄ three on alternate corners, 6₃ two on
+// opposite corners - and nothing inside (a circle is added only for an
+// inversion centre on the axis, which is drawn apart here). Seen with the
+// axis pointing at the viewer the tails sweep anticlockwise for a
+// right-handed screw (3₁, 4₁, 6₁, 6₂) and clockwise for a left-handed one
+// (3₂, 4₃, 6₄, 6₅); 2₁, 4₂ and 6₃ have no hand and are drawn clockwise.
+
 /** How many barbs a screw n_m carries: n/gcd(n, m). */
 export function barbCount(order, screw) {
   return screw ? order / gcd(order, screw) : 0;
 }
 
+/** The screw's hand: +1 right-handed (m < n/2), -1 left-handed (m > n/2), 0 for 2₁, 4₂ and 6₃. */
+export function screwHand(order, screw) {
+  return screw ? Math.sign(order - 2 * screw) : 0;
+}
+
 /**
- * The screw's sense: +1 right-handed (m < n/2), -1 left-handed (m > n/2).
- * 2_1, 4_2 and 6_3 are neither and keep the right-handed barbs.
+ * The way a screw's barbs sweep, seen with the axis pointing at the viewer:
+ * +1 anticlockwise (right-handed), -1 clockwise (left-handed, and 2₁, 4₂,
+ * 6₃, which have no hand, as the tables draw them).
  */
 export function screwTurn(order, screw) {
-  return screw * 2 > order ? -1 : 1;
+  return screwHand(order, screw) > 0 ? 1 : -1;
 }
 
 /**
  * The barbs of a screw symbol n_m, sweeping round in the screw's sense (`turn`
- * +1 anticlockwise about the axis, -1 clockwise). n/gcd(n,m) of them, on
- * evenly spaced vertices, so the screws of one order tell apart in 3D:
- * 4₁ 4 barbs, 4₂ 2; 6₁ 6, 6₂ 3, 6₃ 2.
+ * +1 anticlockwise about the axis, -1 clockwise), each a triangle wound
+ * anticlockwise. n/gcd(n,m) of them, on evenly spaced vertices, so the screws
+ * of one order tell apart in 3D: 4₁ 4 barbs, 4₂ 2; 6₁ 6, 6₂ 3, 6₃ 2.
  */
 export function screwBarbs(order, screw, radius, turn) {
   const tips = order === 2
@@ -93,7 +111,7 @@ export function screwBarbs(order, screw, radius, turn) {
       [x + 0.75 * radius * tx + 0.05 * radius * rx, y + 0.75 * radius * ty + 0.05 * radius * ry],
       [x + 0.12 * radius * rx, y + 0.12 * radius * ry],
     ];
-    out.push(turn > 0 ? tri : [tri[0], tri[2], tri[1]]);
+    out.push(turn > 0 ? [tri[0], tri[2], tri[1]] : tri);
   }
   return out;
 }
@@ -381,7 +399,12 @@ export function symbolMeaning(symbol) {
       short = 'double glide plane';
     } else {
       name = 'general glide plane';
-      meaning = 'glide plane with a glide along no cell axis or face diagonal (vector in the tooltip)';
+      // ITA's g: a glide plane whose glide vector is none of those the
+      // letters a, b, c, n, d, e stand for - most often ½(a+b) in a plane
+      // x, x, z (P4bm), which is half a face diagonal but no n there: n on a
+      // diagonal plane is ½(a+b+c).
+      meaning = 'general glide plane: mirror, then glide by a vector none of a, b, c, n, d, e stands for, '
+        + 'e.g. ½(a+b) in a plane x, x, z (vector in the tooltip)';
       short = 'general glide plane';
     }
   } else if (family === 'axes') {
@@ -394,7 +417,7 @@ export function symbolMeaning(symbol) {
       const barbs = barbCount(order, screw);
       const notes = [];
       if (barbs !== order) notes.push(`${COUNT[barbs]} barbs`);
-      if (screwTurn(order, screw) < 0) notes.push('left-handed');
+      if (screwHand(order, screw) < 0) notes.push('left-handed');
       meaning = `${name}: turn ${TURN[order]} and move ${fraction(screw, order)} along the axis`
         + (notes.length ? ` (${notes.join(', ')})` : '');
       short = `${name}, ${fraction(screw, order)} shift`;
@@ -418,7 +441,9 @@ export function symbolMeaning(symbol) {
 
 /** Said once under a key that lists a screw axis. */
 export const SCREW_RULE = 'A screw axis nₘ turns by 360°/n and moves m/n of the lattice repeat along the axis. '
-  + 'Its symbol carries n/gcd(n, m) barbs sweeping round in the screw\'s sense, and the small digit beside it is m.';
+  + 'Its symbol carries n/gcd(n, m) barbs, as in the International Tables, sweeping anticlockwise for a '
+  + 'right-handed screw and clockwise for a left-handed one, whichever end you look down (2₁, 4₂ and 6₃ have '
+  + 'no hand and sweep clockwise); the small digit beside it is m.';
 
 /** Said once under a key that lists a plane. */
 export const PLANE_RULE = 'Plane outlines: solid for a mirror, dashed for a, b, c, dash-dot for n, e, g and '
