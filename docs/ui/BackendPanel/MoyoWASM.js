@@ -1270,6 +1270,11 @@ function viewDownSymmetryDirection() {
   return true;
 }
 
+/** A list as a sentence says it: 'A', 'A and B', 'A, B and C'. */
+function listInWords(items) {
+  return items.length > 2 ? `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}` : items.join(' and ');
+}
+
 /** One line per element a part draws: '4₂ ∥ [001]', 'm ⊥ [001]', '-1 at (½, ½, ½)'. */
 function partElementLine(element) {
   if (!element.direction) return `${element.label} at ${element.locus}`;
@@ -1358,7 +1363,7 @@ function symbolViewHtml(model, on, ticked) {
         : `the ${keptPoints.has(sym) ? 'other ' : ''}${escapeHtml(symbolMeaning(sym)?.label ?? sym)} points`));
     const left = [across ? `${across} ${across === 1 ? 'plane' : 'planes'}` : '',
       crossing ? `${crossing} ${crossing === 1 ? 'axis' : 'axes'}` : ''].filter(Boolean).join(' and ');
-    const out = [left ? `${left} across it` : '', points.join(' and ')].filter(Boolean).join(', and ');
+    const out = [left ? `${left} across it` : '', listInWords(points)].filter(Boolean).join(', and ');
     note = `Along ${escapeHtml(dir)}: the axes along it and the planes that contain it, every copy in the cell;
       looked down, the International Tables' diagram.${plus}
       ${out ? `<span class="sym-el-view-left">Not drawn here: ${out}.</span>` : ''}

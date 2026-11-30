@@ -727,6 +727,30 @@ function isRhombohedralThreefold(W) {
     .every((v, _k, all) => all.length === 1 && Math.abs(Math.abs(v) - 1) < 1e-6));
 }
 
+/** 3+ about [001] in hexagonal axes: -y, x-y, z. */
+const HEXAGONAL_THREEFOLD = [0, -1, 0, 1, -1, 0, 0, 0, 1];
+
+/**
+ * Whether the cell is in rhombohedral axes, or is an n1×n2×n3 supercell of a
+ * cell in them: its axes divided by the largest n_i that leave lattice
+ * vectors (axisDivisions) span a third of the R lattice's hexagonal cell,
+ * |det(P diag(1/n))| = 1/3 - its primitive cell - with the lattice's 3-fold
+ * (3+ about the hexagonal c, which P's frame is in) along [111] or a sign
+ * variant of it there. Read from P, not from the cell's rotations: a 2×1×1
+ * supercell keeps no 3-fold. The n_i, or null.
+ * @param {number[] | null | undefined} P x_conv = P x, row-major
+ * @param {SeitzOperation[]} operations the cell's true ones (their pure translations divide the axes)
+ * @returns {number[] | null}
+ */
+export function rhombohedralDivisions(P, operations) {
+  if (!P || P.length !== 9 || !P.every(Number.isFinite)) return null;
+  const divisions = axisDivisions(groupOf(operations ?? []).centrings);
+  const M = mul3(P, [1 / divisions[0], 0, 0, 0, 1 / divisions[1], 0, 0, 0, 1 / divisions[2]]);
+  if (Math.abs(Math.abs(det3(M)) - 1 / 3) > 1e-6) return null;
+  const W = mul3(inverse3(M), mul3(HEXAGONAL_THREEFOLD, M));
+  return isIntegral(W) && isRhombohedralThreefold(rounded(W)) ? divisions : null;
+}
+
 /**
  * What the cell on screen is, next to its conventional cell, as a phrase that
  * follows "This structure is": "a 2×2×1 supercell of the conventional cell",
@@ -745,6 +769,15 @@ export function describeCell(frame, operations) {
       ? 'a conventional cell of its group'
       : 'the conventional cell with its origin elsewhere';
   }
+  // The International Tables' rhombohedral axes (a third of an R lattice's
+  // hexagonal cell, the 3-fold along its [111]), or a supercell of that cell:
+  // named from it, not as a fraction or multiple of the hexagonal cell.
+  const rhombohedral = rhombohedralDivisions(P, operations);
+  if (rhombohedral) {
+    return rhombohedral.every((n) => n === 1)
+      ? 'in rhombohedral axes (the primitive cell of its R lattice)'
+      : `a ${rhombohedral.join('×')} supercell of the rhombohedral cell (rhombohedral axes)`;
+  }
   // Column i is where this cell's axis i lands in the conventional cell.
   const columns = [0, 1, 2].map((i) => [P[i], P[3 + i], P[6 + i]]);
   const whole = P.every((v) => Math.abs(v - Math.round(v)) < 1e-6);
@@ -757,11 +790,6 @@ export function describeCell(frame, operations) {
   if (det < 0.99) {
     const translations = (operations ?? []).some((op) => isIdentity(op.rotation)
       && op.translation.some((t) => Math.abs(t - Math.round(t)) > 1e-6));
-    // A third of an R lattice's hexagonal cell with the 3-fold along its
-    // [111]: the International Tables' rhombohedral axes.
-    if (!translations && Math.abs(det - 1 / 3) < 1e-3 && (operations ?? []).some((op) => isRhombohedralThreefold(op.rotation))) {
-      return 'in rhombohedral axes (the primitive cell of its R lattice)';
-    }
     return translations
       ? `a cell 1/${ratio(1 / det)} the size of the conventional one`
       : 'a primitive cell of the centred lattice';
