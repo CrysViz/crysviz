@@ -20,12 +20,23 @@
 // starts the seconds counter at once and moves the bar with every script file
 // that arrives, against the count the last start-up needed (kept in this
 // browser; a first visit uses BOOT_SCRIPTS_GUESS).
+//
+// The start-up's seconds count from this page's own navigation, which is not
+// performance.now() = 0 everywhere: some browsers keep an old time origin
+// across a reload (a window open for half an hour showed "2000 s" on
+// reload). See loadStartTime().
 
 const root = () => document.getElementById('bootProgress');
 
 let hideTimer = 0;
 let tickTimer = 0;
-let startedAt = 0;
+/** When the load shown began, on the performance.now() clock; null until a
+ *  load is shown (the start-up's from loadStartTime()). */
+let startedAt = /** @type {number|null} */ (null);
+
+/** A start-up's first script runs within moments of its navigation: a
+ *  navigation that looks longer ago than this is on a stale clock. */
+const MAX_BOOT_LEAD_MS = 60000;
 
 const BOOT_SCRIPTS_KEY = 'crysviz.bootScripts';
 /** Script files a start-up fetches, for a first visit (what this version
@@ -35,9 +46,28 @@ const BOOT_SCRIPTS_GUESS = 430;
 /** The start-up's script download: its observer and count, while it runs. */
 let bootScripts = null;
 
+/**
+ * When this page's load began, on the performance.now() clock: the fetch of
+ * the page itself (the navigation entry's fetchStart), not the time origin.
+ * Browsers are meant to start the time origin at the navigation, but some
+ * keep an older one across a reload, so counting from 0 counted the whole
+ * life of the window. If even the navigation entry is that old (or there is
+ * none), count from now: the first script runs moments after the navigation.
+ */
+export function loadStartTime() {
+  const now = performance.now();
+  let start = null;
+  try {
+    const nav = /** @type {PerformanceNavigationTiming|undefined} */ (performance.getEntriesByType?.('navigation')?.[0]);
+    if (nav && Number.isFinite(nav.fetchStart) && nav.fetchStart <= now) start = nav.fetchStart;
+  } catch { /* no navigation timing */ }
+  return start === null || now - start > MAX_BOOT_LEAD_MS ? now : start;
+}
+
 function tick() {
   const el = /** @type {HTMLElement|null} */ (document.getElementById('bootProgressElapsed'));
   if (!el) return;
+  if (startedAt === null) startedAt = loadStartTime();
   const seconds = Math.floor((performance.now() - startedAt) / 1000);
   el.textContent = seconds >= 2 ? `${seconds} s` : '';
 }
@@ -76,6 +106,7 @@ export function startBootProgress() {
   const crept = fill ? Number(/matrix\(([\d.]+)/.exec(getComputedStyle(fill).transform)?.[1] ?? 0) : 0;
   el.classList.add('is-tracking');
   if (crept > 0) advanceFill(crept);
+  startedAt = loadStartTime();
   tick();
   if (!tickTimer) tickTimer = window.setInterval(tick, 500);
   if (bootScripts || typeof PerformanceObserver === 'undefined') return;
@@ -123,7 +154,7 @@ export function setLoadStep(text, { fraction = null, compact = false } = {}) {
     startedAt = performance.now();
     const fill = /** @type {HTMLElement|null} */ (document.getElementById('bootProgressFill'));
     if (fill) fill.style.transform = '';
-  } // else the page's own load, counted from navigation (startedAt 0)
+  } // else the page's own load, counted from its navigation (loadStartTime)
   el.hidden = false;
   el.classList.remove('is-done');
   el.classList.add('is-tracking'); // no CSS creep: the steps move the bar
