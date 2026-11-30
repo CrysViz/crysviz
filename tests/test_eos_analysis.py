@@ -230,6 +230,142 @@ class EOSAnalysisTests(unittest.TestCase):
         elapsed = time.perf_counter() - start
         self.assertLess(elapsed, 5.0, f"20 points took {elapsed:.2f} s")
 
+    # ---- regressions found by fuzzing the numerics ------------------------
+
+    def test_an_isolated_end_point_of_clean_data_is_rarely_flagged(self):
+        # One end point far from the rest has a leverage of ~0.999; clipped at
+        # 0.95 its score was up to 50x too high and 36 % of such clean sets
+        # had it flagged. A really bad point there is still found.
+        rng = np.random.default_rng(3)
+        V = np.array([33.0, 38, 39, 40, 41, 42, 43, 44])
+        flagged = 0
+        for _ in range(60):
+            E = self.eos.energy(V, -10, 40, 100, 4.5) + rng.normal(0, 0.01, 8)   # 10x the 1 meV floor
+            flagged += bool(self.eos.find_outliers(V, E)["points"])
+        self.assertLessEqual(flagged, 3)
+        E = self.eos.energy(V, -10, 40, 100, 4.5) + rng.normal(0, 0.01, 8)
+        E[4] += 0.5
+        self.assertEqual([p["index"] for p in self.eos.find_outliers(V, E)["points"]], [4])
+
+    def test_ev_fit_of_large_total_energies(self):
+        # Total energies of hundreds or thousands of eV: the fit used to carry
+        # them inside the model, so curve_fit's finite differences sat at
+        # their rounding, and clean data came back 'no-errors' or off the
+        # minimum (an 11-point set through V0: every time).
+        V = np.linspace(36, 44, 11)
+        r = self.eos.fit_eos(V, energies=self.eos.energy(V, -100.0, 40, 100, 4.5))["energy_volume"]
+        self.assertIsNone(r["failed"])
+        for name, want in (("E0", -100.0), ("V0", 40.0), ("K0", 100.0), ("K0Prime", 4.5)):
+            self.assertAlmostEqual(r[name], want, delta=1e-6 * abs(want), msg=name)
+        rng = np.random.default_rng(5)
+        for form in ("bm3", "bm2", "vinet"):
+            for e0 in (-500.0, -5000.0):
+                for _ in range(4):
+                    E = self.eos.energy(V, e0, 40, 100, 4.0, form) + rng.normal(0, 1e-5, 11)
+                    P = self.eos.pressure(V, 40, 100, 4.0, form) + rng.normal(0, 1e-3, 11)
+                    for p in (None, P):
+                        r = self.eos.fit_eos(V, E, p, form)["energy_volume"]
+                        self.assertIsNone(r["failed"], (form, e0))
+                        # E0 and its error on the energies' own scale
+                        self.assertLess(abs(r["E0"] - e0), 5 * r["errors"][0] + 1e-9, (form, e0, r["E0"], r["errors"]))
+                        self.assertLess(r["errors"][0], 1e-4)
+                        self.assertAlmostEqual(r["K0"], 100.0, delta=0.5)
+        # The leave-one-out refits too: nothing flagged on clean data, a 20 meV miss found.
+        E = self.eos.energy(V, -5000.0, 40, 100, 4.5) + rng.normal(0, 2e-4, 11)
+        self.assertEqual(self.eos.find_outliers(V, E, n_atoms=2)["points"], [])
+        E[7] += 0.02
+        self.assertEqual([p["index"] for p in self.eos.find_outliers(V, E, n_atoms=2)["points"]], [7])
+
+    def test_no_too_soft_warning_for_a_stiff_bm3_curve_with_low_k0prime(self):
+        # BM3 with K0' < 2.9 turns back at strong compression (its pressure is
+        # negative again at 0.3 V0): bracketing [0.3 V0, V0] missed the
+        # crossing and called a 5 % compression "more than 70 %".
+        V = np.linspace(36, 44, 9)
+        for K0, K0p in ((200.0, 2.5), (100.0, 2.0)):
+            fit = self.eos.fit_eos(V, self.eos.energy(V, -10, 40, K0, K0p), self.eos.pressure(V, 40, K0, K0p))
+            self.assertNotIn("TOO_SOFT", {w["code"] for w in self.eos.check_parameters(fit, V)}, (K0, K0p))
+        self.assertAlmostEqual(self.eos._volume_change("bm3", 40, 200, 2.5, 10), 0.0461, delta=5e-4)
+        self.assertIsNone(self.eos._volume_change("bm3", 40, 0.5, 4, 10))   # really soft: beyond 70 %
+
+    def test_noise_between_close_points_is_no_volume_step(self):
+        # Two close volumes whose pressures differ by noise (0.2 GPa) used to
+        # read as a step; a real jump in a noisy scan is still one.
+        from scipy.optimize import brentq
+        V = np.array([34, 36, 38, 40.0, 40.2, 42, 44])
+        P = self.eos.pressure(V, 40, 100, 4.5)
+        P[3] -= 0.2
+        P[4] += 0.2
+        self.assertEqual(self.eos.volume_steps(V, P), [])
+        rng = np.random.default_rng(1)
+        smooth = 0
+        for _ in range(30):
+            V = 40 * np.sort(rng.uniform(0.8, 1.12, 14))
+            smooth += bool(self.eos.volume_steps(V, self.eos.pressure(V, 40, 100, 4.5) + rng.normal(0, 0.3, 14)))
+        self.assertLessEqual(smooth, 1)
+        ps = np.arange(0, 22, 2.0)
+        Vs = [brentq(lambda v: self.eos.pressure(v, *((40.0, 100.0, 4.5) if p < 11 else (34.0, 160.0, 4.2))) - p, 20, 60)
+              for p in ps]
+        for _ in range(5):
+            steps = self.eos.volume_steps(Vs, ps + rng.normal(0, 0.3, len(ps)))
+            self.assertEqual([sorted(st["between"]) for st in steps], [[5, 6]])
+
+    def test_unusable_points_are_said_not_raised(self):
+        V, E, P = self.data()
+        bad_v = V.copy()
+        bad_v[3] = np.nan
+        for v, e, p, why in (([], [], [], "no points"), (bad_v, E, P, "volume 3"), (bad_v, E, None, "volume 3"),
+                             (-V, E, P, "positive"), (V, E[:9], P, "10 volumes but 9 energies")):
+            r = self.eos.analyze_eos(v, e, p, n_atoms=2)
+            json.dumps(r, allow_nan=False)
+            self.assertEqual(_codes(r), ["BAD_INPUT"])
+            self.assertIn(why, r["warnings"][0]["message"])
+            self.assertFalse(r["outliers"]["checked"])
+            self.assertFalse(r["transition"]["checked"])
+            fit = self.eos.fit_eos(v, e, p)
+            for which in ("energy_volume", "pressure_volume"):
+                if fit[which] is not None:
+                    self.assertEqual(fit[which]["failed"], "error")
+                    self.assertIn(why if why != "no points" else "", fit[which]["note"])
+        self.assertFalse(self.eos.find_transition(bad_v, E, P)["checked"])
+        self.assertEqual(self.eos.volume_steps(bad_v, P), [])
+
+    def test_vinet_energy_is_finite_at_k0prime_1(self):
+        # The textbook form divides by (K0' - 1)^2; its limit is
+        # E0 + 9/2 K0 V0 (x - 1)^2, and the curve is smooth through it.
+        V = np.array([30.0, 38.0, 40.0, 45.0])
+        x = np.cbrt(V / 40)
+        limit = -1 + 4.5 * 100 * 40 * (x - 1) ** 2 * self.eos.A3_GPA_TO_EV
+        np.testing.assert_allclose(self.eos.energy(V, -1, 40, 100, 1.0, "vinet"), limit, rtol=1e-12)
+        np.testing.assert_allclose(self.eos.energy(V, -1, 40, 100, 1 + 1e-7, "vinet"), limit, rtol=1e-6)
+        self.assertTrue(np.isfinite(self.eos.energy(30.0, -1, 40, 100, 1.0, "vinet")))
+        # elsewhere the textbook (ASE) form, to rounding
+        k = 4.5
+        textbook = -1 + 2 * 100 * 40 / (k - 1) ** 2 * self.eos.A3_GPA_TO_EV * (
+            2 - (5 + 3 * k * (x - 1) - 3 * x) * np.exp(-1.5 * (k - 1) * (x - 1)))
+        np.testing.assert_allclose(self.eos.energy(V, -1, 40, 100, k, "vinet"), textbook, rtol=1e-12)
+
+    def test_transition_pressure_only_where_the_points_reach(self):
+        # The enthalpies cross at ~27 GPa, beyond every point (the dense
+        # branch's highest pressure is 26 GPa): the window's ΔH plot does not
+        # reach there, so the check does not either: the gap gives the
+        # pressure with stresses, none without.
+        dense, open_ = np.linspace(30, 35, 6), np.linspace(38, 44, 7)
+        V = np.r_[open_, dense]
+        E = np.r_[self.eos.energy(open_, -10, 40, 100, 4.5), self.eos.energy(dense, -9.2, 34, 160, 4.2)]
+        P = np.r_[self.eos.pressure(open_, 40, 100, 4.5), self.eos.pressure(dense, 34, 160, 4.2)]
+        t = self.eos.find_transition(V, E, P, n_atoms=2)
+        self.assertTrue(t["found"])
+        self.assertEqual(t["pressure_method"], "gap")
+        self.assertAlmostEqual(t["pressure"], 0.5 * (P[12] + P[0]))   # 35 and 38 Å³
+        te = self.eos.find_transition(V, E, None, n_atoms=2)
+        self.assertTrue(te["found"])
+        self.assertIsNone(te["pressure"])
+        # within the points the crossing is still found (as before)
+        E2 = np.r_[self.eos.energy(open_, -10, 40, 100, 4.5), self.eos.energy(dense, -9.6, 34, 160, 4.2)]
+        t2 = self.eos.find_transition(V, E2, P, n_atoms=2)
+        self.assertEqual(t2["pressure_method"], "enthalpy")
+        self.assertTrue(min(P) <= t2["pressure"] <= max(P))
+
 
 if __name__ == "__main__":
     unittest.main()

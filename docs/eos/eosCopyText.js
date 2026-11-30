@@ -21,7 +21,13 @@ import { eosForm } from './eosMath.js';
 /** Decimals per quantity: 0.01 Å³, 0.01 GPa, 0.01 in K₀′, 0.1 meV. */
 export const COPY_DIGITS = Object.freeze({ volume: 2, pressure: 2, k0prime: 2, energy: 4 });
 
-const num = (v, digits) => (Number.isFinite(v) ? v.toFixed(digits) : 'nan');
+// A number at `digits` decimals; one that rounds to zero is "0.00", never
+// "-0.00" (toFixed keeps the sign of a small negative number, or of -0).
+const num = (v, digits) => {
+  if (!Number.isFinite(v)) return 'nan';
+  const text = v.toFixed(digits);
+  return /^-0(\.0*)?$/.test(text) ? text.slice(1) : text;
+};
 
 /** Rows [name, value, error, unit] as a space-separated table with a
  *  "# parameter value error unit" header: names and units left-aligned,

@@ -49,19 +49,45 @@ def bm3_energy(V, E0, V0, K0, K0Prime):
 
 def bm3_pressure(V, V0, K0, K0Prime):
     ratio = V0 / V
-    r53 = ratio ** (5/3)
-    r73 = ratio ** (7/3)
     r23 = ratio ** (2/3)
+    r53 = ratio * r23        # (V0/V)^(5/3) and ^(7/3) from the one power:
+    r73 = r53 * r23          # the fits evaluate this thousands of times
     term3 = 1 + (3/4) * (K0Prime - 4) * (r23 - 1)
     return (3 * K0 / 2) * (r73 - r53) * term3
 
 
-# Vinet, PRB 35, 1945 (1987); the energy as in ASE (PRB 70, 224107).
+# Vinet, PRB 35, 1945 (1987); the energy as in ASE (PRB 70, 224107):
+#   E0 + 2 K0 V0 / (K0' - 1)^2 [2 - (5 + 3 K0' (x - 1) - 3 x) exp(-t)],
+# t = 1.5 (K0' - 1)(x - 1). It divides by (K0' - 1)^2, and its bracket
+# cancels to ~t^2: near K0' = 1 it loses every digit, at K0' = 1 it divides
+# by zero. There it is written as E0 + 9 K0 V0 (x - 1)^2 g(t), with
+# g(t) = (1 - (1 + t) exp(-t)) / t^2 (a series for small t): the same curve,
+# finite at K0' = 1 (g = 1/2, the limit E0 + 9/2 K0 V0 (x - 1)^2).
+def _vinet_g(t):
+    t = np.atleast_1d(np.asarray(t, dtype=float))
+    g = np.empty_like(t)
+    small = np.abs(t) < 1e-2
+    big = t[~small]
+    g[~small] = (-np.expm1(-big) - big * np.exp(-big)) / (big * big)
+    # (1 - (1 + t) e^-t) / t^2 = sum over k >= 2 of (-1)^k (k - 1) t^(k-2) / k!
+    ts = t[small]
+    series, term = np.zeros_like(ts), np.full_like(ts, 0.5)  # t^(k-2) / k! at k = 2
+    for k in range(2, 10):
+        series += (-1) ** k * (k - 1) * term
+        term = term * ts / (k + 1)
+    g[small] = series
+    return g
+
+
 def vinet_energy(V, E0, V0, K0, K0Prime):
     x = (V / V0) ** (1/3)
-    eta = 1.5 * (K0Prime - 1)
-    return E0 + (2 * K0 * V0 / (K0Prime - 1) ** 2) * A3_GPA_TO_EV * (
-        2 - (5 + 3 * K0Prime * (x - 1) - 3 * x) * np.exp(-eta * (x - 1)))
+    if np.ndim(K0Prime) == 0 and abs(K0Prime - 1) >= 0.05:
+        eta = 1.5 * (K0Prime - 1)
+        return E0 + (2 * K0 * V0 / (K0Prime - 1) ** 2) * A3_GPA_TO_EV * (
+            2 - (5 + 3 * K0Prime * (x - 1) - 3 * x) * np.exp(-eta * (x - 1)))
+    u = np.asarray(x - 1, dtype=float)
+    g = _vinet_g(1.5 * (K0Prime - 1) * u).reshape(np.broadcast(u, K0Prime).shape)
+    return E0 + 9 * K0 * V0 * A3_GPA_TO_EV * u ** 2 * g
 
 
 def vinet_pressure(V, V0, K0, K0Prime):
@@ -218,12 +244,51 @@ def fit_pv(form, volumes, pressures, v0_initial=None):
     return run_fit(form, FORMS[form][1], volumes, pressures, [v0, k0_est, 4.0])
 
 
+# An E–V fit as curve_fit can resolve it. curve_fit (MINPACK) takes its
+# derivatives by finite differences with steps relative to each parameter,
+# so two things go wrong with total energies of hundreds of eV: a model that
+# returns them carries rounding of |E| x 1e-16 (1e-13 eV), about what a
+# relative step in K0 or K0' changes, and an E0 that starts at (or ends
+# near) exactly 0 gets a step of nothing. Both made fits of clean data stop
+# off the minimum or come back without errors ('no-errors'). So the energies
+# are fitted relative to their lowest, and E0 is carried shifted by a
+# constant c to sit near 2x the energies' spread, never near 0; the shift
+# does not change the fit or E0's error.
+def _energy_problem(form, V, E, shape, e0=None):
+    """(model, y, p0, c, base) for an E–V fit started from shape [V0, K0,
+    K0'] and e0 (E0 on the energies' scale; None: the offset that best fits
+    the shape). Fitted E0 = params[0] - c + base on the energies' scale."""
+    e = FORMS[form][0]
+    base = float(np.min(E))
+    y = E - base
+    with np.errstate(all="ignore"):
+        e0 = float(np.mean(y - e(V, 0.0, *shape))) if e0 is None else float(e0) - base
+        span = float(np.max(y) - np.min(y))
+    if not np.isfinite(e0):
+        e0 = 0.0
+    s = 2.0 * span if np.isfinite(span) and span > 0 else 1.0
+    c = s - e0
+
+    def model(V, E0, V0, K0, K0Prime):
+        return e(V, E0 - c, V0, K0, K0Prime)
+    return model, y, [s] + list(shape), c, base
+
+
+def _energy_refit(form, V, E, params):
+    """A leave-one-out E–V refit from params (E0 absolute): the fitted
+    params, E0 absolute. Raises on failure."""
+    model, y, p0, c, base = _energy_problem(form, V, E, params[1:], params[0])
+    popt, _ = _curve_fit(form, model, V, y, p0)
+    return [popt[0] - c + base] + list(popt[1:])
+
+
 def fit_ev(form, volumes, energies, start):
     """E0 comes back relative to the lowest energy (fit_eos adds it back)."""
-    e = FORMS[form][0]
-    min_energy = float(np.min(energies))
-    model = lambda V, E0, V0, K0, K0Prime: e(V, E0, V0, K0, K0Prime) + min_energy  # noqa: E731
-    return run_fit(form, model, volumes, energies, [0.0] + list(start))
+    model, y, p0, c, _ = _energy_problem(form, volumes, energies, list(start))
+    r = run_fit(form, model, volumes, y, p0)
+    if r["params"][0] is not None:
+        r["params"][0] -= c
+    return r
 
 
 def _named(result, keys):
@@ -236,6 +301,33 @@ def _named(result, keys):
     return out
 
 
+# Points no fit can use: the checks say so (BAD_INPUT, failed "error") instead
+# of raising from deep inside numpy or scipy. The app never sends these (it
+# drops such points first); a script can.
+def _input_problem(V, E, P):
+    """What makes the points unusable, in words, or None."""
+    if V.ndim != 1:
+        return "the volumes must be a list of numbers"
+    for name, a in (("energies", E), ("pressures", P)):
+        if a is not None and len(a) and a.shape != V.shape:
+            return f"{len(V)} volumes but {len(a)} {name}: one of each per point"
+    bad = np.flatnonzero(~(np.isfinite(V) & (V > 0)))
+    if len(bad):
+        return f"volume {int(bad[0])} is {V[bad[0]]!r}: every volume must be a positive number"
+    return None
+
+
+def _failed_fit(form, n_params, n_points, note):
+    """A fit that could not run, in the shape of run_fit's results."""
+    fixed_k0p = FORMS[form][2]
+    params = [None] * n_params
+    if fixed_k0p is not None:
+        params[-1] = fixed_k0p
+    return {"params": params, "errors": [None] * n_params, "failed": "error",
+            "fitStats": {"rms": None, "maxRes": None, "nPoints": int(n_points)},
+            "form": form, "fixed": [False] * (n_params - 1) + [fixed_k0p is not None], "note": note}
+
+
 def fit_eos(volumes, energies=None, pressures=None, form="bm3"):
     """Fit the equation of state ``form`` to the points.
 
@@ -246,12 +338,20 @@ def fit_eos(volumes, energies=None, pressures=None, form="bm3"):
     their names (``E0`` is the total energy), ``errors``, ``fitStats``
     (rms, maxRes, nPoints), ``failed`` (None, "not-converged": the values are
     the starting guesses, "no-errors": the covariance was infinite, "error"),
-    and ``fixed`` (K0' of bm2). A missing quantity gives None.
+    and ``fixed`` (K0' of bm2). A missing quantity gives None. Points no fit
+    can use (a volume that is not a positive number, lengths that differ)
+    give failed "error" and a ``note`` saying why.
     """
     _check_form(form)
     V = np.asarray(volumes, dtype=float)
     E = None if energies is None else np.asarray(energies, dtype=float)
     P = None if pressures is None else np.asarray(pressures, dtype=float)
+    problem = _input_problem(V, E, P)
+    if problem:
+        has = lambda a: a is not None and len(a) > 0  # noqa: E731
+        return {"form": form,
+                "energy_volume": _named(_failed_fit(form, 4, len(V), problem), ["E0", "V0", "K0", "K0Prime"]) if has(E) else None,
+                "pressure_volume": _named(_failed_fit(form, 3, len(V), problem), ["V0", "K0", "K0Prime"]) if has(P) else None}
     pv = ev = None
     if P is not None and len(P):
         pv_v0 = None
@@ -295,7 +395,9 @@ def check_parameters(fit, volumes, **settings):
     "message"}``."""
     s = _settings(settings)
     warnings = []
-    vmin, vmax = float(np.min(volumes)), float(np.max(volumes))
+    vol = np.asarray(volumes, dtype=float)
+    vol = vol[np.isfinite(vol)]
+    vmin, vmax = (float(np.min(vol)), float(np.max(vol))) if len(vol) else (None, None)
 
     def add(code, which, message):
         warnings.append({"code": code, "fit": which, "message": message})
@@ -322,7 +424,7 @@ def check_parameters(fit, volumes, **settings):
                 how = "more than 70 %" if soft is None else f"{100 * soft:.0f} %"
                 add("TOO_SOFT", which, f"{which}: the volume shrinks by {how} from 0 to {s['soft_pressure_gpa']:g} GPa "
                                        f"(more than {100 * limit:.0f} %): unusually soft — check the points and the fit.")
-        if V0 is not None and not (vmin <= V0 <= vmax):
+        if V0 is not None and vmin is not None and not (vmin <= V0 <= vmax):
             add("V0_EXTRAPOLATED", which, f"{which}: V0 = {V0:.4g} Å³ lies outside the fitted volumes "
                                           f"({vmin:.4g}–{vmax:.4g} Å³): it is extrapolated.")
         names = ["V0", "K0", "K0Prime"] if which == "P-V" else ["E0", "V0", "K0", "K0Prime"]
@@ -347,14 +449,26 @@ def check_parameters(fit, volumes, **settings):
 
 def _volume_change(form, V0, K0, K0p, p_gpa):
     """(V(0) - V(p)) / V(0) on a fitted curve, or None when the curve does
-    not reach p before the volume is down to 30 % of V0."""
+    not reach p before the volume is down to 30 % of V0.
+
+    The first volume below V0 where the pressure reaches p: walked down from
+    V0 in 1 % steps, then refined. (Bracketing [0.3 V0, V0] at once missed
+    it on BM3 curves with K0' below about 2.9, whose pressure turns back
+    and is negative again at 0.3 V0: a stiff curve was called softer than
+    70 %.)"""
     _, pres, fixed = FORMS[form]
     k0p = fixed if fixed is not None else K0p
     f = lambda v: pres(v, V0, K0, k0p) - p_gpa  # noqa: E731
     try:
-        if f(0.3 * V0) * f(V0) > 0:
+        grid = V0 * np.linspace(1.0, 0.3, 71)
+        with np.errstate(all="ignore"):
+            above = np.asarray(f(grid)) >= 0
+        if not above.any():
             return None
-        vp = brentq(f, 0.3 * V0, V0, xtol=1e-10)
+        k = int(np.argmax(above))
+        if k == 0:
+            return 0.0
+        vp = brentq(f, grid[k], grid[k - 1], xtol=1e-10)
     except Exception:
         return None
     return float((V0 - vp) / V0)
@@ -368,6 +482,14 @@ def _quantity_model(form, quantity, y):
     return p
 
 
+def _refit(form, quantity, V, y, params):
+    """A fit of one quantity started from params (E0 absolute), for the
+    leave-one-out refits: the fitted params. Raises on failure."""
+    if quantity == "energy":
+        return _energy_refit(form, V, y, params)
+    return _curve_fit(form, FORMS[form][1], V, y, params)[0]
+
+
 def _loo(form, quantity, V, y, params):
     """Leave-one-out residuals: point i predicted by a fit to the others,
     started from the full fit's params (fast). NaN where a refit fails."""
@@ -377,7 +499,7 @@ def _loo(form, quantity, V, y, params):
     for i in range(n):
         keep = np.arange(n) != i
         try:
-            popt, _ = _curve_fit(form, model, V[keep], y[keep], params)
+            popt = _refit(form, quantity, V[keep], y[keep], params)
             out[i] = y[i] - model(V[i], *popt)
         except Exception:
             pass
@@ -439,9 +561,14 @@ def _leverage(form, quantity, V, params):
         bumped = list(free)
         bumped[j] = t + h
         J[:, j] = (f(bumped) - base) / h
+    # Not clipped below 1: an isolated point (an end point far from the
+    # rest) has a leverage of 0.99 and more, its own fit bends to it, and
+    # left out it is predicted only roughly. Clipped at 0.95, as it was, its
+    # score came out up to 50x too high and clean sets with such a point
+    # were flagged 10-40 % of the time instead of about 1 %.
     try:
         H = J @ np.linalg.pinv(J.T @ J) @ J.T
-        return np.clip(np.diag(H), 0.0, 0.95)
+        return np.clip(np.diag(H), 0.0, 1.0 - 1e-12)
     except Exception:
         return np.zeros(len(V))
 
@@ -461,7 +588,7 @@ def _loo_scores(form, quantity, V, y, params, floor):
     for i in range(n):
         keep = np.arange(n) != i
         try:
-            popt, _ = _curve_fit(form, model, V[keep], y[keep], params)
+            popt = _refit(form, quantity, V[keep], y[keep], params)
         except Exception:
             continue
         r[i] = y[i] - model(V[i], *popt)
@@ -503,6 +630,10 @@ def find_outliers(volumes, energies=None, pressures=None, form="bm3", n_atoms=No
     _check_form(form)
     V = np.asarray(volumes, dtype=float)
     n = len(V)
+    problem = _input_problem(V, None if energies is None else np.asarray(energies, dtype=float),
+                             None if pressures is None else np.asarray(pressures, dtype=float))
+    if problem:
+        return {"checked": False, "reason": problem, "points": [], "scale": {}}
     if n < s["min_points_outliers"]:
         return {"checked": False, "reason": f"needs {s['min_points_outliers']} points, has {n}",
                 "needed": int(s["min_points_outliers"]), "points": [], "scale": {}}
@@ -535,11 +666,52 @@ def find_outliers(volumes, energies=None, pressures=None, form="bm3", n_atoms=No
     return {"checked": True, "reason": None, "points": points, "scale": scales}
 
 
-def _sse(form, quantity, V, y):
+# The split search of find_transition ranks splits by their two fits' sum of
+# squares. A branch that no curve of the form fits well (heavy-tailed noise,
+# a branch far from V0) can wander for thousands of evaluations, and such fits
+# were nearly all of the checks' time. For the ranking a fit stops after
+# _SPLIT_MAXFEV evaluations, finished or not: an unfinished fit only ranks
+# worse than it would, and the split that wins is fitted again in full.
+_SPLIT_MAXFEV = 600
+
+
+def _ranking_fit(form, quantity, V, y, start):
+    """Params of a fit of one quantity started from start (E0 absolute),
+    after at most _SPLIT_MAXFEV evaluations, converged or not; None when
+    nothing finite comes out."""
+    from scipy.optimize import leastsq
+    fixed_k0p = FORMS[form][2]
+    if quantity == "energy":
+        model, yy, p0, c, base = _energy_problem(form, V, y, list(start[1:]), start[0])
+    else:
+        model, yy, p0, c, base = FORMS[form][1], y, list(start), 0.0, 0.0
+    free = p0[:-1] if fixed_k0p is not None else p0
+    full = (lambda p: list(p) + [fixed_k0p]) if fixed_k0p is not None else list  # noqa: E731
+    with np.errstate(all="ignore"):
+        try:
+            p = leastsq(lambda q: model(V, *full(q)) - yy, free, maxfev=_SPLIT_MAXFEV)[0]
+        except Exception:
+            return None
+    p = full(np.atleast_1d(p))
+    if quantity == "energy":
+        p[0] = p[0] - c + base
+    p = [float(v) for v in p]
+    return p if all(math.isfinite(v) for v in p) else None
+
+
+def _sse(form, quantity, V, y, start=None):
+    """(sum of squared residuals, params) of a fit to one quantity, or (inf,
+    None). ``start``: params to start from (a neighbouring fit's), for the
+    split search (_ranking_fit); from scratch without one, or when that fit
+    gives nothing."""
+    model = _quantity_model(form, quantity, y)
+    if start is not None:
+        params = _ranking_fit(form, quantity, V, y, start)
+        if params is not None:
+            return float(np.sum((y - model(V, *params)) ** 2)), params
     params = _full_params(form, quantity, V, y)
     if params is None:
         return math.inf, None
-    model = _quantity_model(form, quantity, y)
     return float(np.sum((y - model(V, *params)) ** 2)), params
 
 
@@ -637,6 +809,10 @@ def find_transition(volumes, energies=None, pressures=None, form="bm3", n_atoms=
     if y is None:
         result["reason"] = "no energies or pressures"
         return result
+    problem = _input_problem(V, E, P)
+    if problem:
+        result["reason"] = problem
+        return result
     m = max(int(s["min_branch_points"]), _free_count(form, quantity) + 2)
     if n < 2 * m:
         fit_name = "P–V" if quantity == "pressure" else "E–V"
@@ -673,10 +849,22 @@ def find_transition(volumes, energies=None, pressures=None, form="bm3", n_atoms=
     bic1 = min(r[1] for r in singles)
     result["single_cv"] = cv1 if math.isfinite(cv1) else None
 
+    # Each split's branch fits start from the same branch one point shorter
+    # (the low branch grows with k, the high one as k falls), which is close,
+    # and stop after _SPLIT_MAXFEV evaluations (see there): this loop was
+    # most of the checks' time.
+    splits = range(m, n - m + 1)
+    lows, highs, prev = {}, {}, None
+    for k in splits:
+        lows[k] = _sse(form, quantity, Vs[:k], ys[:k], prev)
+        prev = lows[k][1] if lows[k][1] is not None else prev
+    prev = None
+    for k in reversed(splits):
+        highs[k] = _sse(form, quantity, Vs[k:], ys[k:], prev)
+        prev = highs[k][1] if highs[k][1] is not None else prev
     best = None
-    for k in range(m, n - m + 1):
-        a, pa = _sse(form, quantity, Vs[:k], ys[:k])
-        b, pb = _sse(form, quantity, Vs[k:], ys[k:])
+    for k in splits:
+        (a, pa), (b, pb) = lows[k], highs[k]
         if pa is None or pb is None:
             continue
         if best is None or a + b < best[0]:
@@ -685,6 +873,12 @@ def find_transition(volumes, energies=None, pressures=None, form="bm3", n_atoms=
         result["reason"] = "no split could be fitted"
         return result
     sse2, k, pa, pb = best
+    # The winning split's branches fitted again in full, from scratch as
+    # every split was before (its ranking fits may have stopped early).
+    a, pa2 = _sse(form, quantity, Vs[:k], ys[:k])
+    b, pb2 = _sse(form, quantity, Vs[k:], ys[k:])
+    if pa2 is not None and pb2 is not None:
+        sse2, pa, pb = a + b, pa2, pb2
     loo2 = np.concatenate([_loo(form, quantity, Vs[:k], ys[:k], pa), _loo(form, quantity, Vs[k:], ys[k:], pb)])
     cv2 = float(np.sqrt(np.mean(loo2 ** 2))) if np.all(np.isfinite(loo2)) else math.inf
     if not math.isfinite(cv2):
@@ -719,7 +913,13 @@ def find_transition(volumes, energies=None, pressures=None, form="bm3", n_atoms=
     result["delta_volume"] = None
     lev, hev = low_fit["energy_volume"], high_fit["energy_volume"]
     if lev and hev and lev["failed"] not in ("error", "not-converged") and hev["failed"] not in ("error", "not-converged"):
-        # Pressures each branch reaches at its own volumes span the search.
+        # The search spans every pressure either branch reaches at its own
+        # points, and no further: what the window's ΔH plot spans
+        # (eosCompare.js enthalpyDifference), so the two report the same
+        # crossing. (Half a span more on each side, as before, found
+        # crossings that lie beyond every point and that the plot never
+        # shows; there the copy text says the enthalpies do not cross in
+        # the range of the points, and the gap gives the pressure.)
         _, pres, fixed = FORMS[form]
 
         def branch_p(params, vols):
@@ -728,9 +928,8 @@ def find_transition(volumes, energies=None, pressures=None, form="bm3", n_atoms=
         pl = branch_p(lev["params"], Vs[:k])
         ph = branch_p(hev["params"], Vs[k:])
         allp = np.concatenate([pl, ph])
-        span = float(np.max(allp) - np.min(allp)) or 1.0
         cross = _enthalpy_crossing(form, lev["params"], hev["params"], float(Vs[0]), float(Vs[-1]),
-                                   (float(np.min(allp)) - 0.5 * span, float(np.max(allp)) + 0.5 * span))
+                                   (float(np.min(allp)), float(np.max(allp))))
         if cross is not None:
             result["pressure"] = cross["pressure"]
             result["pressure_method"] = "enthalpy"
@@ -743,15 +942,35 @@ def find_transition(volumes, energies=None, pressures=None, form="bm3", n_atoms=
     return result
 
 
+def _neighbour_scatter(V, P):
+    """The scatter of the pressures without a fit: each point's miss of the
+    straight line through its two neighbours (V sorted), scaled to one
+    point's noise, then their robust spread (the median-centred MAD, which
+    also takes out the curve's own bend). A fit's residuals would not do:
+    across a jump the fit misses every point, and the jump would hide behind
+    the scatter it causes; here it spoils two or three misses, not their
+    median."""
+    d = []
+    for i in range(1, len(V) - 1):
+        if not V[i + 1] > V[i - 1]:
+            continue
+        w = (V[i] - V[i - 1]) / (V[i + 1] - V[i - 1])
+        d.append((P[i] - ((1 - w) * P[i - 1] + w * P[i + 1])) / math.sqrt(1 + w * w + (1 - w) ** 2))
+    return _robust_scale(np.array(d, dtype=float))
+
+
 def volume_steps(volumes, pressures, form="bm3", **settings):
     """Volume steps between neighbouring points (by volume) that the
     compressibility cannot explain. Each pair of neighbours gives a local
     bulk modulus K = -V dP/dV; from 4 pairs on their robust trend K(P)
     gives the material's K at each pair's pressure (one jump cannot move it;
     fewer pairs: their median), and a step is flagged when it is step_ratio
-    times larger than that K predicts for its pressure step (dV = V dP / K). No
-    fit is involved, so a jump that spoils the fit cannot hide here, and it
-    works from 4 points, where find_transition needs more. Returns
+    times larger than that K predicts for its pressure step (dV = V dP / K),
+    the pressure step widened by the pressures' own scatter (from 7 points
+    on; see _neighbour_scatter), so two close points whose pressures differ
+    by noise read as no step. No fit is involved, so a jump that spoils the
+    fit cannot hide here, and it works from 4 points, where find_transition
+    needs more. Returns
     ``[{"between": [index, index], "volumes", "pressures", "ratio"}]``.
     ``form`` is accepted for a uniform signature and not used."""
     s = _settings(settings)
@@ -760,7 +979,7 @@ def volume_steps(volumes, pressures, form="bm3", **settings):
         return []
     V = np.asarray(volumes, dtype=float)
     P = np.asarray(pressures, dtype=float)
-    if len(V) < 4:
+    if len(V) < 4 or _input_problem(V, None, P):
         return []
     order = np.argsort(V, kind="stable")
     pairs = []
@@ -793,9 +1012,14 @@ def volume_steps(volumes, pressures, form="bm3", **settings):
         # Never below a tenth of the typical K: the line must not explain a
         # jump by running towards zero.
         return max(intercept + slope * p_mid, 0.1 * k_typ)
+    # A measured pressure step can be short of the true one by the noise of
+    # two pressures: up to 2 sqrt(2) of their scatter is allowed for. With
+    # the noise floor alone, noise of 0.3 GPa called a step in a third of
+    # smooth sets with unevenly spaced volumes.
+    allowance = 2.0 * math.sqrt(2.0) * (_neighbour_scatter(V[order], P[order]) if len(V) >= 7 else 0.0)
     out = []
     for a, b, dv, vm, dp in pairs:
-        expected = max(abs(dp), s["pressure_floor_gpa"]) * vm / k_at(0.5 * (float(P[a]) + float(P[b])))
+        expected = (max(abs(dp), s["pressure_floor_gpa"]) + allowance) * vm / k_at(0.5 * (float(P[a]) + float(P[b])))
         ratio = dv / expected
         if ratio > s["step_ratio"]:
             out.append({"between": [a, b], "volumes": [float(V[a]), float(V[b])],
@@ -835,6 +1059,15 @@ def analyze_eos(volumes, energies=None, pressures=None, form="bm3", n_atoms=None
     E = None if energies is None else np.asarray(energies, dtype=float)
     P = None if pressures is None else np.asarray(pressures, dtype=float)
     fit = fit_eos(V, E, P, form)
+    problem = "no points" if not len(V) else _input_problem(V, E, P)
+    if problem:
+        # Nothing can be checked: one warning says why, every check "not run".
+        return _jsonable({
+            "form": form, "n_points": int(len(V)), "fit": fit,
+            "warnings": [{"code": "BAD_INPUT", "fit": None, "message": f"The points cannot be fitted: {problem}."}],
+            "transition": {"checked": False, "reason": problem, "found": False},
+            "outliers": {"checked": False, "reason": problem, "points": [], "scale": {}},
+            "steps": [], "settings": {**s, "n_atoms": n_atoms}})
     warnings = check_parameters(fit, V, **settings)
     out = {"form": form, "n_points": int(len(V)), "fit": fit, "warnings": warnings,
            "transition": {"checked": False, "reason": "not run", "found": False},

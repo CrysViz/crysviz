@@ -94,6 +94,19 @@ test('the two branches: each branch\'s fit, then the transition pressure and the
   assert.match(branchesText(pvOnly), /# Transition \(between the neighbouring points\)/);
 });
 
+test('a value that rounds to zero reads 0.00, never -0.00; other rounding unchanged', () => {
+  const rows = cells(fitText('pv', { ...pv, params: [40.004, 100.0, -0.004], errors: [0.001, 0.2, 0.001],
+    fitStats: { rms: 0.0004, maxRes: -0.001, nPoints: 10 } }));
+  assert.deepEqual(rows.map((r) => r.slice(0, 3)), [
+    ['V₀', '40.00', '0.00'], ['K₀', '100.00', '0.20'], ['K₀′', '0.00', '0.00'], ['RMS', '0.00', '-'], ['max_residual', '0.00', '-'],
+  ]);
+  const e = cells(fitText('ev', { ...ev, params: [-0.00004, 40, 100, -0.006], fitStats: { rms: -0, maxRes: 0.00004, nPoints: 10 } }));
+  assert.deepEqual(e.map((r) => r[1]), ['0.0000', '40.00', '100.00', '-0.01', '0.0000', '0.0000']);
+  assert.deepEqual(cells(pointsText([40], [-0.0000004], [-0.0000001])), [['40.000000', '0.000000', '0.000000']]);
+  assert.match(branchesText({ found: true, pressure: -0.001, pressure_method: 'gap', delta_volume: 1,
+    branches: { low_volume: null, high_volume: null } }), /P_transition +0\.00 /);
+});
+
 test('the points: space-separated at full precision, only the columns the data have, the structure last', () => {
   assert.equal(pointsText([36, 40], [-10.1, -10.2], [5.5, 0], ['a.vasp', 'b.vasp']), [
     '#     V(Å³)       E(eV)    P(GPa)  structure',
