@@ -48,7 +48,7 @@ plane across it — Pm-3m in full is P 4/m -3 2/m, rutile's P4₂/mnm is P 4₂/
 P 2/m 2/m 2/m — so for SrTiO₃ you see a 4-fold axis along [001] with the mirror across it, the
 -3 along [111] (with its 3-fold axis) and a 2-fold axis along [1-10] with its mirror, all through
 the middle of the cell. The card shows the symbol part by part, each with its direction: hover a
-part to pick out what it names (in Everything, every copy drawn). The symmetry directions are those of the International Tables
+part to preview what clicking it draws (lit over the picture, the rest faded). The symmetry directions are those of the International Tables
 (Vol. A, Table 2.1.3.1): [100] [010] [001] for monoclinic (P2₁/c is P 1 2₁/c 1: a `1` means
 nothing along that direction) and orthorhombic; [001] [100] [1-10] for tetragonal, trigonal (an
 R group in hexagonal axes has the first two) and hexagonal; [001] [111] [1-10] for cubic. P-1

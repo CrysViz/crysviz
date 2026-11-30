@@ -1009,33 +1009,45 @@ async function elementsFitAtoms(page) {
     rutileStart.view.kind === 'symbol' && rutileStart.tiles.join(' ') === '4₂/m 2₁/n 2/m' && rutileStart.drawn === 6
       && rutileStart.parts.map((part) => part.direction.join('')).join(' ') === '001 100 1-10',
     JSON.stringify({ tiles: rutileStart.tiles, drawn: rutileStart.drawn }));
-  // Hovering a part of the symbol lights what it names: its one of each in The
-  // symbol, every drawn copy in Everything (both n-glides across [100]).
-  const hoverTile = () => page.evaluate(async () => {
+  // Hovering a part of the symbol previews what clicking it draws: lit over
+  // the view drawn (drawn now or not), the rest dimmed; the view, what is
+  // drawn and the card stay as they are, and leaving ends the preview.
+  const hoverTile = (k) => page.evaluate(async (k) => {
     const render = await import('./render/index.js');
-    const els = new Map(render.symmetryElementsModel().elements.map((e) => [e.id, e]));
-    const tile = document.querySelector('#symElResult .sym-el-part[data-part="1"]');
+    const { groups } = await import('./state/store.js');
+    const tile = document.querySelector(`#symElResult .sym-el-part[data-part="${k}"]`);
+    const snap = () => JSON.stringify({ view: render.symmetryView(), drawn: render.drawnSymmetryElements().length });
+    const before = snap();
     tile.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
-    const lit = render.highlightedSymmetryElements().map((id) => els.get(id));
+    const preview = render.previewedSymmetryElements().sort();
+    const root = groups.symmetryElementsGroup;
+    const overlayIds = [...new Set(root.userData.overlay.children.flatMap((m) => m.userData.symIds))].sort();
+    const solids = root.children.filter((m) => m.isMesh && m.userData.symPart === 'solid');
+    const dimmed = solids.length > 0 && solids.every((m) => m.material.opacity < 0.5);
+    const unchanged = snap() === before && document.contains(tile);
     tile.dispatchEvent(new MouseEvent('mouseout', { bubbles: true, relatedTarget: document.body }));
-    const named = (e) => e.direction?.join() === '1,0,0' && (e.symbol === 'n' || e.symbol === '2_1');
-    const drawnNamed = render.drawnSymmetryElements().filter((id) => named(els.get(id)));
-    return {
-      lit: lit.map((e) => e.text).sort(),
-      planes: lit.filter((e) => e.family === 'planes').length,
-      exact: lit.length === drawnNamed.length && lit.every(named),
-      after: render.highlightedSymmetryElements().length,
-    };
-  });
-  const tileInSymbol = await hoverTile();
+    const after = render.previewedSymmetryElements().length + render.highlightedSymmetryElements().length;
+    return { preview, overlayExact: overlayIds.join(' ') === preview.join(' '), dimmed, unchanged, after };
+  }, k);
+  const drawnNow = async () => (await page.evaluate(async () => (await import('./render/index.js'))
+    .drawnSymmetryElements())).sort();
+  const fromSymbol = await hoverTile(1);
+  await clickPart(page, 1);
+  const along100 = await drawnNow();
+  const fromPressed = await hoverTile(1);
+  await clickPart(page, 1);
+  const symbolDrawn = await drawnNow();
   await showView(page, 'all');
-  const tileInAll = await hoverTile();
-  H.check('hovering 2₁/n in The symbol lights its 2₁ and its n, one each',
-    tileInSymbol.lit.length === 2 && tileInSymbol.planes === 1 && tileInSymbol.exact && tileInSymbol.after === 0,
-    tileInSymbol.lit.join(', '));
-  H.check('...in Everything every drawn copy: both n-glides across [100] and the 2₁ axes along it',
-    tileInAll.planes === 2 && tileInAll.lit.length > 2 && tileInAll.exact && tileInAll.after === 0,
-    tileInAll.lit.join(', '));
+  const fromAll = await hoverTile(1);
+  const ok = (h) => h.overlayExact && h.dimmed && h.unchanged && h.after === 0;
+  H.check('hovering 2₁/n [100] in The symbol previews exactly what clicking it draws (everything along [100])',
+    fromSymbol.preview.join() === along100.join() && along100.length > 2 && ok(fromSymbol),
+    `${fromSymbol.preview.length} previewed vs ${along100.length} drawn on click; ${JSON.stringify({ ...fromSymbol, preview: undefined })}`);
+  H.check('...hovering the pressed part previews the symbol it goes back to',
+    fromPressed.preview.join() === symbolDrawn.join() && ok(fromPressed),
+    `${fromPressed.preview.length} vs ${symbolDrawn.length}`);
+  H.check('...and from Everything the same [100] set, the rest dimmed, nothing switched',
+    fromAll.preview.join() === along100.join() && ok(fromAll), `${fromAll.preview.length} vs ${along100.length}`);
   const key = await page.evaluate(async () => {
     const render = await import('./render/index.js');
     const symbols = await import('./render/symmetrySymbols.js');

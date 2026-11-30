@@ -27,7 +27,7 @@ import {
   setSymmetryElementsChecked, checkedSymmetryElements,
   isSymmetryShowOnlyChecked, isSymmetryElementDrawn,
   SYMMETRY_ELEMENTS_EVENT, SYMMETRY_ELEMENT_FAMILIES,
-  setSymmetryView, symmetryView, symmetrySymbolSettings, busySymmetrySymbols,
+  setSymmetryView, symmetryView, symmetrySymbolSettings, busySymmetrySymbols, previewSymmetryView,
 } from '../../render/index.js';
 import {
   symmetryElementsInCell, rowMajorOperations, groupByLatticeTranslation, formatFraction, conventionalTransform,
@@ -972,10 +972,10 @@ function wireSymmetryElementsCard({ getTol, setStatus }) {
   document.getElementById('symTolInput')?.addEventListener('change', recompute);
   document.getElementById('symElRecomputeBtn')?.addEventListener('click', recompute);
 
-  // Hover or focus something to pick its elements out in 3D: a part of the
-  // symbol, a symbol in the key (every drawn element of it), a line of the
-  // single elements (all its positions) or one position. A click on a line
-  // keeps it picked.
+  // Hover or focus something to pick its elements out in 3D: a symbol in the
+  // key (every drawn element of it), a line of the single elements (all its
+  // positions) or one position; a click on a line keeps it picked. A part of
+  // the symbol previews what clicking it draws (see tileView below).
   const box = document.getElementById('symElResult');
   // A line with nothing on screen (its symbol is unticked in the key, or the
   // view does not draw it) neither lights anything nor dims the rest (a
@@ -1002,14 +1002,31 @@ function wireSymmetryElementsCard({ getTol, setStatus }) {
     return undefined;
   };
   const show = (ids) => {
+    previewSymmetryView(null);
     highlightSymmetryElements(ids);
     requestRender();
+  };
+  // What clicking a part of the symbol switches to: everything along its
+  // direction, or - the part already pressed - back to the symbol. Hovering
+  // it shows exactly that, lit over the view drawn.
+  const tileView = (target) => {
+    const tile = target instanceof Element ? target.closest('.sym-el-part[data-part]') : null;
+    if (!(tile instanceof HTMLElement)) return null;
+    const part = Number(tile.dataset.part);
+    const now = symmetryView();
+    return now.kind === 'direction' && now.part === part ? { kind: 'symbol' } : { kind: 'direction', part };
   };
   const changed = () => {
     requestRender();
     syncSymmetryElementsCard();
   };
   const pick = (event) => {
+    const next = tileView(event.target);
+    if (next) {
+      previewSymmetryView(/** @type {any} */ (next));
+      requestRender();
+      return;
+    }
     const ids = pickedBy(event.target);
     if (ids !== undefined) show(ids ?? pinnedSymElIds);
   };
@@ -1061,6 +1078,7 @@ function wireSymmetryElementsCard({ getTol, setStatus }) {
     // everything along one part's direction (its tile; again for the symbol).
     const viewButton = target?.closest('[data-view]');
     if (viewButton instanceof HTMLButtonElement) {
+      previewSymmetryView(null);
       setSymmetryView({ kind: /** @type {any} */ (viewButton.dataset.view) });
       pinnedSymElIds = null;
       highlightSymmetryElements(null);
@@ -1069,6 +1087,7 @@ function wireSymmetryElementsCard({ getTol, setStatus }) {
     }
     const tile = target?.closest('.sym-el-part[data-part]');
     if (tile instanceof HTMLButtonElement) {
+      previewSymmetryView(null);
       const part = Number(tile.dataset.part);
       const now = symmetryView();
       setSymmetryView(now.kind === 'direction' && now.part === part ? { kind: 'symbol' } : { kind: 'direction', part });

@@ -149,6 +149,12 @@ let announcedSymbols = '';
 /** @type {Set<string> | null} */
 let highlighted = null;
 
+// A view shown over the one drawn while the pointer is on what would switch
+// to it (a part of the symbol): its elements lit, drawn or not, the rest
+// dimmed. Only the overlay changes; the view, the card and the legend do not.
+/** @type {Set<string> | null} */
+let preview = null;
+
 // Shared materials, one per (part, tint, state), so a highlight is a material
 // swap rather than a rebuild. Owned here, not by the group: disposeGroup would
 // otherwise dispose a material the next build still holds.
@@ -182,6 +188,7 @@ function stateOpacity(part, state) {
     const base = planeOpacity();
     if (state === 'dim') return base * 0.25;
     if (state === 'hi') return Math.min(0.85, Math.max(0.4, base * 2.5));
+    // 'preview' (and 'normal'): as the view previewed will draw it.
     return base;
   }
   return state === 'dim' ? DIM_OPACITY : 1;
@@ -620,31 +627,31 @@ function shapeOf(element) {
 // Merging
 // ---------------------------------------------------------------------------
 
-/** Whether a symbol's chip is off in the current view (the busy-cell default counts in Everything only). */
-function isSymbolHidden(symbol) {
-  return hiddenSymbols.has(symbol) || (view.kind === 'all' && busySymbols.has(symbol));
+/** Whether a symbol is unticked in a view (the busy-cell default counts in Everything only). */
+function isSymbolHidden(symbol, v = view) {
+  return hiddenSymbols.has(symbol) || (v.kind === 'all' && busySymbols.has(symbol));
 }
 
-/** Whether the current view draws an element, families and chips aside. */
-function inView(element) {
-  switch (view.kind) {
+/** Whether a view draws an element, families and key ticks aside. */
+function inView(element, v = view) {
+  switch (v.kind) {
     case 'all': return true;
     case 'checked': return checkedClasses.has(element.classKey);
     case 'symbol': return viewSets.symbol.has(element.id) || checkedClasses.has(element.classKey);
-    case 'direction': return !!viewSets.parts[view.part ?? -1]?.has(element.id) || checkedClasses.has(element.classKey);
+    case 'direction': return !!viewSets.parts[v.part ?? -1]?.has(element.id) || checkedClasses.has(element.classKey);
     default: return false;
   }
 }
 
-/** Whether an element is drawn: family on, chip on, and in the current view. */
-function isDrawn(element) {
-  return families[element.family] && !isSymbolHidden(element.symbol) && inView(element);
+/** Whether an element is drawn in a view (the current one by default): family on, ticked, and in the view. */
+function isDrawn(element, v = view) {
+  return families[element.family] && !isSymbolHidden(element.symbol, v) && inView(element, v);
 }
 
 /** The elements drawn now. */
 function drawnElements() {
   if (!model) return [];
-  return model.elements.filter(isDrawn);
+  return model.elements.filter((e) => isDrawn(e));
 }
 
 /** The highlighted ids that are actually drawn; null when none are. */
@@ -693,9 +700,10 @@ function mergedMeshes(elements, state) {
     const mesh = new THREE.Mesh(geometry, materialFor(part, tint, state));
     mesh.userData.symPart = part;
     mesh.userData.symTint = tint;
-    mesh.userData.symLayer = state === 'hi' ? 'hi' : 'base';
+    const onTop = state === 'hi' || state === 'preview';
+    mesh.userData.symLayer = onTop ? 'hi' : 'base';
     mesh.userData.symIds = [...ids];
-    mesh.renderOrder = (part === 'face' ? 1 : 0) + (state === 'hi' ? 2 : 0);
+    mesh.renderOrder = (part === 'face' ? 1 : 0) + (onTop ? 2 : 0);
     meshes.push(mesh);
   }
   meshes.sort((p, q) => PART_ORDER[p.userData.symPart] - PART_ORDER[q.userData.symPart]);
@@ -726,12 +734,13 @@ function buildGroup() {
  */
 function applyHighlight(root, drawn = drawnElements()) {
   if (!root) return;
-  const lit = effectiveHighlight(drawn);
+  // A preview lights its own elements, drawn in this view or not.
+  const lit = preview?.size ? preview : effectiveHighlight(drawn);
   const state = lit ? 'dim' : 'normal';
   for (const mesh of root.children) {
     if (mesh.isMesh) mesh.material = materialFor(mesh.userData.symPart, mesh.userData.symTint, state);
   }
-  const key = lit ? [...lit].sort().join(' ') : '';
+  const key = lit ? `${preview?.size ? 'preview:' : ''}${[...lit].sort().join(' ')}` : '';
   if (key === root.userData.highlightKey) return;
   root.userData.highlightKey = key;
   const overlay = root.userData.overlay;
@@ -740,7 +749,10 @@ function applyHighlight(root, drawn = drawnElements()) {
     overlay.remove(mesh);
   }
   if (!lit) return;
-  for (const mesh of mergedMeshes(drawn.filter((e) => lit.has(e.id)), 'hi')) overlay.add(mesh);
+  // A preview draws its elements as the view previewed will (planes at their
+  // own opacity), not emphasised: hover and click then show the same picture.
+  const from = preview?.size ? (model?.elements ?? []) : drawn;
+  for (const mesh of mergedMeshes(from.filter((e) => lit.has(e.id)), preview?.size ? 'preview' : 'hi')) overlay.add(mesh);
 }
 
 // ---------------------------------------------------------------------------
@@ -793,6 +805,7 @@ export function showSymmetryElements({
     symbol,
   };
   highlighted = null;
+  preview = null;
   hiddenSymbols.clear();
   for (const s of hidden) hiddenSymbols.add(s);
   busySymbols.clear();
@@ -938,6 +951,7 @@ export function drawnSymmetrySymbols() {
 
 function resetSettings() {
   highlighted = null;
+  preview = null;
   hiddenSymbols.clear();
   busySymbols.clear();
   checkedClasses.clear();
@@ -1027,6 +1041,25 @@ export function highlightSymmetryElements(ids) {
   const set = ids ? new Set(ids) : null;
   highlighted = set && set.size ? set : null;
   applyHighlight(groups.symmetryElementsGroup);
+}
+
+/**
+ * Show what a view would draw, over the view drawn: its elements lit (drawn
+ * now or not), the rest dimmed - hovering a part of the symbol previews what
+ * clicking it draws. Null ends the preview. The view, the card and the legend
+ * stay as they are.
+ * @param {SymmetryView | null} next
+ */
+export function previewSymmetryView(next) {
+  const valid = next && model ? validView(next) : null;
+  const ids = valid ? model.elements.filter((e) => isDrawn(e, valid)).map((e) => e.id) : [];
+  preview = ids.length ? new Set(ids) : null;
+  applyHighlight(groups.symmetryElementsGroup);
+}
+
+/** The ids a preview lights (previewSymmetryView), empty without one. */
+export function previewedSymmetryElements() {
+  return preview ? [...preview] : [];
 }
 
 /** The ids currently highlighted (drawn ones only). */
