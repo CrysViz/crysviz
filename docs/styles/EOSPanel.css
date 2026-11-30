@@ -461,3 +461,135 @@
 .split-item.expanded .eos-mini-toggle .toggle_switch input:checked + .toggle_slider::before {
   transform: translateX(22px);
 }
+
+/* Compare EOS (EOSPanel.js renderCompare): the saved EOS rows to tick, each
+   with its colour once ticked; per cell / per atom; ΔH; the parameters. */
+.eos-compare-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-bottom: var(--sp-3);
+  max-height: 180px;
+  overflow-y: auto;
+}
+
+/* Not the global label's block layout, margins and large type. */
+.eos-compare-row {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  margin: 0;
+  min-width: 0;
+  color: var(--panel-fg);
+  font-size: var(--fs-sm);
+  font-weight: normal;
+  cursor: pointer;
+}
+
+.eos-compare-row input {
+  margin: 0;
+  flex: 0 0 auto;
+}
+
+/* A fit's colour on the plots (set inline, as data colours are); empty
+   until ticked. */
+.eos-compare-swatch {
+  flex: 0 0 auto;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  border: 1px solid var(--panel-border);
+}
+
+.eos-compare-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.eos-compare-meta {
+  flex: 0 0 auto;
+  color: var(--muted-fg);
+  font-size: var(--fs-xs);
+  white-space: nowrap;
+}
+
+.eos-compare-empty,
+.eos-compare-note,
+.eos-norm-auto {
+  color: var(--muted-fg);
+  font-size: var(--fs-sm);
+}
+
+.eos-compare-note:empty {
+  display: none;
+}
+
+.eos-compare-label {
+  font-size: var(--fs-base);
+}
+
+/* Per cell / per atom: a segmented pair, as Files ▸ Parameters' frac/cart. */
+.eos-seg {
+  display: inline-flex;
+  border: 1px solid var(--panel-border);
+  border-radius: var(--radius-4);
+  overflow: hidden;
+}
+
+.eos-seg button {
+  background: transparent;
+  color: var(--muted-fg);
+  border: 0;
+  padding: 1px var(--sp-3);
+  font-size: var(--fs-sm);
+  cursor: pointer;
+}
+
+.eos-seg button + button {
+  border-left: 1px solid var(--panel-border);
+}
+
+.eos-seg button:hover:not(:disabled) {
+  background: var(--wash-1-5);
+}
+
+.eos-seg button.active {
+  background: var(--accent-color);
+  color: var(--fg-1);
+}
+
+.eos-seg button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.eos-compare-dh.toggle_container {
+  margin: var(--sp-3) 0;
+}
+
+.eos-compare-params {
+  margin-top: var(--sp-3);
+}
+
+/* The table's title: not an h4, which the feature search would take for the
+   section of every control below it. */
+.eos-compare-title {
+  flex: 1 1 auto;
+  font-size: var(--fs-md);
+  font-weight: var(--fw-medium);
+}
+
+/* Several columns in a narrow window: the table scrolls sideways. */
+.eos-compare-table-wrap {
+  overflow-x: auto;
+}
+
+.eos-compare-cell-name {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  white-space: nowrap;
+}

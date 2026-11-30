@@ -161,7 +161,7 @@ async function renderInto(plotId, data, layout) {
 /** The DATA markers of a chart. customdata = index into the sorted arrays,
  *  for onEOSPointClick consumers; `labels` (one per point: a file name, a
  *  frame) go into the hover when given. */
-function dataTrace(xs, ys, yHover, labels, size, axes = {}) {
+function dataTrace(xs, ys, yHover, labels, size, axes = {}, volUnit = 'Å³') {
   /** @type {any} */
   const trace = {
     x: xs, y: ys, customdata: xs.map((_, i) => i), mode: 'markers', type: 'scatter', name: 'Data',
@@ -169,7 +169,7 @@ function dataTrace(xs, ys, yHover, labels, size, axes = {}) {
   };
   if (Array.isArray(labels) && labels.length === xs.length) {
     trace.text = labels;
-    trace.hovertemplate = `%{text}<br>V = %{x:.4f} Å³<br>${yHover}<extra></extra>`;
+    trace.hovertemplate = `%{text}<br>V = %{x:.4f} ${volUnit}<br>${yHover}<extra></extra>`;
   }
   return trace;
 }
@@ -190,9 +190,9 @@ function shownRing(plotId, xs, ys, currentIndex, size, axes = {}) {
 
 /** The parameter box of a fit: V0, K0, K0' (marked when the form holds it
  *  fixed), and the form's short name. */
-function paramText(form, V0, K0, K0Prime, prefix = '') {
+function paramText(form, V0, K0, K0Prime, prefix = '', volUnit = 'Å³') {
   const k0p = form.fixedK0Prime === null ? K0Prime.toFixed(2) : `${form.fixedK0Prime} (fixed)`;
-  return `${prefix}${form.short}<br>V₀ = ${V0.toFixed(2)} Å³<br>K₀ = ${K0.toFixed(2)} GPa<br>K₀′ = ${k0p}`;
+  return `${prefix}${form.short}<br>V₀ = ${V0.toFixed(2)} ${volUnit}<br>K₀ = ${K0.toFixed(2)} GPa<br>K₀′ = ${k0p}`;
 }
 
 // The EOS checks' marks (EOSPanel.js, eos_analysis.py): points that do not
@@ -205,11 +205,11 @@ const CHECK_COLORS = {
 };
 
 /** The parameter box of the two-branch view: V0 and K0 of each branch. */
-function branchText(branches, kind) {
+function branchText(branches, kind, volUnit = 'Å³') {
   return (branches ?? []).map((b) => {
     const p = kind === 'P' && b.pv ? b.pv : (b.ev ? b.ev.slice(1) : null);
     if (!p) return null;
-    return `${b.name.replace(' branch', '')}: V₀ = ${p[0].toFixed(2)} Å³, K₀ = ${p[1].toFixed(1)} GPa`;
+    return `${b.name.replace(' branch', '')}: V₀ = ${p[0].toFixed(2)} ${volUnit}, K₀ = ${p[1].toFixed(1)} GPa`;
   }).filter(Boolean).join('<br>');
 }
 
@@ -256,6 +256,54 @@ function branchTraces(branches, kind, form, axes = {}) {
   return out;
 }
 
+// The overlays' points: open circles in their colour (the fit shown keeps
+// its filled red points).
+/** A name as plain text in a Plotly hover template (no markup, no %{...}). */
+const hoverSafe = (text) => String(text).replace(/[<>&%{}]/g, ' ');
+
+/**
+ * Saved EOS drawn over the fit shown (ui/EOSPanel.js "Compare EOS"): each
+ * one's curve and points in its colour under one legend entry, its name.
+ * kind 'E': energies and E(V); 'P': pressures and P(V) (from its P-V fit, or
+ * the pressure its E-V fit implies). Each overlay: { name, color, form,
+ * volumes, energies, pressures, ev: [E0,V0,K0,K0'] | null, pv: [V0,K0,K0'] | null }
+ * (eos/eosCompare.js overlayOf), already per cell or per atom.
+ */
+function overlayTraces(overlays, kind, size, units, axes = {}) {
+  const out = [];
+  for (const o of overlays ?? []) {
+    const f = eosForm(o.form);
+    const ys = kind === 'E' ? o.energies : o.pressures;
+    let fn = null;
+    if (kind === 'E' && o.ev) fn = (V) => f.energy(V, ...o.ev);
+    else if (kind === 'P' && o.pv) fn = (V) => f.pressure(V, ...o.pv);
+    else if (kind === 'P' && o.ev) fn = (V) => f.pressure(V, o.ev[1], o.ev[2], o.ev[3]);
+    if (!fn && !ys) continue;
+    const group = `overlay:${o.name}`;
+    if (fn) {
+      const lo = Math.min(...o.volumes);
+      const hi = Math.max(...o.volumes);
+      const c = fitCurve(lo, hi, fn, 150);
+      out.push({ x: c.xs, y: c.ys, mode: 'lines', type: 'scatter', name: o.name, legendgroup: group,
+        line: { color: o.color, width: 2 }, ...axes });
+    }
+    if (ys) {
+      const yHover = kind === 'E' ? `E = %{y:.6f} ${units.energy}` : 'P = %{y:.4f} GPa';
+      out.push({
+        x: o.volumes, y: ys, mode: 'markers', type: 'scatter', name: o.name, legendgroup: group, showlegend: !fn,
+        marker: { color: o.color, size, symbol: 'circle-open', line: { color: o.color, width: 1.5 } },
+        hovertemplate: `${hoverSafe(o.name)}<br>V = %{x:.4f} ${units.volume}<br>${yHover}<extra></extra>`, ...axes,
+      });
+    }
+  }
+  return out;
+}
+
+/** The units the plots are in: per cell (Å³, eV) or per atom. */
+function plotUnits(ctx) {
+  return ctx.units ?? { volume: 'Å³', energy: 'eV' };
+}
+
 /** ctx: { volumes, energies, evParams: [E0,V0,K0,K0Prime],
  *         form?: EOS_FORMS id (default Birch–Murnaghan 3rd order),
  *         marks?: {outliers: number[] (indices), bands: [V, V][]} (the checks),
@@ -270,13 +318,14 @@ export async function plotEV(plotId, ctx, isExpanded = false) {
   const vMax = Math.max(...volumes);
   const { xs, ys } = fitCurve(vMin, vMax, (V) => form.energy(V, ...evParams));
 
-  const layout = baseLayout(plotId, 'Volume (Å³)', 'Energy (eV)', isExpanded);
+  const units = plotUnits(ctx);
+  const layout = baseLayout(plotId, `Volume (${units.volume})`, `Energy (${units.energy})`, isExpanded);
   const [, V0, K0, K0Prime] = evParams;
   const sizes = fontSizes(isExpanded);
   // The two-branch view shows the branches instead of the one curve.
   const twoBranches = !!ctx.branches?.length;
   layout.annotations = [{
-    text: twoBranches ? branchText(ctx.branches, 'E') : paramText(form, V0, K0, K0Prime),
+    text: twoBranches ? branchText(ctx.branches, 'E', units.volume) : paramText(form, V0, K0, K0Prime, '', units.volume),
     xref: 'paper', yref: 'paper', x: 0.5, y: 0.98, xanchor: 'center', yanchor: 'top',
     showarrow: false, bgcolor: layout.legend.bgcolor, bordercolor: layout.legend.bordercolor,
     borderwidth: 1, font: { color: layout.font.color, size: sizes.annotation },
@@ -285,10 +334,11 @@ export async function plotEV(plotId, ctx, isExpanded = false) {
   const mScale = markerScale(isExpanded);
   /** @type {any[]} */
   const data = [
-    dataTrace(volumes, energies, 'E = %{y:.6f} eV', ctx.labels, 6 * mScale),
+    dataTrace(volumes, energies, `E = %{y:.6f} ${units.energy}`, ctx.labels, 6 * mScale, {}, units.volume),
     ...(twoBranches ? [] : [{ x: xs, y: ys, mode: 'lines', type: 'scatter', name: 'Fit', line: { color: COLORS.EV_FIT, width: 2 } }]),
   ];
   data.push(...branchTraces(ctx.branches, 'E', form));
+  data.push(...overlayTraces(ctx.overlays, 'E', 7 * mScale, units));
   const flagged = outlierTrace(volumes, energies, ctx.marks, 15 * mScale);
   if (flagged) data.push(flagged);
   const ring = shownRing(plotId, volumes, energies, ctx.currentIndex, 13 * mScale);
@@ -369,6 +419,8 @@ export async function plotPV(plotId, ctx, isExpanded = false) {
   const showVDiff = !!(referenceData && referenceFit && showErrorPlots);
   const sizes = fontSizes(isExpanded);
   const mScale = markerScale(isExpanded);
+  const units = plotUnits(ctx);
+  const volTitle = `Volume (${units.volume})`;
 
   const pv = pvParams ? fitCurve(vMin, vMax, (V) => pAt(V, ...pvParams)) : null;
   const ev = hasEvCurve ? fitCurve(vMin, vMax, (V) => pAt(V, evParams[1], evParams[2], evParams[3])) : null;
@@ -432,7 +484,7 @@ export async function plotPV(plotId, ctx, isExpanded = false) {
       // "Volume" title instead — showing it here too just duplicates it in
       // the middle of the stack. Its range stays locked to that axis (see
       // xaxis2.matches below) so dropping the title doesn't lose the tie.
-      ...(showPDiff ? {} : { title: axisTitle('Volume (Å³)', sizes.title, isExpanded ? 15 : 6) }),
+      ...(showPDiff ? {} : { title: axisTitle(volTitle, sizes.title, isExpanded ? 15 : 6) }),
       tickfont: { size: sizes.tick },
       color: fontColor, gridcolor: gridColor, zerolinecolor: '#666666',
       showgrid: true, domain: mainXDomain, anchor: 'y',
@@ -447,7 +499,7 @@ export async function plotPV(plotId, ctx, isExpanded = false) {
   const onMain = { xaxis: 'x', yaxis: 'y' };
   /** @type {any[]} */
   const data = [];
-  if (pressures) data.push(dataTrace(volumes, pressures, 'P = %{y:.4f} GPa', ctx.labels, 6 * mScale, onMain));
+  if (pressures) data.push(dataTrace(volumes, pressures, 'P = %{y:.4f} GPa', ctx.labels, 6 * mScale, onMain, units.volume));
   if (pv && !twoBranches) {
     data.push({ x: pv.xs, y: pv.ys, mode: 'lines', type: 'scatter', name: 'P-V Fit', line: { color: COLORS.PV_FIT, width: 2 }, ...onMain });
   }
@@ -456,6 +508,7 @@ export async function plotPV(plotId, ctx, isExpanded = false) {
     data.push({ x: ev.xs, y: ev.ys, mode: 'lines', type: 'scatter', name: 'P from E-V', line: { color: COLORS.EV_FIT, width: 2, dash: pv ? 'dash' : 'solid' }, ...onMain });
   }
   data.push(...branchTraces(ctx.branches, 'P', form, onMain));
+  data.push(...overlayTraces(ctx.overlays, 'P', 7 * mScale, units, onMain));
   const flagged = pressures ? outlierTrace(volumes, pressures, ctx.marks, 15 * mScale, onMain) : null;
   if (flagged) data.push(flagged);
   const ring = pressures ? shownRing(plotId, volumes, pressures, ctx.currentIndex, 13 * mScale, onMain) : null;
@@ -466,7 +519,8 @@ export async function plotPV(plotId, ctx, isExpanded = false) {
   const [annoV0, annoK0, annoK0Prime] = pvParams ?? evParams.slice(1);
   const mainAnnoX = (mainXDomain[0] + mainXDomain[1]) / 2;
   layout.annotations = [{
-    text: twoBranches ? branchText(ctx.branches, 'P') : paramText(form, annoV0, annoK0, annoK0Prime, pvParams ? '' : 'from E-V · '),
+    text: twoBranches ? branchText(ctx.branches, 'P', units.volume)
+      : paramText(form, annoV0, annoK0, annoK0Prime, pvParams ? '' : 'from E-V · ', units.volume),
     xref: 'paper', yref: 'paper', x: mainAnnoX, y: domains.main[1], xanchor: 'center', yanchor: 'top',
     showarrow: false, bgcolor: layout.legend.bgcolor, bordercolor: '#666666', borderwidth: 1,
     font: { color: fontColor, size: sizes.annotation },
@@ -481,7 +535,7 @@ export async function plotPV(plotId, ctx, isExpanded = false) {
       return pEv - pPv;
     });
     layout.xaxis2 = {
-      title: axisTitle('Volume (Å³)', sizes.title, isExpanded ? 15 : 6), tickfont: { size: sizes.tick },
+      title: axisTitle(volTitle, sizes.title, isExpanded ? 15 : 6), tickfont: { size: sizes.tick },
       color: fontColor, gridcolor: gridColor, zerolinecolor: '#666666', showgrid: true, domain: mainXDomain,
       anchor: 'y2', matches: 'x',
     };
@@ -581,7 +635,7 @@ export async function plotPV(plotId, ctx, isExpanded = false) {
     }
   }
 
-  if (ctx.flip) flipPV(data, layout, { showPDiff, showVDiff, legendOutside, sizes, isExpanded });
+  if (ctx.flip) flipPV(data, layout, { showPDiff, showVDiff, legendOutside, sizes, isExpanded, volTitle });
   await renderInto(plotId, data, layout);
 }
 
@@ -590,7 +644,7 @@ export async function plotPV(plotId, ctx, isExpanded = false) {
  *  main plot top left (pressure across, volume up), the P difference a
  *  column to its right sharing its volume axis, the reference V difference
  *  a row below sharing its pressure axis. */
-function flipPV(data, layout, { showPDiff, showVDiff, legendOutside, sizes, isExpanded }) {
+function flipPV(data, layout, { showPDiff, showVDiff, legendOutside, sizes, isExpanded, volTitle = 'Volume (Å³)' }) {
   transposeFigure(data, layout);
   const xStandoff = isExpanded ? 15 : 6;
   for (const [key, axis] of Object.entries(layout)) {
@@ -599,7 +653,7 @@ function flipPV(data, layout, { showPDiff, showVDiff, legendOutside, sizes, isEx
   }
   // Volume up the main plot always; pressure across it unless the V-diff row
   // below carries that title (as the P-V card's P-diff row carries Volume).
-  layout.yaxis.title = axisTitle('Volume (Å³)', sizes.title);
+  layout.yaxis.title = axisTitle(volTitle, sizes.title);
   if (showVDiff) delete layout.xaxis.title;
   else layout.xaxis.title = axisTitle('Pressure (GPa)', sizes.title, xStandoff);
   if (showPDiff) {
@@ -621,6 +675,56 @@ function flipPV(data, layout, { showPDiff, showVDiff, legendOutside, sizes, isEx
   if (layout.annotations?.[0]) {
     Object.assign(layout.annotations[0], { x: mainX[0] + 0.03 * w, y: mainY[0] + 0.04 * h, xanchor: 'left', yanchor: 'bottom' });
   }
+}
+
+/**
+ * The enthalpy of each overlaid EOS against the fit shown, ΔH(P) (ui/EOSPanel.js
+ * "Compare EOS", eos/eosCompare.js enthalpyDifference): one line per overlay
+ * in its colour — solid where both fits are within their points, dotted where
+ * one is extrapolated — the fit shown as the zero line, and a diamond where a
+ * line crosses it (that overlay becomes the more stable, or the less).
+ * ctx: { curves: {name, color, pressures, dh (meV), inside: boolean[]}[],
+ *        crossings: {name, color, pressure, extrapolated}[], unit: 'meV/atom' | 'meV/cell',
+ *        refName: string }
+ */
+export async function plotDH(plotId, ctx, isExpanded = false) {
+  const layout = baseLayout(plotId, 'Pressure (GPa)', `ΔH (${ctx.unit})`, isExpanded);
+  const sizes = fontSizes(isExpanded);
+  const mScale = markerScale(isExpanded);
+  /** @type {any[]} */
+  const data = [];
+  for (const c of ctx.curves) {
+    const group = `dh:${c.name}`;
+    data.push({
+      x: c.pressures, y: c.dh, mode: 'lines', type: 'scatter', name: c.name, legendgroup: group, showlegend: false,
+      line: { color: c.color, width: 1.5, dash: 'dot' }, hoverinfo: 'skip',
+    });
+    data.push({
+      x: c.pressures, y: c.dh.map((v, i) => (c.inside[i] ? v : null)), mode: 'lines', type: 'scatter', name: c.name,
+      legendgroup: group, line: { color: c.color, width: 2.5 }, connectgaps: false,
+      hovertemplate: `${hoverSafe(c.name)}<br>P = %{x:.2f} GPa<br>ΔH = %{y:.1f} ${ctx.unit}<extra></extra>`,
+    });
+  }
+  const cross = ctx.crossings ?? [];
+  if (cross.length) {
+    data.push({
+      x: cross.map((c) => c.pressure), y: cross.map(() => 0), mode: 'markers', type: 'scatter', name: 'ΔH = 0',
+      marker: { symbol: 'diamond', size: 11 * mScale, color: cross.map((c) => c.color), line: { color: layout.font.color, width: 1 } },
+      text: cross.map((c) => `${hoverSafe(c.name)}: ΔH = 0 at ${c.pressure.toFixed(2)} GPa${c.extrapolated ? ' (extrapolated)' : ''}`),
+      hovertemplate: '%{text}<extra></extra>', showlegend: false,
+    });
+  }
+  layout.shapes = [{
+    type: 'line', xref: 'paper', yref: 'y', x0: 0, x1: 1, y0: 0, y1: 0,
+    line: { color: COLORS.EV_FIT, width: 2 },
+  }];
+  layout.annotations = [{
+    text: `0 = ${hoverSafe(ctx.refName)}${cross.length ? '<br>◆ ΔH = 0' : ''}<br>dotted: extrapolated`,
+    xref: 'paper', yref: 'paper', x: 0.02, y: 0.02, xanchor: 'left', yanchor: 'bottom',
+    showarrow: false, bgcolor: layout.legend.bgcolor, bordercolor: layout.legend.bordercolor,
+    borderwidth: 1, font: { color: layout.font.color, size: sizes.annotation }, align: 'left',
+  }];
+  await renderInto(plotId, data, layout);
 }
 
 export async function exportPlotAsPNG(plotId) {

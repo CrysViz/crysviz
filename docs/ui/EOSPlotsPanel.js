@@ -1,4 +1,5 @@
-// EOS plots window ('eosPlots'): the E-V / P-V plot cards in their own
+// EOS plots window ('eosPlots'): the E-V / P-V plot cards (and, while
+// Compare EOS shows it, the ΔH vs P card) in their own
 // ordinary panel window, defaulting to the wide side dock. It is NOT opened
 // by hand — EOSPanel.js (the controls window in the main dock) opens it
 // whenever there is something to show (a dataset was loaded / re-fit) and
@@ -95,6 +96,16 @@ export function addEOSPlotsPanel(target = 'cvPanelBody-eosPlots') {
           </div>
         </div>
       </div>
+      <div class="split-item" id="dh-plot-wrapper" hidden>
+        <h4>ΔH vs P</h4>
+        <div id="dh-plot" class="split-item-body"></div>
+        <button type="button" class="split-item-close-btn" data-split-action="close" title="Close expanded view">✕</button>
+        <div class="split-item-actions">
+          <button type="button" class="split-item-action-btn" data-split-action="theme" data-split-item="dh-plot" title="Toggle light/dark"></button>
+          <button type="button" class="split-item-action-btn" data-split-action="export" data-split-item="dh-plot" title="Export PNG"></button>
+          <button type="button" class="split-item-action-btn" data-split-action="expand" data-split-item="dh-plot" title="Expand"></button>
+        </div>
+      </div>
     </div>
   `;
 
@@ -126,6 +137,7 @@ export function addEOSPlotsPanel(target = 'cvPanelBody-eosPlots') {
       closeExpandedSplitItem();
       safeRedraw('ev-plot');
       safeRedraw('pv-plot');
+      safeRedraw('dh-plot');
     }
   });
 
@@ -139,6 +151,7 @@ export function addEOSPlotsPanel(target = 'cvPanelBody-eosPlots') {
     resizeRaf = requestAnimationFrame(() => {
       resizePlot('ev-plot');
       resizePlot('pv-plot');
+      resizePlot('dh-plot');
     });
   });
   plotResizeObserver.observe(container.querySelector('.cv-plot-stack'));

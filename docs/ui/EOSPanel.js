@@ -23,7 +23,10 @@ import {
 import { fitEOS, fitReferencePV, analyzeEOS } from '../eos/eosFit.js';
 import { spaceGroupChanges, cellShapeSteps, SPACEGROUP_TOLERANCES } from '../eos/eosStructureChecks.js';
 import { showPointsInLatticeAnalysis } from './LatticeAnalysisPanel.js';
-import { plotEV, plotPV, clearPlot, onEOSPointClick } from '../eos/eosPlots.js';
+import { plotEV, plotPV, plotDH, clearPlot, onEOSPointClick } from '../eos/eosPlots.js';
+import {
+  COMPARE_COLORS, perAtomPlotContext, overlayOf, normalisation, enthalpyDifference, headline, evPerAtom, pvPerAtom,
+} from '../eos/eosCompare.js';
 import { runEOSScan } from '../eos/eosCompute.js';
 import { setRedrawHandler, setPlotVisible, getShowErrorPlots, getFlipPV } from './EOSPlotsPanel.js';
 import { openPanel, closePanel, getPanel } from './panels/PanelManager.js';
@@ -35,7 +38,7 @@ import { eosRecordFromFit, eosRecordToFit } from '../eos/eosRecord.js';
 import { selectedTrajectoryContainer, checkedStructurePoints, trajectoryPoints } from './filesTablePoints.js';
 import { latticePointSeries } from '../lattice/latticeSeries.js';
 import { eosDatasetFromSeries } from '../eos/eosPoints.js';
-import { fitText, branchesText, allText } from '../eos/eosCopyText.js';
+import { fitText, branchesText, allText, compareTableText } from '../eos/eosCopyText.js';
 import { onActiveStructureChange } from '../state/structures.js';
 import { TrajectoryContainer } from '../model/index.js';
 import { fileBrowser, structureShip, general } from '../state/store.js';
@@ -100,6 +103,20 @@ let lastFitStatus = null;
 // list is hidden — for clean figures. For this session only: a fresh start
 // shows what the checks find again.
 let ignoreWarnings = false;
+
+// "Compare EOS": the fits saved with EOS trajectories (Files rows carrying
+// an EOS record), ticked to be drawn over the fit shown. Per cell or per
+// atom (choice null: per atom when the atom counts differ); energies
+// absolute; the ΔH(P) card on request. Each ticked row keeps its colour
+// while ticked.
+const compare = {
+  /** @type {Set<object>} */ checked: new Set(),
+  /** @type {Map<object, string>} */ colors: new Map(),
+  /** @type {'cell'|'atom'|null} */ choice: null,
+  showDH: false,
+};
+/** The rows the Compare list shows, in its order (its ticks index them). */
+let compareRows = [];
 
 // The "From loaded structures" choices, kept across rebuilds (a structure
 // switch rebuilds this window): which set ('auto' until picked: the checked
@@ -229,12 +246,19 @@ async function redraw(plotId) {
     marks: checkMarks(),
     branches: state.branchView && !ignoreWarnings ? branchCurves() : null,
   };
+  // Compare EOS: the saved fits ticked, drawn over this one, and everything
+  // per atom when that is the normalisation.
+  const view = compareView();
+  const perAtom = (ctx) => ({
+    ...(view.mode === 'atom' ? perAtomPlotContext(ctx, state.nAtoms) : ctx),
+    overlays: view.overlays, units: view.units,
+  });
   if (plotId === 'ev-plot' && state.evResult) {
-    await plotEV('ev-plot', { volumes: state.volumes, energies: state.energies, evParams: state.evResult.params, ...pointCtx }, isExpanded);
+    await plotEV('ev-plot', perAtom({ volumes: state.volumes, energies: state.energies, evParams: state.evResult.params, ...pointCtx }), isExpanded);
   } else if (plotId === 'pv-plot' && (state.pvResult || state.evResult)) {
     // Without pressures (frames with no stress) the card shows the pressure
     // the E-V fit implies.
-    await plotPV('pv-plot', {
+    await plotPV('pv-plot', perAtom({
       volumes: state.volumes,
       pressures: state.pressures,
       pvParams: state.pvResult?.params ?? null,
@@ -244,7 +268,13 @@ async function redraw(plotId) {
       showErrorPlots: getShowErrorPlots(),
       flip: getFlipPV(),
       ...pointCtx,
-    }, isExpanded);
+    }), isExpanded);
+    // The fit shown changed, or how it is drawn: the ΔH card follows.
+    safeRedraw('dh-plot');
+  } else if (plotId === 'dh-plot') {
+    const dh = view.dh;
+    setPlotVisible('dh-plot', !!dh?.curves.length);
+    if (dh?.curves.length) await plotDH('dh-plot', dh, isExpanded);
   }
 }
 
@@ -285,6 +315,7 @@ function updateResultsUI(container) {
 
   container.querySelector('.eos-results').hidden = false;
   updateTrajectoryButton(container);
+  renderCompare(container);
 }
 
 /** Whether the shown fit can become an EOS trajectory: its points are frames
@@ -325,7 +356,8 @@ async function clearShownFit(container) {
   state.evResult = null;
   clearChecks();
   container.querySelector('.eos-results').hidden = true;
-  await Promise.all([clearPlot('ev-plot'), clearPlot('pv-plot')]);
+  setPlotVisible('dh-plot', false);
+  await Promise.all([clearPlot('ev-plot'), clearPlot('pv-plot'), clearPlot('dh-plot')]);
 }
 
 /** The status line for a fit that ran but did not converge (eosFit.js). */
@@ -430,7 +462,8 @@ async function resetFit(container) {
   // Nothing left to show — close the plots window immediately (it reopens on
   // the next fit); the plot clearing below may first await Plotly loading.
   closePanel('eosPlots');
-  await Promise.all([clearPlot('ev-plot'), clearPlot('pv-plot')]);
+  setPlotVisible('dh-plot', false);
+  await Promise.all([clearPlot('ev-plot'), clearPlot('pv-plot'), clearPlot('dh-plot')]);
   setStatus(container, 'Fit cleared.');
 }
 
@@ -785,6 +818,8 @@ function updateStructControls() {
     const selected = structureShip.container[fileBrowser.selectedRowIndex];
     storedBtn.hidden = !eosRecordToFit(selected?.eos, selected?.frameCount ?? 0);
   }
+  // Rows came or went: the Compare list follows.
+  renderCompare(body);
 }
 
 /** The data line for a fit of loaded structures. */
@@ -1347,6 +1382,225 @@ function renderChecks() {
   }
 }
 
+// ---- Compare EOS: saved fits over the fit shown -----------------------------------
+
+/** Text as HTML text (the Compare list and table show row names). */
+function escapeHtml(text) {
+  return String(text).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+}
+
+/** The fit an EOS trajectory row carries (its EOS record), or null. */
+function savedFitOf(container) {
+  return eosRecordToFit(container?.eos, container?.frameCount ?? container?.structures?.length ?? 0);
+}
+
+/** The Files rows that carry a saved EOS, in table order. */
+function savedEOSRows() {
+  return structureShip.container.filter((c) => c && savedFitOf(c));
+}
+
+/** The ticked saved fits still loaded: { container, fit, name, color, nAtoms }
+ *  (a row deleted since is dropped, with its colour). */
+function compareEntries() {
+  const rows = new Set(savedEOSRows());
+  for (const c of [...compare.checked]) {
+    if (!rows.has(c)) {
+      compare.checked.delete(c);
+      compare.colors.delete(c);
+    }
+  }
+  return [...compare.checked].map((container) => ({
+    container, fit: savedFitOf(container), name: container.fileName ?? 'EOS', color: compare.colors.get(container),
+    nAtoms: atomCountOf(container),
+  }));
+}
+
+/** The first overlay colour not in use. */
+function freeCompareColor() {
+  const used = new Set(compare.colors.values());
+  return COMPARE_COLORS.find((c) => !used.has(c)) ?? COMPARE_COLORS[compare.colors.size % COMPARE_COLORS.length];
+}
+
+/**
+ * What Compare EOS draws: per cell or per atom (and why), the units, the
+ * ticked fits as overlays in those units, and — when ΔH is on — each
+ * overlay's enthalpy against the fit shown with the pressures where they
+ * cross, or a note why not.
+ */
+function compareView() {
+  const entries = compareEntries();
+  const hasMain = !!(state.volumes?.length && (state.evResult || state.pvResult));
+  const counts = [...(hasMain ? [state.nAtoms ?? null] : []), ...entries.map((e) => e.nAtoms)];
+  const norm = normalisation(compare.choice, counts);
+  const perAtom = norm.mode === 'atom';
+  const units = perAtom ? { volume: 'Å³/atom', energy: 'eV/atom' } : { volume: 'Å³', energy: 'eV' };
+  const overlays = entries.map((e) => overlayOf(e.fit, { name: e.name, color: e.color, nAtoms: e.nAtoms, perAtom }));
+  let dh = null;
+  let dhNote = '';
+  if (compare.showDH && overlays.length) {
+    if (!hasMain) dhNote = 'ΔH is against the fit shown: fit or show an EOS first.';
+    else if (!perAtom && norm.countsDiffer) dhNote = 'ΔH: the fits have different numbers of atoms per cell — switch to per atom.';
+    else if (!state.evResult) dhNote = 'ΔH needs the energies of the fit shown (an E–V fit).';
+    else {
+      const n = perAtom ? state.nAtoms : 1;
+      const ref = {
+        ev: perAtom ? evPerAtom(state.evResult.params, n) : state.evResult.params,
+        form: state.evResult.form ?? eosFormChoice,
+        volumes: perAtom ? state.volumes.map((v) => v / n) : state.volumes,
+      };
+      const curves = [];
+      const crossings = [];
+      const missing = [];
+      for (const o of overlays) {
+        const d = o.ev ? enthalpyDifference(ref, { ev: o.ev, form: o.form, volumes: o.volumes }) : null;
+        if (!d) {
+          missing.push(o.name);
+          continue;
+        }
+        curves.push({ name: o.name, color: o.color, pressures: d.pressures, dh: d.dh, inside: d.inside });
+        for (const c of d.crossings) crossings.push({ name: o.name, color: o.color, ...c });
+      }
+      dh = { curves, crossings, unit: perAtom ? 'meV/atom' : 'meV/cell', refName: 'the fit shown' };
+      if (missing.length) dhNote = `No ΔH for ${missing.join(', ')}: no E–V fit, or no pressures it shares with the fit shown.`;
+    }
+  }
+  return { entries, overlays, mode: norm.mode, norm, units, dh, dhNote, hasMain };
+}
+
+/** The comparison table's rows: the fit shown, then each overlay, with its
+ *  headline parameters in the view's units and (ΔH on) where it crosses. */
+function compareTableRows(view) {
+  const rows = [];
+  if (view.hasMain) {
+    const n = view.mode === 'atom' ? state.nAtoms : 1;
+    const ev = state.evResult?.params ?? null;
+    const pv = state.pvResult?.params ?? null;
+    rows.push({
+      // The fit shown's colour: its points' red (eosPlots.js COLORS.DATA).
+      name: 'Fit shown', color: '#d62828', form: (state.evResult ?? state.pvResult).form, nAtoms: state.nAtoms ?? null,
+      h: headline(n === 1 ? ev : evPerAtom(ev, n), n === 1 ? pv : pvPerAtom(pv, n)), crossings: null,
+    });
+  }
+  for (const o of view.overlays) {
+    rows.push({
+      name: o.name, color: o.color, form: o.form, nAtoms: o.nAtoms, h: headline(o.ev, o.pv),
+      crossings: view.dh ? view.dh.crossings.filter((c) => c.name === o.name) : null,
+    });
+  }
+  return rows;
+}
+
+/** What the comparison says about itself: per cell or per atom, and why. */
+function compareNote(view) {
+  const notes = [];
+  if (view.overlays.length && !view.hasMain) notes.push('They are drawn over the fit shown: fit or show an EOS first.');
+  if (view.mode === 'atom') {
+    notes.push(compare.choice === null ? 'Per atom: the fits have different numbers of atoms per cell.' : 'Per atom.');
+  } else if (view.norm.countsDiffer) {
+    notes.push('Per cell, though the cells differ in atoms: per atom compares them.');
+  }
+  if (!view.norm.perAtomPossible && (view.overlays.length || compare.choice === 'atom')) {
+    notes.push('Per atom needs every fit\'s atom count; the fit shown is of a data file (no structures).');
+  }
+  if (view.dhNote) notes.push(view.dhNote);
+  return notes.join(' ');
+}
+
+/** Fill the Compare EOS section: the saved rows to tick, per cell / per atom,
+ *  ΔH, and the parameter table. */
+function renderCompare(body = builtBody()) {
+  const box = body?.querySelector('.eos-compare-body');
+  if (!box) return;
+  compareRows = savedEOSRows();
+  const view = compareView();
+  const count = body.querySelector('.eos-compare-count');
+  if (count) count.textContent = compareRows.length ? ` (${compareRows.length} saved)` : '';
+  const list = box.querySelector('.eos-compare-list');
+  list.innerHTML = compareRows.length ? compareRows.map((c, i) => {
+    const fit = savedFitOf(c);
+    const on = compare.checked.has(c);
+    const atoms = atomCountOf(c);
+    const meta = [eosForm(fit.form).short, atoms ? `${atoms} atoms` : null, `${fit.volumes.length} points`].filter(Boolean).join(' · ');
+    return `<label class="eos-compare-row" title="Draw this saved EOS over the fit shown">`
+      + `<input type="checkbox" data-eos-compare-row="${i}"${on ? ' checked' : ''}>`
+      + `<span class="eos-compare-swatch"${on ? ` style="background:${compare.colors.get(c)}"` : ''}></span>`
+      + `<span class="eos-compare-name">${escapeHtml(c.fileName ?? 'EOS')}</span>`
+      + `<span class="eos-compare-meta">${escapeHtml(meta)}</span></label>`;
+  }).join('') : '<div class="eos-compare-empty">No saved EOS loaded: make one with Create EOS trajectory…, or open a .crysviz session that has one.</div>';
+  for (const b of box.querySelectorAll('[data-eos-norm]')) {
+    b.classList.toggle('active', view.mode === /** @type {HTMLElement} */ (b).dataset.eosNorm);
+  }
+  const atomBtn = /** @type {HTMLButtonElement} */ (box.querySelector('[data-eos-norm="atom"]'));
+  atomBtn.disabled = !view.norm.perAtomPossible;
+  atomBtn.title = view.norm.perAtomPossible
+    ? 'Volumes and energies per atom: fits of cells with different numbers of atoms compare directly'
+    : 'Per atom needs every fit\'s atom count (a fit of a data file has none)';
+  const auto = box.querySelector('.eos-norm-auto');
+  if (auto) auto.textContent = compare.choice === null ? 'automatic' : '';
+  const dhToggle = /** @type {HTMLInputElement} */ (box.querySelector('#eosCompareDH'));
+  dhToggle.checked = compare.showDH;
+  box.querySelector('.eos-compare-note').textContent = compareNote(view);
+  const rows = compareTableRows(view);
+  const tableBox = box.querySelector('.eos-compare-params');
+  tableBox.hidden = !view.overlays.length;
+  if (!view.overlays.length) return;
+  const u = view.units;
+  const cross = (r) => (r.crossings === null ? '' : (r.crossings.length
+    ? r.crossings.map((c) => `${c.pressure.toFixed(2)}${c.extrapolated ? '*' : ''}`).join(', ') : '–'));
+  const num = (v, d) => (Number.isFinite(v) ? v.toFixed(d) : '–');
+  tableBox.querySelector('.eos-compare-units').textContent = view.mode === 'atom' ? 'per atom' : 'per cell';
+  tableBox.querySelector('table').innerHTML = `<tr><th></th><th>V₀ (${u.volume})</th><th>K₀ (GPa)</th><th>K₀′</th><th>E₀ (${u.energy})</th>`
+    + `${view.dh ? '<th title="Where its enthalpy equals that of the fit shown; * extrapolated beyond one fit\'s points">ΔH = 0 (GPa)</th>' : ''}</tr>`
+    + rows.map((r) => `<tr><td class="eos-compare-cell-name"><span class="eos-compare-swatch" style="background:${r.color}"></span>${escapeHtml(r.name)}</td>`
+      + `<td>${num(r.h?.V0, 2)}</td><td>${num(r.h?.K0, 2)}</td><td>${num(r.h?.K0Prime, 2)}</td><td>${num(r.h?.E0, 4)}</td>`
+      + `${view.dh ? `<td>${cross(r)}</td>` : ''}</tr>`).join('');
+}
+
+/** Redraw both EOS plots (the P-V one brings the ΔH card along). */
+function redrawCompared() {
+  safeRedraw('ev-plot');
+  safeRedraw('pv-plot');
+}
+
+/** Tick or untick a saved row in Compare EOS (a ticked row keeps its colour). */
+export function setCompared(container, on) {
+  if (!savedFitOf(container)) return false;
+  if (on && !compare.checked.has(container)) {
+    compare.checked.add(container);
+    compare.colors.set(container, freeCompareColor());
+  } else if (!on) {
+    compare.checked.delete(container);
+    compare.colors.delete(container);
+  }
+  renderCompare();
+  redrawCompared();
+  return true;
+}
+
+/** Wire the Compare EOS section of a freshly built window body. */
+function wireCompare(container) {
+  const box = container.querySelector('.eos-compare-body');
+  box.addEventListener('change', (e) => {
+    const target = /** @type {HTMLInputElement} */ (e.target);
+    if (target.dataset.eosCompareRow !== undefined) {
+      const row = compareRows[Number(target.dataset.eosCompareRow)];
+      if (row) setCompared(row, target.checked);
+    } else if (target.id === 'eosCompareDH') {
+      compare.showDH = target.checked;
+      renderCompare(container);
+      safeRedraw('dh-plot');
+    }
+  });
+  box.addEventListener('click', (e) => {
+    const b = /** @type {HTMLElement} */ (e.target).closest('[data-eos-norm]');
+    if (!b || /** @type {HTMLButtonElement} */ (b).disabled) return;
+    compare.choice = /** @type {'cell'|'atom'} */ (/** @type {HTMLElement} */ (b).dataset.eosNorm);
+    renderCompare(container);
+    redrawCompared();
+  });
+  renderCompare(container);
+}
+
 // ---- EOS trajectory ----------------------------------------------------------
 
 /** A name for an EOS trajectory of the shown fit: eos_<form>_<source>. */
@@ -1572,6 +1826,12 @@ export function eosCopyText(which) {
   if (which === 'pv') return fitText('pv', state.pvResult);
   if (which === 'ev') return fitText('ev', state.evResult);
   if (which === 'branches') return branchesText(transition);
+  if (which === 'compare') {
+    const view = compareView();
+    return view.overlays.length
+      ? compareTableText(compareTableRows(view), { units: view.units, perAtom: view.mode === 'atom', withDH: !!view.dh })
+      : '';
+  }
   if (which === 'all' && (state.pvResult || state.evResult)) {
     return allText({
       form: (state.pvResult ?? state.evResult).form, info: dataInfoText,
@@ -1733,6 +1993,39 @@ export function addEOSPanel(target = 'cvPanelBody-eos') {
       </div>
     </details>
 
+    <details class="control-group eos-collapsible eos-compare">
+      <summary class="eos-collapsible-summary">
+        <span class="eos-collapsible-arrow">▶</span>
+        Compare EOS<span class="eos-compare-count"></span>
+      </summary>
+      <div class="eos-collapsible-body eos-compare-body">
+        <div class="eos-compare-list"></div>
+        <div class="eos-unit-row eos-compare-norm" title="How fits of different cells compare: per cell as fitted, or per atom (automatic: per atom when the numbers of atoms per cell differ)">
+          <span class="eos-compare-label">Volumes and energies</span>
+          <span class="eos-seg" role="group" aria-label="Per cell or per atom">
+            <button type="button" data-eos-norm="cell">Per cell</button>
+            <button type="button" data-eos-norm="atom">Per atom</button>
+          </span>
+          <span class="eos-norm-auto"></span>
+        </div>
+        <label class="toggle_row toggle_container eos-compare-dh" title="Plot each compared EOS's enthalpy against the fit shown, ΔH(P), and list the pressures where they cross (a transition between phases)">
+          <span class="toggle_switch">
+            <input type="checkbox" id="eosCompareDH">
+            <span class="toggle_slider"></span>
+          </span>
+          <span class="toggle_text">Show ΔH(P)</span>
+        </label>
+        <div class="eos-compare-note"></div>
+        <div class="eos-compare-params" hidden>
+          <div class="eos-block-head">
+            <span class="eos-compare-title">Parameters, <span class="eos-compare-units">per cell</span></span>
+            <button type="button" class="eos-copy-btn" data-eos-copy="compare" title="Copy the comparison table (space-separated)">⧉</button>
+          </div>
+          <div class="eos-compare-table-wrap"><table class="result-table eos-result-table eos-compare-table"></table></div>
+        </div>
+      </div>
+    </details>
+
     <div class="control-group eos-form-group">
       <div class="eos-unit-row" title="The equation of state fitted to every dataset: Birch–Murnaghan 3rd order (V₀, K₀, K₀′), 2nd order (K₀′ held at 4) or Vinet. A switch refits the data shown.">
         <label for="eosForm">Equation of state</label>
@@ -1826,6 +2119,7 @@ export function addEOSPanel(target = 'cvPanelBody-eos') {
   );
   container.querySelector('#eosResetFitBtn').addEventListener('click', () => resetFit(container));
 
+  wireCompare(container);
   container.querySelector('#eosIgnoreWarnings').addEventListener('change', (e) => {
     setIgnoreWarnings(/** @type {HTMLInputElement} */ (e.target).checked);
   });

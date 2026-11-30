@@ -93,6 +93,26 @@ once: what was fitted, both fits, the reference fit, the two branches when a jum
 every point as a V E P table at full precision (with each point's structure last), so the points can
 be fitted again elsewhere. A single value still copies, unrounded, with a click on it.
 
+## Compare EOS
+
+**Compare EOS** draws saved EOS on top of the fit shown: every row in the Files window that carries
+one (made with **Create EOS trajectory…**, or opened from a .crysviz session) is listed with its
+equation of state, atoms and points. Tick a row to draw its points (open circles) and its curve on
+both plots in its own colour; the table below lists V₀, K₀, K₀′ and E₀ of the fit shown and of
+each ticked one, and its **⧉** copies the table (space-separated, the name last).
+
+- **Volumes and energies** *Per cell* or *Per atom*: per atom divides volumes, energies and E₀/V₀
+  by the atoms per cell, so phases with different cells compare directly. It switches to per atom
+  by itself when the ticked fits have different numbers of atoms per cell; a choice made by hand
+  stays. Per atom needs every fit's atom count (a fit of a data file has none).
+- Energies are absolute (as computed), so the lower curve is the more stable phase — this needs
+  the same code and settings for all of them.
+- **Show ΔH(P)** (off by default) adds a **ΔH vs P** plot: each ticked fit's enthalpy H = E + PV
+  minus that of the fit shown, from their E–V fits, in meV per atom (or per cell). Where a line
+  crosses zero (◆) that phase becomes the more stable: a transition pressure, also listed in the
+  table. A line is solid where both fits are within their points and dotted where one is
+  extrapolated; a crossing there is marked * in the table.
+
 ## EOS trajectory
 
 **Create EOS trajectory…** (under the fit results) turns a fit of structures — loaded or computed —

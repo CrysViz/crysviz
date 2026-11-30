@@ -155,3 +155,34 @@ export function allText({ form, info = '', pv = null, ev = null, reference = nul
   ].filter(Boolean);
   return `${blocks.join('\n\n')}\n`;
 }
+
+/**
+ * The Compare EOS table (ui/EOSPanel.js) as a space-separated table, one row
+ * per fit — V₀, K₀, K₀′, E₀ (rounded as the fit copies), the pressures where
+ * its enthalpy equals that of the fit shown when ΔH is on ("*" marks one
+ * extrapolated beyond a fit's points, "-" none), then its name (last, as a
+ * name may hold spaces).
+ * @param {{name: string, h: {V0: number, K0: number, K0Prime: number, E0: number|null}|null,
+ *          crossings: {pressure: number, extrapolated: boolean}[]|null}[]} rows
+ * @param {{units: {volume: string, energy: string}, perAtom: boolean, withDH: boolean}} options
+ */
+export function compareTableText(rows, { units, perAtom, withDH }) {
+  if (!rows?.length) return '';
+  const d = COPY_DIGITS;
+  const head = [`V₀(${units.volume})`, 'K₀(GPa)', 'K₀′', `E₀(${units.energy})`, ...(withDH ? ['P_ΔH=0(GPa)'] : [])];
+  const cells = rows.map((r) => [
+    r.h ? num(r.h.V0, d.volume) : 'nan',
+    r.h ? num(r.h.K0, d.pressure) : 'nan',
+    r.h ? num(r.h.K0Prime, d.k0prime) : 'nan',
+    Number.isFinite(r.h?.E0) ? num(r.h.E0, d.energy) : '-',
+    ...(withDH ? [r.crossings === null ? '-' : (r.crossings.length
+      ? r.crossings.map((c) => `${num(c.pressure, d.pressure)}${c.extrapolated ? '*' : ''}`).join(',') : '-')] : []),
+  ]);
+  const widths = head.map((h, k) => Math.max(h.length, ...cells.map((c) => c[k].length)));
+  const line = (c) => c.map((x, k) => x.padStart(widths[k])).join('  ');
+  return [
+    `# EOS comparison, ${perAtom ? 'per atom' : 'per cell'}${withDH ? '; P_ΔH=0: where the enthalpy equals that of the fit shown (* extrapolated)' : ''}`,
+    `# ${line(head)}  name`,
+    ...cells.map((c, i) => `  ${line(c)}  ${rows[i].name}`),
+  ].join('\n');
+}
