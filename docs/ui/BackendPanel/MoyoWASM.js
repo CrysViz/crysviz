@@ -978,6 +978,9 @@ async function computeSymmetryElements(tolerance, setStatus, { families, previou
     cubic: number0 >= 195 && number0 <= 230,
     lattice: structure.lattice,
     filtered: true,
+    // A relaxed or rounded structure's operations are an exact group seen
+    // from an origin off by up to the tolerance: drawn as the ideal one's.
+    tolerance,
   });
   // Left-handed axes: moyo names the partner of an enantiomorphic group.
   const partner = det < 0 ? ENANTIOMORPH[result.spg_number] : undefined;

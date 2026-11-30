@@ -260,8 +260,10 @@ function decimalDenominator(q) {
  *   - q one of the tables' own denominators (1, 2, 3, 4, 6, 8, 12, 24): read
  *     through the noise a symmetry search leaves on its translations (1e-4);
  *   - any other q - 1/9 and 1/18 of a 3×1×1 supercell, 1/16 of a 2×2×2 one,
- *     1/15 - only when nearly exact (1e-5), so an arbitrary decimal is not
- *     passed off as one;
+ *     1/15 - only when exact but for float rounding (1e-7), so an
+ *     arbitrary decimal is not passed off as one (an origin really at
+ *     z = 0.13636 is no 3/22; the Symmetry card's operations are made exact
+ *     first, idealOperations, so a supercell's ninths are exact);
  *   - but a q of the form 2^a 5^b with b >= 1 (5, 10, 20, 40, ...) is written
  *     as the exact decimal it is: 0.1, 0.6, 0.55 (an origin moved by a
  *     tenth), whichever multiple of q the value was found with;
@@ -278,7 +280,7 @@ export function formatFraction(x, { unicode = true } = {}) {
     // Lowest terms only: the rule below reads the reduced denominator, and a
     // fraction that reduces was already tried at its own (smaller) one.
     if (gcd(num, den) !== 1) continue;
-    if (Math.abs(num / den - x) > (CRYSTALLOGRAPHIC_DENOMINATORS.has(den) ? 1e-4 : 1e-5)) continue;
+    if (Math.abs(num / den - x) > (CRYSTALLOGRAPHIC_DENOMINATORS.has(den) ? 1e-4 : 1e-7)) continue;
     if (den === 1) return `${num}`;
     if (decimalDenominator(den)) return String(Number((num / den).toFixed(6)));
     const plain = `${Math.abs(num)}/${den}`;
@@ -301,10 +303,10 @@ function xyzComponent(rowValues, shift) {
     const mag = Math.abs(c) === 1 ? name : `${Math.abs(c)}${name}`;
     out += c < 0 ? `-${mag}` : (out ? `+${mag}` : mag);
   });
-  if (Math.abs(shift) > EPS) {
-    const f = formatFraction(shift, { unicode: false });
-    out += shift < 0 ? f : (out ? `+${f}` : f);
-  }
+  // A shift that is written as 0 is left out, rather than giving "y0" or
+  // "x+0": the same reading as every other number shown.
+  const f = Math.abs(shift) > EPS ? formatFraction(shift, { unicode: false }) : '0';
+  if (f !== '0') out += f.startsWith('-') ? f : (out ? `+${f}` : f);
   return out || '0';
 }
 
@@ -355,9 +357,9 @@ function formatLine(direction, point) {
     if (Math.abs(ratio - 1) < EPS) coeff = name;
     else if (Math.abs(ratio + 1) < EPS) coeff = `-${name}`;
     else coeff = `${formatFraction(ratio)}${name}`;
-    if (Math.abs(offset) < EPS) return coeff;
-    const f = formatFraction(offset);
-    return offset < 0 ? `${coeff}${f}` : `${coeff}+${f}`;
+    const f = Math.abs(offset) < EPS ? '0' : formatFraction(offset);
+    if (f === '0') return coeff;
+    return f.startsWith('-') ? `${coeff}${f}` : `${coeff}+${f}`;
   }).join(', ');
 }
 
@@ -467,6 +469,320 @@ export function isometryOperations(operations, lattice, { tolerance = 1e-2 } = {
   if (!lattice || lattice.length !== 3) return [...list];
   const G = metricOf(lattice);
   return list.filter(({ rotation }) => isIsometry(rotation, G, tolerance));
+}
+
+// ---------------------------------------------------------------------------
+// Ideal operations: the exact group behind a relaxed structure's operations
+// ---------------------------------------------------------------------------
+
+/** The most a cell axis is divided into by the pure translations idealOperations reads (a 48×1×1 supercell). */
+const MAX_CELL_DIVISION = 48;
+
+/** The finest grid idealOperations trusts: finer, and noise could round to the wrong point. */
+const MAX_GRID = 24 * MAX_CELL_DIVISION * 8;
+
+function lcm(a, b) {
+  return (a / gcd(a, b)) * b;
+}
+
+/** The adjugate of a 3x3 (row-major): integers for an integer matrix, A adj(A) = det(A) I. */
+function adjugate3(m) {
+  return [
+    m[4] * m[8] - m[5] * m[7], m[2] * m[7] - m[1] * m[8], m[1] * m[5] - m[2] * m[4],
+    m[5] * m[6] - m[3] * m[8], m[0] * m[8] - m[2] * m[6], m[2] * m[3] - m[0] * m[5],
+    m[3] * m[7] - m[4] * m[6], m[1] * m[6] - m[0] * m[7], m[0] * m[4] - m[1] * m[3],
+  ];
+}
+
+/** The smallest q <= max with x within tol of a multiple of 1/q, or 0 when there is none. */
+function denominatorWithin(x, tol, max) {
+  for (let q = 1; q <= max; q += 1) {
+    if (Math.abs(x - Math.round(x * q) / q) <= tol) return q;
+  }
+  return 0;
+}
+
+/** The rank of an integer 3x3: how many independent rows. */
+function rank3(m) {
+  if (det3(m) !== 0) return 3;
+  const rows = [row(m, 0), row(m, 1), row(m, 2)];
+  if (rows.some((p, i) => rows.some((q, j) => j > i && cross3(p, q).some((v) => v !== 0)))) return 2;
+  return rows.some((p) => p.some((v) => v !== 0)) ? 1 : 0;
+}
+
+/**
+ * Three equations a_k . s = b_k for an origin s (idealOperations) that is a
+ * point of the elements themselves, so that for a structure with a rational
+ * origin it is one of the special points of the tables (small denominators):
+ * rows a_k of the integer matrices I - W, each with the matching component of
+ * the operation's translation less its intrinsic (screw or glide) part, the
+ * operation whose element is a point first (an inversion centre or a
+ * rotoinversion point: s is that point), then an axis, then a plane, short
+ * rows first. What no I - W sees (a polar axis: an origin moved along it
+ * changes no operation) is completed by unit rows with b = 0, the one that
+ * keeps |det A| least: s is then the axis's point where a coordinate whose
+ * direction component is +/-1 is zero.
+ * @param {{W: number[], w: number[]}[]} ops
+ * @returns {{A: number[], b: number[]}} A row-major, integer, invertible
+ */
+function originEquations(ops) {
+  /** @type {{a: number[], b: number, rank: number, size: number}[]} */
+  const candidates = [];
+  for (const { W, w } of ops) {
+    const IminusW = IDENTITY.map((v, k) => v - W[k] + 0);
+    const rank = rank3(IminusW);
+    if (!rank) continue;
+    const type = rotationType(W);
+    if (type === null) continue;
+    let S = [0, 0, 0, 0, 0, 0, 0, 0, 0];
+    let power = IDENTITY;
+    for (let j = 0; j < ORDER[type]; j += 1) {
+      S = S.map((v, k) => v + power[k]);
+      power = mul3(power, W);
+    }
+    const located = sub3(w, scale3(apply3(S, w), 1 / ORDER[type]));
+    for (let i = 0; i < 3; i += 1) {
+      const a = row(IminusW, i);
+      const size = Math.abs(a[0]) + Math.abs(a[1]) + Math.abs(a[2]);
+      if (size) candidates.push({ a, b: located[i], rank, size });
+    }
+  }
+  candidates.sort((p, q) => (q.rank - p.rank) || (p.size - q.size));
+  /** @type {number[][]} */
+  const rows = [];
+  /** @type {number[]} */
+  const values = [];
+  const independent = (a) => {
+    if (rows.length === 0) return true;
+    if (rows.length === 1) return cross3(rows[0], a).some((v) => v !== 0);
+    return det3([...rows[0], ...rows[1], ...a]) !== 0;
+  };
+  for (const { a, b } of candidates) {
+    if (rows.length === 3) break;
+    if (independent(a)) {
+      rows.push(a);
+      values.push(b);
+    }
+  }
+  while (rows.length < 3) {
+    const units = [[1, 0, 0], [0, 1, 0], [0, 0, 1]].filter(independent);
+    // Two rows: the unit row's determinant is the kernel's component there.
+    const weight = (e) => (rows.length === 2 ? Math.abs(det3([...rows[0], ...rows[1], ...e])) : 0);
+    units.sort((p, q) => weight(p) - weight(q));
+    rows.push(units[0]);
+    values.push(0);
+  }
+  return { A: rows.flat(), b: values };
+}
+
+/**
+ * The operations of a relaxed or rounded structure made exact: the group the
+ * idealised structure has, in the same cell, with the same origin up to the
+ * noise.
+ *
+ * A symmetry search on a structure that is not exact - relaxed, noisy, its
+ * coordinates given to four decimals - finds the right rotations but
+ * translations off by up to the tolerance (1e-6 to 1e-3 of a cell edge):
+ * moyo's operations are an exact group seen from an origin that is off by
+ * that much, w = w0 + (I - W) s with every w0 a rational of small denominator.
+ * The elements of such operations are off by as much, which the cell's faces
+ * cannot tolerate: an inversion centre at x = -2e-6 is not on the face x = 0,
+ * so only its copy at x = 1 - 2e-6 is drawn, and planes graze cell edges.
+ *
+ * So the common origin s is taken out and what is left rounded to the grid
+ * of the cell's denominators - 24, the tables' (halves, thirds, quarters,
+ * sixths, eighths), times what the pure translations divide the cell into (a
+ * 3×1×1 supercell's thirds) and the denominators solving for s brings in: s
+ * is a point of the elements, solving three of the equations (I - W) s = w -
+ * w_intr (originEquations), so every operation's remainder w - (I - W) s is
+ * on that grid, exactly. Then s itself goes onto the cell's own grid in every
+ * direction where that moves it by no more than the tolerance (idealOrigin).
+ * A structure whose origin is a rational point gets exactly the elements of
+ * the ideal one; one whose origin really is elsewhere (moved on purpose, or
+ * along a polar axis, which no operation sees) keeps that offset in the
+ * coordinates it shows - exact in the directions where it is rational - and
+ * its elements are exact relative to each other: a 4-fold and the 2-fold it
+ * contains on one line, glides and screws exactly a half or a quarter.
+ *
+ * The operations come back unchanged when they are not an exact group up to
+ * a common origin within the tolerance (a remainder off the grid by more than
+ * a quarter of a step or by more than the tolerance), when a pure translation
+ * is no fraction of the cell with a denominator up to 48, or when a rotation
+ * is not an integer matrix. Exact rational operations come back as they are.
+ * @param {SeitzOperation[]} operations row-major, the cell's
+ * @param {number[][]} lattice rows a, b, c of the cell (Cartesian, Å)
+ * @param {number} tolerance Å, the symmetry search's
+ * @returns {SeitzOperation[]}
+ */
+export function idealOperations(operations, lattice, tolerance) {
+  const list = operations ?? [];
+  if (!list.length || lattice?.length !== 3 || !(tolerance > 0)) return list;
+  const lengths = lattice.map((r) => norm3(r));
+  if (!lengths.every((l) => Number.isFinite(l) && l > 0)) return list;
+  const integral = ({ rotation, translation }) => rotation?.length === 9 && translation?.length === 3
+    && rotation.every((v) => nearlyInteger(v, 1e-6)) && translation.every(Number.isFinite);
+  if (!list.every(integral)) return list;
+  const ops = list.map(({ rotation, translation }) => ({ W: rotation.map((v) => Math.round(v) + 0), w: translation }));
+  // How far the tolerance reaches along each axis, in fractions of it.
+  const reach = lengths.map((l) => tolerance / l);
+  const cartesian = (v) => norm3([0, 1, 2].map((k) => v[0] * lattice[0][k] + v[1] * lattice[1][k] + v[2] * lattice[2][k]));
+
+  let divisions = 1;
+  for (const { W, w } of ops) {
+    if (W.some((v, k) => v !== IDENTITY[k])) continue;
+    for (let i = 0; i < 3; i += 1) {
+      const q = denominatorWithin(w[i], reach[i], MAX_CELL_DIVISION);
+      if (!q) return list;
+      divisions = lcm(divisions, q);
+    }
+  }
+  if (divisions > MAX_CELL_DIVISION) return list;
+
+  const { A, b } = originEquations(ops);
+  const det = Math.round(det3(A));
+  if (!det) return list;
+  const adjugate = adjugate3(A);
+  let extra = 1;
+  for (const v of adjugate) extra = lcm(extra, Math.abs(det) / gcd(v, det));
+  const grid = 24 * divisions * extra;
+  if (grid > MAX_GRID) return list;
+  const origin = apply3(adjugate, b).map((v) => v / det);
+
+  /** @type {({IminusW: number[], rest: number[]} | null)[]} */
+  const parts = [];
+  for (const { W, w } of ops) {
+    // No crystallographic rotation (a shear): no element either
+    // (symmetryElementsInCell skips it), so it is left as it is.
+    if (rotationType(W) === null) {
+      parts.push(null);
+      continue;
+    }
+    const IminusW = IDENTITY.map((v, k) => v - W[k]);
+    const remainder = sub3(w, apply3(IminusW, origin));
+    const rest = remainder.map((v) => Math.round(v * grid) / grid);
+    const off = sub3(remainder, rest);
+    if (off.some((v) => Math.abs(v) > 0.25 / grid) || cartesian(off) > tolerance) return list;
+    parts.push({ IminusW, rest });
+  }
+
+  const shift = idealOrigin(parts.filter(Boolean).map((p) => p.IminusW), origin, 24 * divisions, lattice, tolerance);
+  const exact = shift.grid ? lcm(grid, shift.grid) : 0;
+  return list.map((op, n) => {
+    if (!parts[n]) return op;
+    const { IminusW, rest } = parts[n];
+    const translation = add3(rest, apply3(IminusW, shift.point));
+    // A rational origin makes every translation a grid point: written as the
+    // nearest double to it, as an exact operation's is.
+    return { ...op, translation: exact && exact <= MAX_GRID * 64 ? translation.map((v) => Math.round(v * exact) / exact + 0) : translation };
+  });
+}
+
+/**
+ * Where idealOperations puts the common origin s: every direction in which
+ * the structure's origin is a rational point - a linear form a . s on the
+ * cell's own grid (1/24 of a cell edge times its divisions), within the
+ * tolerance as a distance between the planes a . x = const - is moved onto
+ * it, and no other. Only what the operations see counts, the forms a in the
+ * row space of the matrices I - W (an origin moved along a polar axis changes
+ * no operation); they are tried as the cell axes (x, y, z) first and then as
+ * the rows of the I - W themselves, so that an origin moved along x by 0.137
+ * keeps y and z exact, and one moved obliquely keeps exact what is (y - z in
+ * rhombohedral axes, a plane's position).
+ *
+ * When those directions are all there are - the structure's origin is a
+ * rational point - s is solved exactly and `grid` says which grid it and
+ * every translation are on; otherwise s moves by the least that puts the
+ * rational directions on the grid, and `grid` is 0.
+ * @param {number[][]} IminusWs the operations' I - W, integer
+ * @param {number[]} s an origin with every remainder on the grid (originEquations)
+ * @param {number} natural the cell's own grid, 24 times its divisions
+ * @param {number[][]} lattice rows a, b, c (Å)
+ * @param {number} tolerance Å
+ * @returns {{point: number[], grid: number}}
+ */
+function idealOrigin(IminusWs, s, natural, lattice, tolerance) {
+  /** @type {Map<string, number[]>} */
+  const distinct = new Map();
+  for (const M of IminusWs) {
+    for (let i = 0; i < 3; i += 1) {
+      const a = row(M, i);
+      if (a.every((v) => v === 0)) continue;
+      const g = a.reduce((acc, v) => gcd(acc, v), 0);
+      const first = a.find((v) => v !== 0);
+      const primitive = a.map((v) => (v / g) * Math.sign(first) + 0);
+      distinct.set(primitive.join(), primitive);
+    }
+  }
+  const rows = [...distinct.values()].sort((p, q) => (Math.abs(p[0]) + Math.abs(p[1]) + Math.abs(p[2]))
+    - (Math.abs(q[0]) + Math.abs(q[1]) + Math.abs(q[2])));
+  /** @type {number[][]} */
+  const basis = [];
+  const independentOf = (set, a) => {
+    if (set.length === 0) return a.some((v) => v !== 0);
+    if (set.length === 1) return cross3(set[0], a).some((v) => v !== 0);
+    if (set.length === 2) return det3([...set[0], ...set[1], ...a]) !== 0;
+    return false;
+  };
+  for (const a of rows) if (independentOf(basis, a)) basis.push(a);
+  const rank = basis.length;
+  if (!rank) return { point: [0, 0, 0], grid: natural };
+  const seen = (a) => {
+    if (rank === 3) return true;
+    if (rank === 2) return dot3(a, cross3(basis[0], basis[1])) === 0;
+    return !cross3(a, basis[0]).some((v) => v !== 0);
+  };
+
+  // a . f moves by |L^-1 a| per Å along the normal of the planes a . x = const.
+  const inverse = inverse3(lattice.flat());
+  /** @type {number[][]} */
+  const chosen = [];
+  /** @type {number[]} */
+  const targets = [];
+  for (const a of [[1, 0, 0], [0, 1, 0], [0, 0, 1], ...rows]) {
+    if (chosen.length === rank) break;
+    if (!seen(a) || !independentOf(chosen, a)) continue;
+    const value = dot3(a, s);
+    const target = Math.round(value * natural) / natural;
+    if (Math.abs(value - target) <= tolerance * norm3(apply3(inverse, a))) {
+      chosen.push(a);
+      targets.push(target);
+    }
+  }
+  if (!chosen.length) return { point: s, grid: 0 };
+
+  if (chosen.length === rank) {
+    // A rational origin: solved exactly, the directions no operation sees
+    // set on the grid too.
+    const A = [...chosen];
+    const b = [...targets];
+    for (const e of [[1, 0, 0], [0, 1, 0], [0, 0, 1]]) {
+      if (A.length === 3) break;
+      if (!independentOf(A, e)) continue;
+      A.push(e);
+      b.push(Math.round(dot3(e, s) * natural) / natural);
+    }
+    const flat = A.flat();
+    const det = Math.round(det3(flat));
+    return { point: apply3(adjugate3(flat), b).map((v) => v / det), grid: natural * Math.abs(det) };
+  }
+
+  // Partly rational: the least move that puts the chosen directions on the
+  // grid, delta = C^T (C C^T)^-1 (t - C s), C at most two rows here.
+  const miss = chosen.map((a, k) => targets[k] - dot3(a, s));
+  let delta;
+  if (chosen.length === 1) {
+    delta = scale3(chosen[0], miss[0] / dot3(chosen[0], chosen[0]));
+  } else {
+    const [p, q] = chosen;
+    const pp = dot3(p, p);
+    const pq = dot3(p, q);
+    const qq = dot3(q, q);
+    const d = pp * qq - pq * pq;
+    const x = (qq * miss[0] - pq * miss[1]) / d;
+    const y = (pp * miss[1] - pq * miss[0]) / d;
+    delta = add3(scale3(p, x), scale3(q, y));
+  }
+  return { point: add3(s, delta), grid: 0 };
 }
 
 /**
@@ -1411,7 +1727,7 @@ function lineAnchor(direction, point) {
  *   centring translations included (moyo's operations for a conventional cell;
  *   for any other cell, its extra lattice translations too)
  * @param {{handedness?: number, conventional?: number[] | null, hexagonal?: boolean,
- *   cubic?: boolean, lattice?: number[][] | null, filtered?: boolean}} [options]
+ *   cubic?: boolean, lattice?: number[][] | null, filtered?: boolean, tolerance?: number | null}} [options]
  *   handedness: the sign of the lattice's determinant. A left-handed basis
  *   mirrors the screw senses. conventional: for a cell that is not the
  *   conventional one, the row-major P with x_conv = P x. The glide letters of
@@ -1440,12 +1756,19 @@ function lineAnchor(direction, point) {
  *   no second isometry test, so the elements drawn and the rotations the
  *   caller counts come from one set of operations. `lattice` then only
  *   measures the glides.
+ *   tolerance: the symmetry search's, in Å, with `lattice`: the operations
+ *   are made exact first (idealOperations), so a relaxed or rounded
+ *   structure gets the elements of the ideal one - every copy on a cell
+ *   face on both faces, no position read as 1 instead of 0, no sliver of a
+ *   plane along an edge. Without it the operations are taken as they are.
  * @returns {SymmetryElement[]}
  */
 export function symmetryElementsInCell(operations, {
   handedness = 1, conventional = null, hexagonal = undefined, cubic = undefined, lattice = null, filtered = false,
+  tolerance = null,
 } = {}) {
-  const usable = lattice && !filtered ? isometryOperations(operations, lattice) : operations;
+  const kept = lattice && !filtered ? isometryOperations(operations, lattice) : operations;
+  const usable = lattice && tolerance ? idealOperations(kept, lattice, tolerance) : kept;
   const centrings = centringVectors(usable);
   /** @type {Map<string, any>} */
   const byRotation = new Map();

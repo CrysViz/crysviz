@@ -1,0 +1,276 @@
+// ui/BackendPanel/symmetryElements.js on structures that are not exact:
+// relaxed, noisy, their coordinates given to four decimals. A symmetry search
+// finds the right rotations there, but translations off by up to the
+// tolerance - an exact group seen from an origin that is a little off - and
+// the elements on the cell's faces went wrong with them: copies on one face
+// only, positions read as 1 instead of 0, slivers of planes along an edge,
+// "x0" in the operations. With the Symmetry card's tolerance the operations
+// are made exact first (idealOperations), so such a structure must give the
+// elements of the exact one, and a structure whose origin really is
+// elsewhere keeps it, its elements exact relative to each other.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import {
+  symmetryElementsInCell, groupByLatticeTranslation, formatFraction, idealOperations, rowMajorOperations,
+} from '../../docs/ui/BackendPanel/symmetryElements.js';
+
+const moyo = await import('../../docs/external/moyo-test/moyo_wasm.js');
+moyo.initSync({ module: readFileSync(new URL('../../docs/external/moyo-test/moyo_wasm_bg.wasm', import.meta.url)) });
+
+function parseXyz(text) {
+  const rotation = [];
+  const translation = [];
+  for (const part of text.split(',')) {
+    const coeff = [0, 0, 0];
+    let shift = 0;
+    for (const term of part.trim().replace(/-/g, '+-').split('+').filter(Boolean)) {
+      const m = term.match(/^(-?)(\d*)([xyz])$/);
+      if (m) {
+        coeff['xyz'.indexOf(m[3])] += (m[1] ? -1 : 1) * (m[2] ? Number(m[2]) : 1);
+      } else {
+        const [num, den] = term.split('/');
+        shift += Number(num) / (den ? Number(den) : 1);
+      }
+    }
+    rotation.push(...coeff);
+    translation.push(shift);
+  }
+  return { rotation, translation };
+}
+
+const TABLES = JSON.parse(readFileSync(new URL('../../docs/data/symmetry_basics.json', import.meta.url), 'utf8'));
+const SETTINGS = TABLES.spacegroups.map((g) => ({
+  setting: g.setting_it_nc, number: Number(g.it_number), reference: g.is_reference_setting, ops: g.symops_xyz.map(parseXyz),
+}));
+const tableGroup = (number) => SETTINGS.find((s) => s.reference && s.number === number).ops;
+
+const I = [1, 0, 0, 0, 1, 0, 0, 0, 1];
+const d2r = Math.PI / 180;
+function cell(a, b, c, al, be, ga) {
+  const ca = Math.cos(al * d2r); const cb = Math.cos(be * d2r); const cg = Math.cos(ga * d2r); const sg = Math.sin(ga * d2r);
+  const cx = c * cb; const cy = c * (ca - cb * cg) / sg;
+  return [[a, 0, 0], [b * cg, b * sg, 0], [cx, cy, Math.sqrt(c * c - cx * cx - cy * cy)]];
+}
+/** A cell of the right shape for group `number` (its settings' axes included: the lengths are what matter here). */
+function latticeFor(number, setting = '') {
+  if (setting.endsWith(':R')) return cell(6.1, 6.1, 6.1, 71, 71, 71);
+  if (number <= 2) return cell(5.1, 6.3, 7.2, 81, 96, 103);
+  if (number <= 74) return cell(5.1, 6.3, 7.2, 90, 90, 90);
+  if (number <= 142) return cell(5.1, 5.1, 7.2, 90, 90, 90);
+  if (number <= 194) return cell(5.1, 5.1, 7.2, 90, 90, 120);
+  return cell(5.1, 5.1, 5.1, 90, 90, 90);
+}
+const cardOptions = (number, lattice, tolerance = 0.01) => ({
+  hexagonal: number >= 143 && number <= 194, cubic: number >= 195, lattice, filtered: true, tolerance,
+});
+
+/** The operations seen from an origin moved by s: (W, w + (I - W) s), as moyo's are for a structure that is a little off. */
+function moved(ops, s) {
+  return ops.map(({ rotation: W, translation: w }) => ({
+    rotation: W,
+    translation: w.map((v, i) => v + s[i] - (W[3 * i] * s[0] + W[3 * i + 1] * s[1] + W[3 * i + 2] * s[2])),
+  }));
+}
+function rng(seed) {
+  let x = seed >>> 0;
+  return () => {
+    x = (x * 1664525 + 1013904223) >>> 0;
+    return x / 4294967296;
+  };
+}
+const symbols = (els) => {
+  const c = {};
+  for (const e of els) c[e.symbol] = (c[e.symbol] ?? 0) + 1;
+  return c;
+};
+const MALFORMED = /[xyz]0|[+-]0(?![.\d/])/;
+
+// --- the defect's own cases ---------------------------------------------------
+
+test('P-1 with its centre 2e-6 off: all 27 centres, listed at (0, 0, 0), not (1, 0, 0)', () => {
+  const lattice = cell(5, 5, 6, 90, 90, 90);
+  const exact = symmetryElementsInCell([{ rotation: I, translation: [0, 0, 0] }, { rotation: I.map((v) => -v), translation: [0, 0, 0] }], { lattice, tolerance: 0.01 });
+  const off = [{ rotation: I, translation: [0, 0, 0] }, { rotation: I.map((v) => -v), translation: [-4e-6, 0, 0] }];
+  const els = symmetryElementsInCell(off, { lattice, tolerance: 0.01, filtered: true });
+  assert.equal(els.length, 27);
+  assert.deepEqual(els, exact);
+  const listed = groupByLatticeTranslation(els).map((c) => c.representative.text);
+  assert.ok(listed.includes('-1 at (0, 0, 0)'), listed.join(' | '));
+  assert.ok(!listed.some((t) => t.includes('(1,')), listed.join(' | '));
+});
+
+test('P4mm with its origin moved by (-3e-6, 2e-6, 0): the 21 elements of the exact one, well-formed operations', () => {
+  const ops = ['x,y,z', '-x,-y,z', '-y,x,z', 'y,-x,z', 'x,-y,z', '-x,y,z', '-y,-x,z', 'y,x,z'].map(parseXyz);
+  const lattice = cell(5, 5, 6, 90, 90, 90);
+  const exact = symmetryElementsInCell(ops, { lattice, tolerance: 0.01 });
+  assert.equal(exact.length, 21);
+  const off = moved(ops, [-3e-6, 2e-6, 0]);
+  assert.deepEqual(symmetryElementsInCell(off, { lattice, tolerance: 0.01 }), exact);
+  // Without the tolerance the operations are taken as they are, but their
+  // text is still well formed: no "y0", "x+0", "-x0".
+  const bare = symmetryElementsInCell(off);
+  for (const e of bare) for (const op of e.operations) assert.doesNotMatch(op, MALFORMED, `${e.text}: ${op}`);
+  for (const e of bare) assert.doesNotMatch(e.locus, MALFORMED, e.text);
+});
+
+// --- every setting --------------------------------------------------------------
+
+test('every setting, its origin a little off (up to the tolerance): the exact elements, byte for byte', () => {
+  const rand = rng(11);
+  let checked = 0;
+  for (const { setting, number, ops } of SETTINGS) {
+    const lattice = latticeFor(number, setting);
+    const options = cardOptions(number, lattice);
+    const exact = symmetryElementsInCell(ops, options);
+    // Up to 0.8 of the tolerance along each axis, in fractions of it.
+    const s = lattice.map((r) => (rand() - 0.5) * 1.6 * 0.01 / Math.hypot(...r));
+    const off = moved(ops, s);
+    assert.deepEqual(symmetryElementsInCell(off, options), exact, setting);
+    checked += 1;
+  }
+  assert.equal(checked, 527);
+});
+
+test('exact rational operations come back as they are, to the bit', () => {
+  for (const { setting, number, ops } of SETTINGS) {
+    const ideal = idealOperations(ops, latticeFor(number, setting), 0.01);
+    ideal.forEach((op, k) => assert.deepEqual(op.translation, ops[k].translation, `${setting} #${k}`));
+  }
+});
+
+test('operations that are no exact group up to a common origin are left as they are', () => {
+  const ops = tableGroup(62);
+  const lattice = latticeFor(62);
+  // One operation off on its own by 0.05 of a cell edge (0.3 Å): no common origin explains it.
+  const odd = ops.map((op, k) => (k === 3 ? { ...op, translation: op.translation.map((v, i) => (i === 0 ? v + 0.05 : v)) } : op));
+  assert.equal(idealOperations(odd, lattice, 0.01), odd);
+  // A rotation that is no integer matrix.
+  const bent = [...ops, { rotation: [0.5, 0, 0, 0, 1, 0, 0, 0, 1], translation: [0, 0, 0] }];
+  assert.equal(idealOperations(bent, lattice, 0.01), bent);
+  // No tolerance or no lattice: nothing to read "a little off" by.
+  assert.equal(idealOperations(ops, null, 0.01), ops);
+  assert.equal(idealOperations(ops, lattice, 0), ops);
+});
+
+// --- an origin that really is elsewhere ------------------------------------------
+
+test('an origin moved on purpose stays where it is; the elements are exact relative to each other', () => {
+  const ops = ['x,y,z', '-x,-y,z', '-y,x,z', 'y,-x,z', 'x,-y,z', '-x,y,z', '-y,-x,z', 'y,x,z'].map(parseXyz);
+  const lattice = cell(5, 5, 6, 90, 90, 90);
+  const options = { lattice, tolerance: 0.01 };
+  // 0.137 is no fraction of the cell within 0.01 Å (5/36 is 0.0095 Å away on a finer grid than the cell's).
+  const exact = symmetryElementsInCell(moved(ops, [0.137, 0.2113, 0]), options);
+  const noisy = symmetryElementsInCell(moved(ops, [0.137 + 3e-5, 0.2113 - 2e-5, 0]), options);
+  assert.deepEqual(symbols(noisy), symbols(exact));
+  const texts = noisy.map((e) => e.text);
+  assert.ok(texts.includes('4 ∥ [001] at x=0.137, y=0.2113'), texts.join(' | '));
+  // The 4-fold and the 2-fold it contains on one line, each mirror through it.
+  for (const e of noisy) assert.doesNotMatch(e.text, /\d\/\d/, e.text);
+  const fourfold = noisy.find((e) => e.symbol === '4');
+  for (const e of noisy.filter((x) => x.family === 'planes' && x.plane.h[2] === 0)) {
+    const d = e.plane.h[0] * fourfold.point[0] + e.plane.h[1] * fourfold.point[1] - e.plane.d;
+    assert.ok(Math.abs(d - Math.round(d * 2) / 2) < 1e-12, `${e.text} vs ${fourfold.text}`);
+  }
+  // Along the polar axis the origin is anything: P4mm moved by z = 0.137 is P4mm.
+  assert.deepEqual(symmetryElementsInCell(moved(ops, [-2e-4, 1e-4, 0.137]), options), symmetryElementsInCell(ops, options));
+});
+
+test('an origin moved along x only keeps y exact: the mirrors at y = 0 are on both faces', () => {
+  const ops = ['x,y,z', '-x,-y,z', '-y,x,z', 'y,-x,z', 'x,-y,z', '-x,y,z', '-y,-x,z', 'y,x,z'].map(parseXyz);
+  const lattice = cell(5, 5, 6, 90, 90, 90);
+  const els = symmetryElementsInCell(moved(ops, [0.137, 2e-4, 0]), { lattice, tolerance: 0.01 });
+  const loci = els.filter((e) => e.symbol === 'm' && e.direction.join() === '0,1,0').map((e) => e.locus).sort();
+  assert.deepEqual(loci, ['y=0', 'y=1', 'y=½']);
+  assert.ok(els.some((e) => e.text === '4 ∥ [001] at x=0.137, y=0'));
+});
+
+test('an origin moved obliquely keeps exact what is rational: R3m in rhombohedral axes, y - z', () => {
+  const g = SETTINGS.find((s) => s.setting === '160:R');
+  const lattice = latticeFor(160, '160:R');
+  const options = { ...cardOptions(160, lattice), tolerance: 0.01 };
+  const exact = symmetryElementsInCell(moved(g.ops, [0.137, 0, 0.25]), options);
+  const noisy = symmetryElementsInCell(moved(g.ops, [0.137 + 4e-5, 3e-5, 0.25 - 2e-5]), options);
+  const planes = (els) => els.filter((e) => e.family === 'planes' && e.direction.join() === '0,1,-1').map((e) => e.text).sort();
+  assert.deepEqual(planes(noisy), planes(exact));
+  assert.ok(planes(noisy).some((t) => /y-z=¼/.test(t)), planes(noisy).join(' | '));
+});
+
+test('a supercell: the pure translations set the grid (fifths of a 5×1×1 cell)', () => {
+  const ops = [];
+  for (let k = 0; k < 5; k += 1) {
+    ops.push({ rotation: I, translation: [k / 5, 0, 0] }, { rotation: I.map((v) => -v), translation: [k / 5, 0, 0] });
+  }
+  const lattice = cell(25, 5, 6, 90, 90, 90);
+  const exact = symmetryElementsInCell(ops, { lattice, tolerance: 0.01 });
+  assert.equal(exact.filter((e) => e.symbol === '-1').length, 11 * 3 * 3);
+  const noisy = symmetryElementsInCell(moved(ops, [-1.5e-4, 3e-4, -2e-4]), { lattice, tolerance: 0.01 });
+  assert.deepEqual(noisy, exact);
+  assert.ok(exact.some((e) => e.text === '-1 at (0.1, 0, 0)'));
+});
+
+test('formatFraction: a coordinate a hair from 3/22 is no 3/22; a supercell\'s ninths still are', () => {
+  assert.equal(formatFraction(3 / 22 - 3e-6), '0.1364');
+  assert.equal(formatFraction(1 / 9 + 1e-13), '1/9');
+  assert.equal(formatFraction(1 / 3 + 5e-5), '⅓');
+});
+
+// --- moyo on structures that are a little off ---------------------------------------
+
+/** Two general sites of group `number`, in its reference setting. */
+function generated(number) {
+  const ops = tableGroup(number);
+  const pos = [];
+  const num = [];
+  const mod1 = (v) => v - Math.floor(v);
+  for (const [Z, x] of [[14, [0.1371, 0.3513, 0.4127]], [8, [0.3319, 0.0823, 0.2291]]]) {
+    for (const { rotation: W, translation: w } of ops) {
+      const p = [0, 1, 2].map((i) => mod1(W[3 * i] * x[0] + W[3 * i + 1] * x[1] + W[3 * i + 2] * x[2] + w[i]));
+      if (!pos.some((q, k) => num[k] === Z && q.every((v, i) => Math.abs(mod1(v - p[i] + 0.5) - 0.5) < 1e-6))) {
+        pos.push(p);
+        num.push(Z);
+      }
+    }
+  }
+  return { L: latticeFor(number), pos, num };
+}
+const toCartesian = (L, f) => [0, 1, 2].map((k) => f[0] * L[0][k] + f[1] * L[1][k] + f[2] * L[2][k]);
+function toFractional(L, x) {
+  const m = L.flat();
+  const det = m[0] * (m[4] * m[8] - m[5] * m[7]) - m[1] * (m[3] * m[8] - m[5] * m[6]) + m[2] * (m[3] * m[7] - m[4] * m[6]);
+  const inv = [(m[4] * m[8] - m[5] * m[7]) / det, (m[2] * m[7] - m[1] * m[8]) / det, (m[1] * m[5] - m[2] * m[4]) / det,
+    (m[5] * m[6] - m[3] * m[8]) / det, (m[0] * m[8] - m[2] * m[6]) / det, (m[2] * m[3] - m[0] * m[5]) / det,
+    (m[3] * m[7] - m[4] * m[6]) / det, (m[1] * m[6] - m[0] * m[7]) / det, (m[0] * m[4] - m[1] * m[3]) / det];
+  return [0, 1, 2].map((k) => x[0] * inv[k] + x[1] * inv[3 + k] + x[2] * inv[6 + k]);
+}
+/** Every atom moved by up to `amplitude` Å. */
+function noisy(s, amplitude, seed) {
+  const rand = rng(seed);
+  return { ...s, pos: s.pos.map((p) => toFractional(s.L, toCartesian(s.L, p).map((v) => v + (rand() - 0.5) * 2 * amplitude / Math.sqrt(3)))) };
+}
+/** Cell and Cartesian coordinates written to four decimals, as an xyz file would. */
+function fourDecimals(s) {
+  const r = (v) => Math.round(v * 1e4) / 1e4;
+  const L = s.L.map((row) => row.map(r));
+  return { L, num: s.num, pos: s.pos.map((p) => toFractional(L, toCartesian(s.L, p).map(r))) };
+}
+function elementsOf(s, number, tolerance = 0.01) {
+  const ds = moyo.analyze_cell(JSON.stringify({ positions: s.pos, lattice: { basis: s.L.flat() }, numbers: s.num }), tolerance, 'Standard');
+  assert.equal(ds.number, number);
+  return symmetryElementsInCell(rowMajorOperations(ds.operations), cardOptions(number, s.L, tolerance));
+}
+
+test('moyo on relaxed and rounded structures: the exact structure\'s elements, every copy on both faces', () => {
+  for (const number of [62, 136, 141, 167, 194, 227]) {
+    const s = generated(number);
+    const exact = elementsOf(s, number);
+    const listing = (els) => groupByLatticeTranslation(els).map((c) => c.representative.text).sort();
+    for (const [what, cellOf] of [['1e-3 Å noise', noisy(s, 1e-3, number)], ['3e-3 Å noise', noisy(s, 3e-3, number + 1)], ['four decimals', fourDecimals(s)]]) {
+      const els = elementsOf(cellOf, number);
+      assert.deepEqual(symbols(els), symbols(exact), `${number}, ${what}`);
+      assert.deepEqual(els.map((e) => e.text).sort(), exact.map((e) => e.text).sort(), `${number}, ${what}`);
+      assert.deepEqual(listing(els), listing(exact), `${number}, ${what}`);
+      for (const e of els) for (const op of e.operations) assert.doesNotMatch(op, MALFORMED, `${number}, ${what}: ${e.text}: ${op}`);
+    }
+  }
+});
