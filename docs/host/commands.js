@@ -18,6 +18,7 @@ import { findVoidCentres } from '../render/voidSearch.js';
 import { clickControl, getControl, listWindows, readWindow, searchControls, setControl } from './controls.js';
 import { apply, exportStructure, find, getBonding, resolveTargets, savedUserSelections, selectionOrigin, userPick, userSelection } from './query.js';
 import * as tools from './structureTools.js';
+import { EOS_FORMS, DEFAULT_EOS_FORM, eosForm } from '../eos/eosMath.js';
 
 export const PIPELINE_IDS = new Set(['depthpeel', 'wboit', 'forward', 'raytrace', 'pathtrace', 'split-atoms', 'sorted-atoms']);
 
@@ -821,11 +822,15 @@ export function eosReliability(scan, ev) {
 export function eosFitSummary({ evResult, pvResult }) {
   const named = (r, keys) => (r ? {
     ...Object.fromEntries(keys.map((k, i) => [k, round(r.params[i])])),
+    // B0' held by the form (2nd-order Birch–Murnaghan: 4), not fitted.
+    ...(r.fixed?.at(-1) ? { B0PrimeFixed: true } : {}),
     ...(r.failed ? { failed: r.failed } : {}),
     rms: r.fitStats ? round(r.fitStats.rms) : null,
   } : null);
+  const formId = evResult?.form ?? pvResult?.form ?? DEFAULT_EOS_FORM;
   return {
-    form: 'Birch–Murnaghan (3rd order)',
+    form: eosForm(formId).label,
+    eos: EOS_FORMS[formId] ? formId : DEFAULT_EOS_FORM,
     energyVolume: named(evResult, ['E0', 'V0', 'B0GPa', 'B0Prime']),
     pressureVolume: named(pvResult, ['V0', 'B0GPa', 'B0Prime']),
   };
@@ -1322,6 +1327,9 @@ export const COMMAND_HANDLERS = Object.freeze({
     if (!byVolume && !(isFiniteNumber(pMinGPa) && isFiniteNumber(pMaxGPa) && pMinGPa < pMaxGPa)) {
       throw commandError('INVALID_ARGS', 'run_eos needs pMinGPa < pMaxGPa, or volumeRangePct');
     }
+    if (input.eos !== undefined && !Object.hasOwn(EOS_FORMS, input.eos)) {
+      throw commandError('INVALID_ARGS', `run_eos.eos must be one of ${Object.keys(EOS_FORMS).join(', ')}`);
+    }
     const waitS = waitSeconds(input, 'run_eos');
     const symmetryAsked = symmetryRequest(input, 'run_eos');
     // Every scan point relaxes the atoms through the relaxer, which keeps a locked structure's group.
@@ -1331,6 +1339,7 @@ export const COMMAND_HANDLERS = Object.freeze({
       const { scan, fit, potential } = await computeEOS({
         nPoints, pMinGPa, pMaxGPa, fmaxTol: input.fmax ?? 0.01, maxSteps: input.maxSteps ?? 200,
         ...(byVolume ? { volumeRangePct: input.volumeRangePct } : {}),
+        ...(input.eos !== undefined ? { form: input.eos } : {}),
       }, {
         onProgress: (text) => { job.progress = { text }; },
         shouldStop: () => job.cancelled,

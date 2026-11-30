@@ -17,7 +17,9 @@
 // Whenever the dataset's points are frames, a click on a plotted point shows
 // that frame, and the frame on screen is ringed in both plots.
 
-import { CONVERSION_FACTORS, detectColumns, parseReferenceData, formatParam } from '../eos/eosMath.js';
+import {
+  CONVERSION_FACTORS, detectColumns, parseReferenceData, formatParam, EOS_FORMS, DEFAULT_EOS_FORM, eosForm,
+} from '../eos/eosMath.js';
 import { fitEOS, fitReferencePV } from '../eos/eosFit.js';
 import { plotEV, plotPV, clearPlot, onEOSPointClick } from '../eos/eosPlots.js';
 import { runEOSScan } from '../eos/eosCompute.js';
@@ -73,6 +75,10 @@ const state = {
 // each checked row is its point.
 let structSourceChoice = 'auto';
 let structFrameChoice = 'last';
+
+/** The equation of state every fit uses (an EOS_FORMS id): the window's
+ *  "Equation of state" select, or run_eos's `eos` (setEOSForm). */
+let eosFormChoice = DEFAULT_EOS_FORM;
 
 /** Only the newest fit may show its result (fast unit switches, a followed
  *  source changing while SciPy runs). */
@@ -183,6 +189,9 @@ async function redraw(plotId) {
   // redraw can observe the result after its volumes are gone; cancel it.
   if (!state.volumes?.length) return;
   const pointCtx = {
+    // The form the shown fit was made in (a switch refits; until then the
+    // curves stay those of the fit on screen).
+    form: state.pvResult?.form ?? state.evResult?.form ?? eosFormChoice,
     labels: state.frameLabels?.length === state.volumes.length ? state.frameLabels : null,
     currentIndex: state.framePoints?.length === state.volumes.length ? shownPointIndex() : null,
   };
@@ -214,11 +223,14 @@ function updateResultsUI(container) {
   if (!pvResult && !evResult) return;
 
   const q = (sel) => container.querySelector(sel);
+  // A parameter the form holds (K0' = 4 in BM2) is no fit result: say so.
+  const param = (r, i) => (r.fixed?.[i] ? `${r.params[i]} (fixed)` : formatParam(r.params[i], r.errors?.[i]));
   container.querySelector('.eos-pv-results').hidden = !pvResult;
   if (pvResult) {
+    q('#eos-pv-title').textContent = `P-V Fit (${eosForm(pvResult.form).label})`;
     q('#eos-pv-V0').textContent = `${formatParam(pvResult.params[0], pvResult.errors?.[0])} Å³`;
     q('#eos-pv-K0').textContent = `${formatParam(pvResult.params[1], pvResult.errors?.[1])} GPa`;
-    q('#eos-pv-K0Prime').textContent = formatParam(pvResult.params[2], pvResult.errors?.[2]);
+    q('#eos-pv-K0Prime').textContent = param(pvResult, 2);
     q('#eos-pv-rms').textContent = formatStat(pvResult.fitStats.rms, 'GPa');
     q('#eos-pv-maxres').textContent = formatStat(pvResult.fitStats.maxRes, 'GPa');
     q('#eos-pv-points').textContent = String(pvResult.fitStats.nPoints);
@@ -226,10 +238,11 @@ function updateResultsUI(container) {
 
   container.querySelector('.eos-ev-results').hidden = !evResult;
   if (evResult) {
+    q('#eos-ev-title').textContent = `E-V Fit (${eosForm(evResult.form).label})`;
     q('#eos-ev-E0').textContent = `${formatParam(evResult.params[0], evResult.errors?.[0])} eV`;
     q('#eos-ev-V0').textContent = `${formatParam(evResult.params[1], evResult.errors?.[1])} Å³`;
     q('#eos-ev-K0').textContent = `${formatParam(evResult.params[2], evResult.errors?.[2])} GPa`;
-    q('#eos-ev-K0Prime').textContent = formatParam(evResult.params[3], evResult.errors?.[3]);
+    q('#eos-ev-K0Prime').textContent = param(evResult, 3);
     q('#eos-ev-rms').textContent = formatStat(evResult.fitStats.rms, 'eV');
     q('#eos-ev-maxres').textContent = formatStat(evResult.fitStats.maxRes, 'eV');
     q('#eos-ev-points').textContent = String(evResult.fitStats.nPoints);
@@ -288,7 +301,7 @@ async function fitAndDisplay(container, { openPlots = true } = {}) {
 
     setStatus(container, 'Fitting with SciPy…');
     const { pvResult, evResult } = await fitEOS(si.volumes, si.energies, si.pressures,
-      (text) => setPyodideStatus(container, text));
+      (text) => setPyodideStatus(container, text), { form: eosFormChoice });
     if (generation !== fitGeneration) return null; // a newer dataset is being fitted
     setPyodideStatus(container, 'Fit engine: SciPy');
     // A fit that could not run shows nothing; one that did not converge shows
@@ -485,26 +498,68 @@ export async function ingestComputedScan(scan, { potential = general.atomisticPo
   return fitAndDisplay(container);
 }
 
+/** The equation of state fits use now (an EOS_FORMS id). */
+export function getEOSForm() {
+  return eosFormChoice;
+}
+
+/** Make `id` the form fits use and show it in the select; true when it
+ *  changed. Refits nothing. */
+function pickForm(id) {
+  if (!EOS_FORMS[id]) throw new Error(`Unknown equation of state "${id}" (one of ${Object.keys(EOS_FORMS).join(', ')}).`);
+  const changed = id !== eosFormChoice;
+  eosFormChoice = id;
+  const sel = /** @type {HTMLSelectElement|null} */ (document.getElementById(PANEL_BODY_ID)?.querySelector('#eosForm'));
+  if (sel) sel.value = id;
+  return changed;
+}
+
+/**
+ * Pick the equation of state (an EOS_FORMS id), as the window's select does,
+ * and refit what is shown in it: the dataset (keeping the plots window as
+ * the user left it) and the reference data. Resolves when the refits are
+ * done.
+ * @param {string} id
+ */
+export async function setEOSForm(id) {
+  const changed = pickForm(id);
+  const body = builtBody();
+  if (!changed || !body) return;
+  const refits = [];
+  if (state.originalColumnData) refits.push(fitAndDisplay(body, { openPlots: false }));
+  if (state.referenceRawParsed) refits.push(refitReference(body, { quiet: true }));
+  await Promise.all(refits);
+}
+
 /**
  * Compute an EOS scan of the selected structure with the active potential
  * and fit it in this window, as a loaded file would be: the Compute button
  * and the host's run_eos job both call this. Scan options as runEOSScan's
- * (by pressure, or by volume with volumeRangePct). Resolves to
- * { scan, fit, label, potential }; fit is null with fewer than 3 points.
+ * (by pressure, or by volume with volumeRangePct), plus `form` (an
+ * EOS_FORMS id, picked in the window as its select does; default: the
+ * window's). Resolves to { scan, fit, label, potential }; fit is null with
+ * fewer than 3 points.
  * @param {any} options
  * @param {{ onProgress?: (text: string) => void, shouldStop?: () => boolean }} [hooks]
  */
 export async function computeEOS(options, { onProgress = (_text) => {}, shouldStop = () => false } = {}) {
+  const { form, ...scanOptions } = options ?? {};
+  if (form !== undefined && !EOS_FORMS[form]) throw new Error(`Unknown equation of state "${form}".`);
   if (!fileBrowser.selectedStructure) throw new Error('no structure loaded.');
   const base = snapshotCurrentStructure();
   onProgress('Preparing calculator…');
   const { runner, potential } = await ensureActiveCalculator(onProgress);
   // The model as it is now: the label is read again for the result line.
   const label = potentialLabel(potential);
-  const scan = await runEOSScan(runner, base, { ...options, onProgress, shouldStop });
+  const scan = await runEOSScan(runner, base, { ...scanOptions, onProgress, shouldStop });
   if (scan.volumes.length < 3) return { scan, fit: null, label, potential };
   // The window's body exists while it is folded, but its content is built on first open.
   if (!getPanel('eos')?.built) openPanel('eos');
+  // Picked as the scan's data arrive (their fit is in this form); only the
+  // reference data, if any, need a refit of their own.
+  if (form !== undefined && pickForm(form) && state.referenceRawParsed && builtBody()) {
+    refitReference(builtBody(), { quiet: true }).catch((error) => console.error(error));
+  }
   const fit = await ingestComputedScan(scan, { potential, label });
   return { scan, fit, label, potential };
 }
@@ -816,11 +871,13 @@ function rescaleReference() {
 
 /** Re-fit the reference P-V curve against the current (rescaled) reference
  *  data and redraw. */
-async function refitReference(container) {
+/** `quiet` (a form switch refitting it): leave the plots window and the
+ *  status line to the main refit. */
+async function refitReference(container, { quiet = false } = {}) {
   if (!state.referenceRawParsed) return;
   // Reference curves render into the P-V plot, which only exists once a
   // primary fit produced something to show.
-  if (state.pvResult || state.evResult) ensurePlotsWindowOpen();
+  if (!quiet && (state.pvResult || state.evResult)) ensurePlotsWindowOpen();
   rescaleReference();
   // Move the scatter points immediately (doesn't need a re-fit); the fitted
   // reference curve below catches up once SciPy responds.
@@ -828,9 +885,9 @@ async function refitReference(container) {
   try {
     setPyodideStatus(container, 'Fitting reference…');
     state.referenceFit = await fitReferencePV(state.referenceRaw.volumes, state.referenceRaw.pressures,
-      (text) => setPyodideStatus(container, text));
+      (text) => setPyodideStatus(container, text), { form: eosFormChoice });
     await redraw('pv-plot');
-    setStatus(container, 'Reference data loaded.');
+    if (!quiet) setStatus(container, 'Reference data loaded.');
   } catch (error) {
     setStatus(container, `Error loading reference: ${error.message}`);
     console.error(error);
@@ -1001,6 +1058,15 @@ export function addEOSPanel(target = 'cvPanelBody-eos') {
       </div>
     </details>
 
+    <div class="control-group eos-form-group">
+      <div class="eos-unit-row" title="The equation of state fitted to every dataset: Birch–Murnaghan 3rd order (V₀, K₀, K₀′), 2nd order (K₀′ held at 4) or Vinet. A switch refits the data shown.">
+        <label for="eosForm">Equation of state</label>
+        <select id="eosForm">
+          ${Object.entries(EOS_FORMS).map(([id, f]) => `<option value="${id}">${f.label}</option>`).join('')}
+        </select>
+      </div>
+    </div>
+
     <div class="control-group eos-status-group">
       <div class="eos-column-info"></div>
       <div class="eos-pyodide-status">Fit engine: SciPy (loads on first fit)</div>
@@ -1012,7 +1078,7 @@ export function addEOSPanel(target = 'cvPanelBody-eos') {
 
     <div class="eos-results control-group" hidden>
       <div class="eos-pv-results">
-        <h4>P-V Fit (Birch-Murnaghan)</h4>
+        <h4 id="eos-pv-title">P-V Fit</h4>
         <table class="result-table eos-result-table">
           <tr><th>Parameter</th><th>Value</th></tr>
           <tr><td>V₀</td><td class="eos-copy-value" title="Click to copy" id="eos-pv-V0"></td></tr>
@@ -1027,7 +1093,7 @@ export function addEOSPanel(target = 'cvPanelBody-eos') {
       </div>
 
       <div class="eos-ev-results">
-        <h4>E-V Fit (Birch-Murnaghan)</h4>
+        <h4 id="eos-ev-title">E-V Fit</h4>
         <table class="result-table eos-result-table">
           <tr><th>Parameter</th><th>Value</th></tr>
           <tr><td>E₀</td><td class="eos-copy-value" title="Click to copy" id="eos-ev-E0"></td></tr>
@@ -1066,6 +1132,15 @@ export function addEOSPanel(target = 'cvPanelBody-eos') {
     (file) => handlePrimaryFile(container, file),
   );
   container.querySelector('#eosResetFitBtn').addEventListener('click', () => resetFit(container));
+
+  const formSel = /** @type {HTMLSelectElement} */ (container.querySelector('#eosForm'));
+  formSel.value = eosFormChoice;
+  formSel.addEventListener('change', () => {
+    setEOSForm(formSel.value).catch((error) => {
+      setStatus(container, `Error: ${error.message}`);
+      console.error(error);
+    });
+  });
 
   const structSourceSel = /** @type {HTMLSelectElement} */ (container.querySelector('#eosStructSource'));
   const structFrameSel = /** @type {HTMLSelectElement} */ (container.querySelector('#eosStructFrame'));

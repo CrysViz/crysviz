@@ -3,7 +3,7 @@
 // Layout here assumes the charts are stacked vertically in a narrow column
 // (the EOS window's .cv-plot-stack, see docs/ui/EOSPanel.js), not side by side.
 
-import { birchMurnaghanPressure, birchMurnaghanEnergy } from './eosMath.js';
+import { eosForm } from './eosMath.js';
 import { loadPlotly } from '../utils/plotlyLoader.js';
 import { downloadBlob } from '../ui/SavePanel.js';
 
@@ -186,20 +186,29 @@ function shownRing(plotId, xs, ys, currentIndex, size, axes = {}) {
   };
 }
 
+/** The parameter box of a fit: V0, K0, K0' (marked when the form holds it
+ *  fixed), and the form's short name. */
+function paramText(form, V0, K0, K0Prime, prefix = '') {
+  const k0p = form.fixedK0Prime === null ? K0Prime.toFixed(2) : `${form.fixedK0Prime} (fixed)`;
+  return `${prefix}${form.short}<br>V₀ = ${V0.toFixed(2)} Å³<br>K₀ = ${K0.toFixed(2)} GPa<br>K₀′ = ${k0p}`;
+}
+
 /** ctx: { volumes, energies, evParams: [E0,V0,K0,K0Prime],
+ *         form?: EOS_FORMS id (default Birch–Murnaghan 3rd order),
  *         labels?: string[] (hover text per point),
  *         currentIndex?: number | null (point shown in the viewer, ringed) } */
 export async function plotEV(plotId, ctx, isExpanded = false) {
   const { volumes, energies, evParams } = ctx;
+  const form = eosForm(ctx.form);
   const vMin = Math.min(...volumes);
   const vMax = Math.max(...volumes);
-  const { xs, ys } = fitCurve(vMin, vMax, (V) => birchMurnaghanEnergy(V, ...evParams));
+  const { xs, ys } = fitCurve(vMin, vMax, (V) => form.energy(V, ...evParams));
 
   const layout = baseLayout(plotId, 'Volume (Å³)', 'Energy (eV)', isExpanded);
   const [, V0, K0, K0Prime] = evParams;
   const sizes = fontSizes(isExpanded);
   layout.annotations = [{
-    text: `V₀ = ${V0.toFixed(2)} Å³<br>K₀ = ${K0.toFixed(2)} GPa<br>K₀′ = ${K0Prime.toFixed(2)}`,
+    text: paramText(form, V0, K0, K0Prime),
     xref: 'paper', yref: 'paper', x: 0.5, y: 0.98, xanchor: 'center', yanchor: 'top',
     showarrow: false, bgcolor: layout.legend.bgcolor, bordercolor: layout.legend.bordercolor,
     borderwidth: 1, font: { color: layout.font.color, size: sizes.annotation },
@@ -223,7 +232,7 @@ export async function plotEV(plotId, ctx, isExpanded = false) {
  *   referenceData: {volumes,pressures,errors} | null,
  *   referenceFit: {params:[V0,K0,K0Prime]} | null,
  *   showErrorPlots: boolean,
- *   labels?: string[], currentIndex?: number | null (as plotEV's),
+ *   form?, labels?: string[], currentIndex?: number | null (as plotEV's),
  * }
  * A dataset without pressures (frames with no stress) has pressures and
  * pvParams null: the card then shows the pressure the E-V fit implies, and
@@ -231,6 +240,8 @@ export async function plotEV(plotId, ctx, isExpanded = false) {
  */
 export async function plotPV(plotId, ctx, isExpanded = false) {
   const { volumes, evParams, referenceData, referenceFit, showErrorPlots } = ctx;
+  const form = eosForm(ctx.form);
+  const pAt = (V, V0, K0, K0Prime) => form.pressure(V, V0, K0, K0Prime);
   const pvParams = Array.isArray(ctx.pvParams) && ctx.pvParams.length === 3 ? ctx.pvParams : null;
   const pressures = Array.isArray(ctx.pressures) && ctx.pressures.length === volumes.length ? ctx.pressures : null;
   const vMin = Math.min(...volumes);
@@ -242,8 +253,8 @@ export async function plotPV(plotId, ctx, isExpanded = false) {
   const sizes = fontSizes(isExpanded);
   const mScale = markerScale(isExpanded);
 
-  const pv = pvParams ? fitCurve(vMin, vMax, (V) => birchMurnaghanPressure(V, ...pvParams)) : null;
-  const ev = hasEvCurve ? fitCurve(vMin, vMax, (V) => birchMurnaghanPressure(V, evParams[1], evParams[2], evParams[3])) : null;
+  const pv = pvParams ? fitCurve(vMin, vMax, (V) => pAt(V, ...pvParams)) : null;
+  const ev = hasEvCurve ? fitCurve(vMin, vMax, (V) => pAt(V, evParams[1], evParams[2], evParams[3])) : null;
 
   const isLight = getPlotTheme(plotId) === 'light';
   const fontColor = isLight ? '#121212' : '#e0e0e0';
@@ -334,7 +345,7 @@ export async function plotPV(plotId, ctx, isExpanded = false) {
   const [annoV0, annoK0, annoK0Prime] = pvParams ?? evParams.slice(1);
   const mainAnnoX = (mainXDomain[0] + mainXDomain[1]) / 2;
   layout.annotations = [{
-    text: `${pvParams ? '' : 'from E-V<br>'}V₀ = ${annoV0.toFixed(2)} Å³<br>K₀ = ${annoK0.toFixed(2)} GPa<br>K₀′ = ${annoK0Prime.toFixed(2)}`,
+    text: paramText(form, annoV0, annoK0, annoK0Prime, pvParams ? '' : 'from E-V · '),
     xref: 'paper', yref: 'paper', x: mainAnnoX, y: domains.main[1], xanchor: 'center', yanchor: 'top',
     showarrow: false, bgcolor: layout.legend.bgcolor, bordercolor: '#666666', borderwidth: 1,
     font: { color: fontColor, size: sizes.annotation },
@@ -344,8 +355,8 @@ export async function plotPV(plotId, ctx, isExpanded = false) {
 
   if (showPDiff) {
     const diff = fitCurve(vMin, vMax, (V) => {
-      const pPv = birchMurnaghanPressure(V, ...pvParams);
-      const pEv = birchMurnaghanPressure(V, evParams[1], evParams[2], evParams[3]);
+      const pPv = pAt(V, ...pvParams);
+      const pEv = pAt(V, evParams[1], evParams[2], evParams[3]);
       return pEv - pPv;
     });
     layout.xaxis2 = {
@@ -370,7 +381,7 @@ export async function plotPV(plotId, ctx, isExpanded = false) {
     for (let i = 0; i <= nFine; i++) {
       const V = vFineMin + (i / nFine) * (vFineMax - vFineMin);
       fineV.push(V);
-      fineP.push(birchMurnaghanPressure(V, V0ev, K0ev, K0Primeev));
+      fineP.push(pAt(V, V0ev, K0ev, K0Primeev));
     }
     const closestV = (targetP) => {
       let bestIdx = 0, bestDiff = Infinity;
@@ -439,7 +450,9 @@ export async function plotPV(plotId, ctx, isExpanded = false) {
       xaxis: 'x', yaxis: 'y',
     });
     if (referenceFit) {
-      const refCurve = fitCurve(vMin, vMax, (V) => birchMurnaghanPressure(V, ...referenceFit.params));
+      // In the reference fit's own form (it is refitted after a form switch).
+      const refForm = eosForm(referenceFit.form ?? ctx.form);
+      const refCurve = fitCurve(vMin, vMax, (V) => refForm.pressure(V, ...referenceFit.params));
       data.push({
         x: refCurve.xs, y: refCurve.ys, mode: 'lines', type: 'scatter', name: 'Reference Fit',
         line: { color: COLORS.REFERENCE, width: 2, dash: 'dash' }, xaxis: 'x', yaxis: 'y',

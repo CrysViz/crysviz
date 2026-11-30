@@ -52,6 +52,10 @@
   flex-basis: 88px;
 }
 
+.eos-form-group .eos-unit-row label {
+  flex-basis: 120px;
+}
+
 .eos-unit-row select:disabled {
   opacity: 0.5;
   cursor: not-allowed;

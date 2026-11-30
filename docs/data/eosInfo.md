@@ -1,7 +1,7 @@
 # EOS Fitting
 
-Fits a third-order Birch–Murnaghan equation of state to a series of structures — typically the
-same cell at several volumes or pressures, relaxed. The data come from one of three places: the
+Fits an equation of state — Birch–Murnaghan of third or second order, or Vinet — to a series of
+structures, typically the same cell at several volumes or pressures, relaxed. The data come from one of three places: the
 structures you have loaded, a scan computed with a potential, or a P/E/V data file. The fit plots
 open in a separate EOS Fit window in the wide dock on the right of the 3D scene; like any window,
 they can be dragged out to float or into the left bar.
@@ -30,6 +30,17 @@ pressure that fit implies. A ticked structure with neither an energy nor a stres
 POSCAR) is left out and named. Energies and volumes are per cell, so every point must be the
 same cell: structures with different numbers of atoms (a primitive and a conventional cell) are
 not fitted, and the window lists which have how many atoms.
+
+## Equation of state
+
+**Equation of state** picks the form every fit uses (the E–V fit, the P–V fit and the reference
+fit); switching it refits the data on show.
+
+- *Birch–Murnaghan (3rd order)* — the default; fits E₀, V₀, K₀ and K₀′.
+- *Birch–Murnaghan (2nd order)* — K₀′ held at 4: fits E₀, V₀ and K₀ only; the tables and plots
+  show K₀′ as "4 (fixed)". For few points or a narrow volume range, where K₀′ is poorly
+  determined.
+- *Vinet* — fits E₀, V₀, K₀ and K₀′; often the better form under strong compression.
 
 ## From a data file
 

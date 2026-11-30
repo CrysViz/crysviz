@@ -271,6 +271,7 @@ export const CONTROL_INDEX = [
   {"panel":"eos","label":"Drop reference file (P V error), or click to select","kind":"button","id":"eosRefDropZone"},
   {"panel":"eos","label":"Divide reference volume by","kind":"input","id":"eosRefVolumeDivisor"},
   {"panel":"eos","label":"Reset","kind":"button","id":"eosRefResetBtn"},
+  {"panel":"eos","label":"Equation of state","kind":"select","id":"eosForm"},
   {"panel":"eos","label":"Reset fit","kind":"button","id":"eosResetFitBtn"},
   {"panel":"eosPlots","label":"Toggle light/dark","section":"E vs V","kind":"button"},
   {"panel":"eosPlots","label":"Export PNG","section":"E vs V","kind":"button"},

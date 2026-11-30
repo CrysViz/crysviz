@@ -1,4 +1,5 @@
-// Birch-Murnaghan equation-of-state math: unit conversion, curve equations,
+// Equation-of-state math: unit conversion, the curve equations of every form
+// the EOS window fits (Birch–Murnaghan 3rd and 2nd order, Vinet — EOS_FORMS),
 // and the column/format sniffing shared by the EOS panel and its fit/plot
 // helpers. No DOM access and no fitting here — see eosFit.js for that.
 
@@ -8,7 +9,7 @@ export const CONVERSION_FACTORS = {
   energy: { 'eV': 1, 'Ry': 13.605693, 'Hartree': 27.211386246 },
 };
 
-// Birch-Murnaghan pressure-volume constant (Å³·GPa -> eV).
+// Pressure-volume constant (Å³·GPa -> eV).
 export const A3_GPA_TO_EV = 0.006241509;
 
 export function birchMurnaghanEnergy(V, E0, V0, K0, K0Prime) {
@@ -26,6 +27,51 @@ export function birchMurnaghanPressure(V, V0, K0, K0Prime) {
   const r23 = Math.pow(ratio, 2 / 3);
   const term3 = 1 + (3 / 4) * (K0Prime - 4) * (r23 - 1);
   return (3 * K0 / 2) * (r73 - r53) * term3;
+}
+
+/** Vinet (universal) EOS, PRB 35, 1945 (1987); energy as in ASE (PRB 70,
+ *  224107). x = (V/V0)^(1/3). Singular at K0' = 1. */
+export function vinetEnergy(V, E0, V0, K0, K0Prime) {
+  const x = Math.cbrt(V / V0);
+  const eta = 1.5 * (K0Prime - 1);
+  return E0 + (2 * K0 * V0 / (K0Prime - 1) ** 2) * A3_GPA_TO_EV
+    * (2 - (5 + 3 * K0Prime * (x - 1) - 3 * x) * Math.exp(-eta * (x - 1)));
+}
+
+export function vinetPressure(V, V0, K0, K0Prime) {
+  const x = Math.cbrt(V / V0);
+  return 3 * K0 * ((1 - x) / (x * x)) * Math.exp(1.5 * (K0Prime - 1) * (1 - x));
+}
+
+/**
+ * The equations of state the EOS window fits, by id. Every form takes the
+ * same parameters — E(V; E0, V0, K0, K0'), P(V; V0, K0, K0') with K0 in
+ * GPa — so fits, plots and tables handle them alike; the second-order
+ * Birch–Murnaghan form is the third-order one with K0' held at 4
+ * (`fixedK0Prime`: the fit does not vary it). eosFit.js implements the same
+ * forms in Python under the same ids.
+ */
+export const EOS_FORMS = Object.freeze({
+  bm3: {
+    label: 'Birch–Murnaghan (3rd order)', short: 'BM3', fixedK0Prime: null,
+    energy: birchMurnaghanEnergy, pressure: birchMurnaghanPressure,
+  },
+  bm2: {
+    label: 'Birch–Murnaghan (2nd order)', short: 'BM2', fixedK0Prime: 4,
+    energy: (V, E0, V0, K0) => birchMurnaghanEnergy(V, E0, V0, K0, 4),
+    pressure: (V, V0, K0) => birchMurnaghanPressure(V, V0, K0, 4),
+  },
+  vinet: {
+    label: 'Vinet', short: 'Vinet', fixedK0Prime: null,
+    energy: vinetEnergy, pressure: vinetPressure,
+  },
+});
+
+export const DEFAULT_EOS_FORM = 'bm3';
+
+/** The form with this id, or the default for an unknown one. */
+export function eosForm(id) {
+  return EOS_FORMS[id] ?? EOS_FORMS[DEFAULT_EOS_FORM];
 }
 
 /** Detect which whitespace-separated column holds P / E / V, by header name
@@ -136,7 +182,25 @@ const isErrHeader = (c) => c === 'e' || c.startsWith('err') || c.startsWith('sig
  *  Error/error, tolerant of units/decorations), falling back to the
  *  conventional P/V/error order for whichever isn't recognized. */
 export function parseReferenceData(lines) {
-  const firstTokens = lines[0].trim().split(/\s+/);
+  // Comment lines (# ! %) are not data; the last one before the data whose
+  // words are all names is the header ("# P V err"), its marker no column —
+  // as detectColumns reads a data file. A header can also be the first line
+  // without a marker ("P V err").
+  const isComment = (line) => /^\s*[#!%]/.test(line);
+  const words = (line) => line.trim().replace(/^[#!%]+\s*/, '').split(/\s+/).filter(Boolean);
+  const isNameRow = (tokens) => tokens.length > 1 && tokens.every((t) => !Number.isFinite(Number(t)));
+  let commentHeader = null;
+  const rows = [];
+  for (const line of lines) {
+    if (!line.trim()) continue;
+    if (isComment(line)) {
+      if (!rows.length && isNameRow(words(line))) commentHeader = words(line);
+      continue;
+    }
+    rows.push(line);
+  }
+  if (!rows.length) return { pressures: [], volumes: [], errors: [], hasHeaders: !!commentHeader };
+  const firstTokens = commentHeader ?? words(rows[0]);
   let pIndex = -1, vIndex = -1, errIndex = -1;
   firstTokens.forEach((tok, i) => {
     const c = headerWord(tok);
@@ -147,7 +211,7 @@ export function parseReferenceData(lines) {
   // A header row is recognized once we've matched at least P and V from it;
   // otherwise the first line is data, in the conventional P/V/error order.
   const hasHeaders = pIndex !== -1 && vIndex !== -1;
-  const dataStartIndex = hasHeaders ? 1 : 0;
+  const dataStartIndex = hasHeaders && !commentHeader ? 1 : 0;
   if (!hasHeaders) {
     pIndex = 0; vIndex = 1; errIndex = 2;
   } else {
@@ -159,8 +223,8 @@ export function parseReferenceData(lines) {
   const pressures = [];
   const volumes = [];
   const errors = [];
-  for (let i = dataStartIndex; i < lines.length; i++) {
-    const values = lines[i].trim().split(/\s+/).map(Number);
+  for (let i = dataStartIndex; i < rows.length; i++) {
+    const values = rows[i].trim().split(/\s+/).map(Number);
     if (values.length >= 3) {
       pressures.push(values[pIndex]);
       volumes.push(values[vIndex]);

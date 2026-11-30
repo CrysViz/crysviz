@@ -659,7 +659,7 @@
     {
       "name": "run_eos",
       "tier": "write",
-      "description": "Equation of state of the active structure with the Atomistic window's potential (or the one potential picks), fitted (3rd-order Birch–Murnaghan) and shown in the EOS Fitting window. Scan by volume (volumeRangePct: cell volumes over ±that %, cell fixed, atoms relaxed) or by pressure (pMinGPa..pMaxGPa, cell relaxed to each, the window's own mode). Relax first: the volume scan centres on the current cell. A job, as run_md. The result has every point (volumes Å³ per cell, energies eV, pressuresGPa) and the fit: E0 (eV), V0 (Å³ per cell), B0GPa, B0Prime from the E–V and P–V fits. The fit needs SciPy via Pyodide, fetched from the network on first use. The result starts with fitReliable and warnings: when fitReliable is false (points not converged, the minimum not bracketed, no zero pressure in the scan, V0 outside the scanned volumes, B0 or B0' unphysical), the fit numbers are not a result; tell the user why instead of reporting them.",
+      "description": "Equation of state of the active structure with the Atomistic window's potential (or the one potential picks), fitted (the equation of state eos picks: bm3, 3rd-order Birch–Murnaghan; bm2, 2nd order with B0' held at 4; vinet; default the EOS window's choice, bm3 unless the user changed it; the result's fit.eos names the one used) and shown in the EOS Fitting window. Scan by volume (volumeRangePct: cell volumes over ±that %, cell fixed, atoms relaxed) or by pressure (pMinGPa..pMaxGPa, cell relaxed to each, the window's own mode). Relax first: the volume scan centres on the current cell. A job, as run_md. The result has every point (volumes Å³ per cell, energies eV, pressuresGPa) and the fit: E0 (eV), V0 (Å³ per cell), B0GPa, B0Prime from the E–V and P–V fits. The fit needs SciPy via Pyodide, fetched from the network on first use. The result starts with fitReliable and warnings: when fitReliable is false (points not converged, the minimum not bracketed, no zero pressure in the scan, V0 outside the scanned volumes, B0 or B0' unphysical), the fit numbers are not a result; tell the user why instead of reporting them.",
       "args": {
         "type": "object",
         "properties": {
@@ -671,6 +671,11 @@
             "description": "Scan by volume: ±this % around the current cell volume."
           },
           "pMinGPa": { "type": "number", "description": "Scan by pressure (when volumeRangePct is not given). Default -2." },
+          "eos": {
+            "type": "string",
+            "enum": ["bm3", "bm2", "vinet"],
+            "description": "Equation of state, picked as in the EOS Fitting window (it stays picked): bm3 (Birch–Murnaghan 3rd order), bm2 (2nd order: B0' held at 4, reported with B0PrimeFixed), vinet. Default: the window's current choice."
+          },
           "pMaxGPa": { "type": "number", "description": "Default 20." },
           "fmax": { "type": "number", "exclusiveMinimum": 0, "description": "Force tolerance per point, eV/Å. Default 0.01." },
           "maxSteps": { "type": "integer", "minimum": 1, "description": "Relax steps per point. Default 200." },
