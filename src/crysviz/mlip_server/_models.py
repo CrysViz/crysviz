@@ -30,6 +30,7 @@ class Model:
     calc: Any
     label: str | None = None
     elements: list[str] | None = None  # the elements it has parameters for, when known
+    dtype: str | None = None  # "float32" or "float64", for calculators without a default_dtype attribute
 
 
 def resolve(spec: str) -> Model:
@@ -124,7 +125,8 @@ class ModelPool:
 
     def describe(self, model_id: str) -> dict[str, Any]:
         """A model as info and select report it. device and dtype are what the calculator says
-        (its device and default_dtype attributes, as MACE has), else cpu and float64."""
+        (its device and default_dtype attributes, as MACE has), else the Model's dtype, else
+        cpu and float64."""
         model = self.loaded.get(model_id)
         calc = model.calc if model else None
         return {
@@ -133,7 +135,7 @@ class ModelPool:
             "loaded": model is not None,
             "elements": (model.elements or _elements(calc)) if model else None,
             "device": str(getattr(calc, "device", "cpu")) if model else None,
-            "dtype": str(getattr(calc, "default_dtype", "float64")) if model else None,
+            "dtype": str(getattr(calc, "default_dtype", None) or model.dtype or "float64") if model else None,
             "error": self.errors.get(model_id),
         }
 

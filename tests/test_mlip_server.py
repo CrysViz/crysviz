@@ -68,7 +68,10 @@ class ProtocolTests(unittest.TestCase):
             self.loads += 1
             return EMT()
 
-        app, socketio = create_app(ModelPool({"emt": EMT(), "lazy": lazy_emt, "class": EMT, "broken": "no_such_module_x:F"}))
+        from crysviz.mlip_server import Model
+
+        app, socketio = create_app(ModelPool({"emt": EMT(), "lazy": lazy_emt, "class": EMT, "broken": "no_such_module_x:F",
+                                              "single": lambda: Model(EMT(), label="EMT in float32", dtype="float32")}))
         self.client = socketio.test_client(app)
 
     def ask(self, event, data=None):
@@ -78,7 +81,7 @@ class ProtocolTests(unittest.TestCase):
         info = self.ask("info")
         self.assertEqual((info["server"], info["protocol"], info["default"]), ("crysviz-ase", 3, "emt"))
         self.assertEqual([(m["id"], m["loaded"]) for m in info["models"]],
-                         [("emt", False), ("lazy", False), ("class", False), ("broken", False)])
+                         [("emt", False), ("lazy", False), ("class", False), ("broken", False), ("single", False)])
         self.assertEqual(self.loads, 0)
 
     def test_select_loads_once_and_reports_failures(self):
@@ -88,6 +91,11 @@ class ProtocolTests(unittest.TestCase):
         self.assertTrue(self.ask("select", {"model": "class"})["loaded"])  # a class is a factory
         self.assertIn("cannot import", self.ask("select", {"model": "broken"})["error"])
         self.assertIn("does not offer", self.ask("select", {"model": "os:system"})["error"])
+
+    def test_dtype_from_the_calculator_or_the_model(self):
+        self.assertEqual(self.ask("select", {"model": "emt"})["dtype"], "float64")  # EMT says nothing
+        single = self.ask("select", {"model": "single"})
+        self.assertEqual((single["label"], single["dtype"]), ("EMT in float32", "float32"))
 
     def test_compute_matches_ase(self):
         import numpy as np
