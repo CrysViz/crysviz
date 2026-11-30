@@ -532,9 +532,12 @@ export async function loadStructure(content, fileName = '', isDefault = false, f
     }
 
     if (!structureContainer) throw new Error('Structure loader returned no structure container');
-    // The start-up demo: reloading loses nothing the user made, so the reload
-    // guard (ui/LeaveGuard.js) does not count it.
-    if (isDefault) structureContainer.isBootDefault = true;
+    // The start-up demo, and an example from the catalogue (options.example,
+    // io/ExampleCatalog.js), which is one more of the same: reloading loses
+    // nothing the user made, so the reload guard (ui/LeaveGuard.js) does not
+    // count it.
+    const untouchedExample = isDefault || options?.example === true;
+    if (untouchedExample) structureContainer.isBootDefault = true;
 
    revealFeaturePanels();
 
@@ -578,9 +581,9 @@ export async function loadStructure(content, fileName = '', isDefault = false, f
       showLoadWarningModal({ fileName, message: warnings[0] });
     }
 
-    // The start-up example as loaded (with its saved preferences): the reload
-    // guard (ui/LeaveGuard.js) holds a reload once it differs from this.
-    if (isDefault) structureContainer.bootSignature = exampleSignature(structureContainer);
+    // The example as loaded (the start-up one with its saved preferences):
+    // the reload guard (ui/LeaveGuard.js) holds a reload once it differs from this.
+    if (untouchedExample) structureContainer.bootSignature = exampleSignature(structureContainer);
 
     return { ok: true, container: structureContainer, name: fileName, format: format || undefined };
   } catch (error) {

@@ -239,9 +239,10 @@ body.panel-hidden #axesLegend {
   font-weight: var(--fw-medium);
 }
 
-/* File actions row (Files window): Open / Paste Text / Download (+ Share,
-   added once a structure loads). A wrapping flex row, not an equal-column
-   grid: with a larger font scale or a narrow panel the four nowrap labels
+/* File actions row (Files window): Open ▾ / Download (+ Share, added once
+   a structure loads; Open's ▾ holds Paste text… and Examples…,
+   examplesCatalog.css). A wrapping flex row, not an equal-column
+   grid: with a larger font scale or a narrow panel the nowrap labels
    summed to more than the row, and equal tracks just let the labels run into
    each other (and Share past the edge). Buttons keep their natural width,
    share the leftover space, and drop onto a second line when they must. */

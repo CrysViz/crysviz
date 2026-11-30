@@ -1,0 +1,188 @@
+/* Examples catalogue (ui/ExamplesCatalog.js): the Files window's Open ▾
+   split button that opens it, and the gallery dialog of curated .crysviz
+   sessions.
+
+   Tokens only (no colour/font literals) per the CSS invariants
+   (agent_guides/STYLE.md); the phone layout lives in responsive.css. */
+
+/* ---- Files window: Open ▾ ------------------------------------------------- */
+
+/* Open and its ▾ read as one button: the file dialog on the left, a menu of
+   the other ways in (Paste text…, Examples…) on the right. One flex item of
+   the .file-actions row, so the row wraps it as a whole. */
+.file-action-split {
+  position: relative; /* the menu's anchor until it is portaled to <body> */
+  display: flex;
+}
+
+.file-action-split > .file-action-btn {
+  width: auto;
+}
+
+.file-action-split > #uploadButton {
+  flex: 1 0 auto;
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+}
+
+.file-actions .file-action-split > .file-action-caret {
+  flex: 0 0 auto;
+  margin-left: -1px; /* one shared hairline between the halves, not two */
+  padding-inline: clamp(3px, 1.1111vw, var(--sp-3));
+  border-left-color: var(--line-2);
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
+}
+
+/* The menu's entries are the Download menu's (.download-menu, styles.css). */
+
+/* ---- gallery dialog ------------------------------------------------------- */
+
+#examplesCatalogModal {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-dialog);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--overlay);
+}
+
+#examplesCatalogModal[hidden] {
+  display: none;
+}
+
+.examples-modal {
+  width: min(760px, calc(100vw - 32px));
+  max-height: 86dvh;
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+}
+
+.examples-modal > .png-note {
+  margin: var(--sp-3) 0 var(--sp-4) 0;
+}
+
+/* "Loading the examples…" / the fetch error with its Try again. */
+.examples-status {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--sp-3) var(--sp-4);
+  margin: 0 0 var(--sp-4) 0;
+  font-size: var(--fs-sm);
+  color: var(--fg-75);
+}
+
+.examples-status[hidden] {
+  display: none;
+}
+
+.examples-retry {
+  padding: var(--sp-2) var(--sp-4);
+  background: var(--accent-color);
+  color: var(--fg-1);
+  border: 1px solid var(--highlight-color);
+  border-radius: var(--radius);
+  font-size: var(--fs-sm);
+  cursor: pointer;
+}
+
+.examples-grid {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: var(--sp-4);
+  margin: 0;
+  /* Room for the focus ring of the cards at the scroll edge. */
+  padding: var(--sp-1) var(--sp-2) var(--sp-1) var(--sp-1);
+  overflow-y: auto;
+  list-style: none;
+}
+
+.examples-grid > li {
+  display: flex;
+  min-width: 0;
+}
+
+/* A card is one button: thumbnail, title, a line of description. */
+.examples-card {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  padding: 0;
+  overflow: hidden;
+  background: var(--wash-1);
+  color: var(--fg-1);
+  border: 1px solid var(--line-1);
+  border-radius: var(--radius-md);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.examples-card:hover,
+.examples-card:focus-visible {
+  border-color: var(--highlight-color);
+  box-shadow: 0 0 4px 2px var(--hover-color);
+  outline: none;
+}
+
+/* The scene's own background behind the image, so a thumbnail that is still
+   loading (or missing) is a quiet tile rather than a hole. */
+.examples-thumb {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 16 / 10;
+  object-fit: cover;
+  background: var(--scene-bg);
+  border-bottom: 1px solid var(--line-1);
+}
+
+.examples-thumb-missing {
+  /* No broken-image glyph: an empty tile keeps the grid even. */
+  font-size: 0;
+}
+
+.examples-card-text {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  padding: var(--sp-3) var(--sp-4) var(--sp-4);
+}
+
+.examples-card-title {
+  font-size: var(--fs-md);
+  font-weight: var(--fw-bold);
+  line-height: var(--lh-tight);
+}
+
+.examples-card-desc {
+  font-size: var(--fs-sm);
+  line-height: var(--lh-normal);
+  color: var(--fg-75);
+}
+
+.examples-card-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-1) var(--sp-2);
+  margin-top: var(--sp-1);
+}
+
+.examples-tag {
+  padding: 0 var(--sp-3);
+  border-radius: var(--radius-9);
+  background: var(--wash-2);
+  color: var(--fg-75);
+  font-size: var(--fs-xs);
+}
+
+.examples-card-credit {
+  font-size: var(--fs-xs);
+  color: var(--fg-50);
+}

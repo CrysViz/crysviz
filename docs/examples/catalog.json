@@ -1,0 +1,32 @@
+{
+  "version": 1,
+  "examples": [
+    {
+      "id": "ybco-polyhedra",
+      "title": "YBa₂Cu₃O₇ superconductor",
+      "description": "The high-Tc cuprate as a 2×2×1 supercell, its Cu–O pyramids and square planes drawn as polyhedra.",
+      "file": "YBa2Cu3O7-polyhedra.crysviz",
+      "thumbnail": "thumbnails/ybco-polyhedra.webp",
+      "tags": ["oxide", "polyhedra", "superconductor"],
+      "credit": "Structure: CrysViz's built-in YBCO example"
+    },
+    {
+      "id": "srb3c3-clathrate",
+      "title": "SrB₃C₃ clathrate",
+      "description": "A boron–carbon cage framework around Sr, with its own atom colours and only the framework bonds drawn.",
+      "file": "SrB3C3-clathrate.crysviz",
+      "thumbnail": "thumbnails/srb3c3-clathrate.webp",
+      "tags": ["framework", "colours", "supercell"],
+      "credit": "Structure: doi:10.1126/sciadv.aay8361"
+    },
+    {
+      "id": "si-vibration",
+      "title": "Vibrating silicon",
+      "description": "A 12-frame trajectory of 64 Si atoms with force arrows: press play in the Trajectory window.",
+      "file": "Si-vibration.crysviz",
+      "thumbnail": "thumbnails/si-vibration.webp",
+      "tags": ["trajectory", "forces"],
+      "credit": "Synthetic data from tools/make_trajectory.py"
+    }
+  ]
+}

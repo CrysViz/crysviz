@@ -112,6 +112,9 @@ async function recenterView(fit = false) {
 async function openSelectionInspector() {
   (await import('./AnalysisPanels/SelectionInspector.js')).openSelectionInspector();
 }
+async function openExamples() {
+  await (await import('./ExamplesCatalog.js')).openExamplesCatalog();
+}
 
 function appActions() {
   const click = (sel) => () => /** @type {HTMLElement|null} */ (document.querySelector(sel))?.click();
@@ -123,6 +126,10 @@ function appActions() {
     { label: 'Follow system theme', path: 'Theme', keywords: ['auto', 'theme', 'system'], run: click('[data-theme-option="auto"]') },
     { label: 'Colour palette', path: 'Theme', keywords: ['color', 'palette', 'theme'], run: click('#themeMenuToggle') },
     { label: 'About CrysViz', path: 'Help', keywords: ['version', 'help', 'license', 'credits'], run: click('#aboutTrigger') },
+    // Both sit in the Files window's Open ▾ menu, out of sight until it is
+    // opened, so the search opens them itself rather than going to them.
+    { label: 'Examples', path: 'Files · Open ▾ · ready-made sessions to explore (gallery)', keywords: ['examples', 'gallery', 'demo', 'sample', 'showcase', 'catalogue', 'catalog', 'tutorial'], run: openExamples },
+    { label: 'Paste text', path: 'Files · Open ▾ · POSCAR/CIF text, an OPTIMADE URL, an Alexandria id or a share link', keywords: ['paste', 'clipboard', 'text', 'poscar', 'cif'], run: click('#pasteTextButton') },
     { label: 'Selection Inspector', path: 'The selected atoms in their own view (also: Inspect on the selection bar)', keywords: ['inspect', 'inspector', 'selection', 'selected atoms'], run: openSelectionInspector },
     { label: 'Recenter view', path: 'Camera · the structure back to the middle, rotation and zoom kept (also: long-press Reset view)', keywords: ['recenter', 'recentre', 'center', 'centre', 'middle', 'pan back', 'keep rotation'], run: () => recenterView() },
     { label: 'Recenter and fit', path: 'Camera · back to the middle and zoomed to fit, rotation kept', keywords: ['recenter', 'recentre', 'fit', 'zoom to fit', 'keep rotation'], run: () => recenterView(true) },

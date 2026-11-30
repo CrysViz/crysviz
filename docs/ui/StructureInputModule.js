@@ -128,10 +128,85 @@ export function initializeUIOnLoad(structureContainer, { restoreStoredPrefs = ge
 }
 
 
+/** The close() of every file-row dropdown: opening one closes the others
+ *  (their buttons stop the click that would otherwise close them). */
+const dropdownClosers = [];
+
+/**
+ * A dropdown under a file-row button (Download ▾, Open's ▾): the button
+ * toggles it; a choice, a click elsewhere, Escape or a resize closes it.
+ * ArrowDown on the button opens it at its first entry, and the arrow keys
+ * move through the entries.
+ * @param {HTMLElement} button
+ * @param {HTMLElement} menu
+ * @param {{ anchor?: HTMLElement, align?: 'left'|'right' }} [options] the box
+ *   the menu hangs under (default the button), and which of its edges the
+ *   menu lines up with
+ */
+function wireDropdownMenu(button, menu, { anchor = button, align = 'right' } = {}) {
+  const entries = () => /** @type {HTMLElement[]} */ ([...menu.querySelectorAll('button:not([disabled])')]);
+  // Portal the menu to <body> and pin it under the button (position:fixed).
+  // Left in the Files dock panel it can't escape that panel's stacking
+  // context, so sibling dock panels painted over its lower entries.
+  const open = () => {
+    for (const closeOther of dropdownClosers) if (closeOther !== close) closeOther();
+    if (menu.parentElement !== document.body) document.body.appendChild(menu);
+    const r = anchor.getBoundingClientRect();
+    menu.style.position = 'fixed';
+    menu.style.top = `${Math.round(r.bottom + 4)}px`;
+    menu.style.left = align === 'left' ? `${Math.round(r.left)}px` : 'auto';
+    menu.style.right = align === 'left' ? 'auto' : `${Math.round(window.innerWidth - r.right)}px`;
+    menu.hidden = false;
+    button.setAttribute('aria-expanded', 'true');
+  };
+  const close = () => {
+    menu.hidden = true;
+    button.setAttribute('aria-expanded', 'false');
+  };
+  dropdownClosers.push(close);
+
+  button.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (menu.hidden) open(); else close();
+  });
+  button.addEventListener('keydown', (e) => {
+    if (e.key !== 'ArrowDown') return;
+    e.preventDefault();
+    open();
+    entries()[0]?.focus();
+  });
+  menu.addEventListener('click', close);
+  menu.addEventListener('keydown', (e) => {
+    const list = entries();
+    const i = list.indexOf(/** @type {HTMLElement} */ (document.activeElement));
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      const step = e.key === 'ArrowDown' ? 1 : -1;
+      list[(i + step + list.length) % list.length]?.focus();
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      close();
+      button.focus();
+    } else if (e.key === 'Tab') {
+      close();
+    }
+  });
+  document.addEventListener('click', (e) => {
+    const target = /** @type {Node} */ (e.target);
+    if (!menu.hidden && !button.contains(target) && !menu.contains(target)) close();
+  });
+  // A fixed-position menu can't track the button — close it if the layout moves.
+  window.addEventListener('resize', close);
+}
+
 export function setupStructureInput({ onLoadStructure, setStatus }) {
   const fileInput = document.getElementById('fileInput');
   const uploadButton = document.getElementById('uploadButton');
   const pasteTextButton = document.getElementById('pasteTextButton');
+  const examplesButton = document.getElementById('examplesButton');
+  const openMenuButton = document.getElementById('openMenuButton');
+  const openMenu = document.getElementById('openMenu');
   const downloadButton = document.getElementById('downloadButton');
   const downloadMenu = document.getElementById('downloadMenu');
 
@@ -196,7 +271,20 @@ export function setupStructureInput({ onLoadStructure, setStatus }) {
     uploadButton.addEventListener('click', () => fileInput.click());
   }
 
-  // ---- Paste Text: modal dialog with the paste field ----
+  // ---- Open ▾: the other ways in (Paste text…, Examples…) ----
+
+  if (openMenuButton && openMenu) {
+    wireDropdownMenu(openMenuButton, openMenu, { anchor: openMenuButton.parentElement ?? openMenuButton, align: 'left' });
+  }
+  // The examples gallery (ui/ExamplesCatalog.js), fetched on first use: most
+  // sessions never open it.
+  examplesButton?.addEventListener('click', () => {
+    import('./ExamplesCatalog.js')
+      .then((m) => m.openExamplesCatalog({ returnFocus: openMenuButton }))
+      .catch((error) => console.error('Could not open the examples:', error));
+  });
+
+  // ---- Paste text… (in Open ▾): modal dialog with the paste field ----
 
   const pasteModal = document.createElement('div');
   pasteModal.id = 'pasteTextModal';
@@ -343,35 +431,7 @@ export function setupStructureInput({ onLoadStructure, setStatus }) {
   // ---- Download: dropdown of export formats (#saveButton = POSCAR, wired
   //      by ui/SavePanel.js) ----
 
-  if (downloadButton && downloadMenu) {
-    // Portal the menu to <body> and pin it under the button (position:fixed).
-    // Left in the Files dock panel it can't escape that panel's stacking
-    // context, so sibling dock panels painted over its lower entries.
-    const openDownloadMenu = () => {
-      if (downloadMenu.parentElement !== document.body) document.body.appendChild(downloadMenu);
-      const r = downloadButton.getBoundingClientRect();
-      downloadMenu.style.position = 'fixed';
-      downloadMenu.style.top = `${Math.round(r.bottom + 4)}px`;
-      downloadMenu.style.left = 'auto';
-      downloadMenu.style.right = `${Math.round(window.innerWidth - r.right)}px`;
-      downloadMenu.hidden = false;
-    };
-    const closeDownloadMenu = () => { downloadMenu.hidden = true; };
-
-    downloadButton.addEventListener('click', (e) => {
-      e.stopPropagation();
-      if (downloadMenu.hidden) openDownloadMenu(); else closeDownloadMenu();
-    });
-    downloadMenu.addEventListener('click', closeDownloadMenu);
-    document.addEventListener('click', (e) => {
-      const target = /** @type {Node} */ (e.target);
-      if (!downloadMenu.hidden && !downloadButton.contains(target) && !downloadMenu.contains(target)) {
-        closeDownloadMenu();
-      }
-    });
-    // A fixed-position menu can't track the button — close it if the layout moves.
-    window.addEventListener('resize', closeDownloadMenu);
-  }
+  if (downloadButton && downloadMenu) wireDropdownMenu(downloadButton, downloadMenu);
 
   // ---- Drag & drop: the Files window and the 3D view are drop targets ----
 

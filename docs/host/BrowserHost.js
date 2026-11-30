@@ -581,10 +581,15 @@ export async function bootstrapAuthoritative(deps) {
   }
   if (LOAD_HASH_RE.test(window.location.hash)) {
     const result = await loadHash();
-    await restoreKept(result === true);
-    if (result === 'cancelled') throw commandError('LOAD_CANCELLED', 'Load cancelled by the user');
-    if (!result) throw commandError('HASH_LOAD_FAILED', 'The load hash was present but could not be loaded');
-    return { source: 'hash' };
+    // 'fell-back' (io/FileURLLoader.js LOAD_FELL_BACK): an #example= link
+    // that could not be opened. Its error is on screen; the start-up goes on
+    // below as without a hash, so the viewer still works.
+    if (result !== 'fell-back') {
+      await restoreKept(result === true);
+      if (result === 'cancelled') throw commandError('LOAD_CANCELLED', 'Load cancelled by the user');
+      if (!result) throw commandError('HASH_LOAD_FAILED', 'The load hash was present but could not be loaded');
+      return { source: 'hash' };
+    }
   }
   if (await restoreKept(false)) return { source: 'kept' };
   await loadDefault();

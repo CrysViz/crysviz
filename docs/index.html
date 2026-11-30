@@ -46,6 +46,7 @@
     <link rel="stylesheet" href="./styles/notagameatall.css">
     <link rel="stylesheet" href="./styles/featureStore.css">
     <link rel="stylesheet" href="./styles/showroom.css">
+    <link rel="stylesheet" href="./styles/examplesCatalog.css">
     <!-- Loaded after component styles so native WebKit select chrome cannot
          override the app's compact dark dropdown appearance. -->
     <link rel="stylesheet" href="./styles/formControls.css">
@@ -123,6 +124,13 @@
                 <button type="button" id="saveVideoButton" title="A 360° turn or a screen recording of the view, as MP4">Video…</button>
               </div>
             </div>
+          </div>
+          <!-- Browse examples: the gallery of curated sessions
+               (ui/ExamplesCatalog.js, styles/examplesCatalog.css). A button
+               styled as a link — it opens a dialog, not a page. Skipped by
+               the feature search, which has its own "Examples" action. -->
+          <div class="examples-link-row">
+            <button type="button" id="examplesButton" class="examples-link" title="Ready-made sessions to explore" data-search-skip>Browse examples <span aria-hidden="true">→</span></button>
           </div>
           <input type="file" id="fileInput" multiple>
         </div>

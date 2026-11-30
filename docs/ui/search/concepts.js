@@ -221,9 +221,13 @@ export const CONCEPTS = [
     'open file', 'upload', 'upload file', 'import structure', 'load structure', 'drag and drop', 'browse files', 'import file',
     'open poscar', 'open cif', 'load xyz', 'load outcar', 'read vasp output', 'open trajectory',
   ] },
-  { to: { control: 'pasteTextButton' }, phrases: [
+  { to: { action: 'Paste text' }, phrases: [
     'paste structure', 'paste poscar', 'paste cif', 'paste coordinates', 'paste from clipboard', 'type structure',
     'optimade', 'materials project id', 'fetch structure from database',
+  ] },
+  { to: { action: 'Examples' }, phrases: [
+    'example structures', 'example files', 'sample files', 'sample structures', 'demo structures', 'example sessions',
+    'try an example', 'example gallery', 'showcase structures', 'what can crysviz do',
   ] },
   { to: { control: 'downloadButton' }, phrases: ['export structure', 'save structure', 'convert format', 'file conversion', 'write file'] },
   { to: { control: 'saveImageButton' }, phrases: [

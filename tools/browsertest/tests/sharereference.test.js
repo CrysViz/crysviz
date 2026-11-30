@@ -52,6 +52,8 @@ const entry = (shift = 0) => ({
     return { url, note };
   });
   const pasteId = async () => {
+    // Paste text… sits in the Files window's Open ▾ menu.
+    await page.click('#openMenuButton');
     await page.click('#pasteTextButton');
     await page.fill('#structureText', ID);
     await page.click('#loadTextButton');

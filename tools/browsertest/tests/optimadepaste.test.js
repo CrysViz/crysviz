@@ -63,6 +63,8 @@ const optimadePayload = {
   });
 
   async function paste(value, expectedRows) {
+    // Paste text… sits in the Files window's Open ▾ menu.
+    await page.click('#openMenuButton');
     await page.click('#pasteTextButton');
     await page.fill('#structureText', value);
     await page.click('#loadTextButton');
@@ -110,6 +112,8 @@ const optimadePayload = {
       ? Promise.reject(new TypeError('NetworkError when attempting to fetch resource.'))
       : nativeFetch(input, init);
   });
+  // Paste text… sits in the Files window's Open ▾ menu.
+  await page.click('#openMenuButton');
   await page.click('#pasteTextButton');
   await page.fill('#structureText', 'https://blocked.example/v1/structures/example-2');
   await page.click('#loadTextButton');
