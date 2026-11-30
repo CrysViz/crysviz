@@ -183,6 +183,20 @@ function gcd(a, b) {
   return x;
 }
 
+/** [g, x, y] with a x + b y = g = gcd(a, b) >= 0 (integers). */
+function extendedGcd(a, b) {
+  let [r0, r1] = [a, b];
+  let [x0, x1] = [1, 0];
+  let [y0, y1] = [0, 1];
+  while (r1 !== 0) {
+    const q = Math.trunc(r0 / r1);
+    [r0, r1] = [r1, r0 - q * r1];
+    [x0, x1] = [x1, x0 - q * x1];
+    [y0, y1] = [y1, y0 - q * y1];
+  }
+  return r0 < 0 ? [-r0, -x0, -y0] : [r0, x0, y0];
+}
+
 /** An integer vector divided by its gcd, first non-zero component positive. */
 function primitiveDirection(v) {
   const ints = v.map((c) => Math.round(c));
@@ -473,7 +487,7 @@ function inLattice(v, centrings) {
  * @property {number[]} [h]            plane: h . x = d
  * @property {number} [planeRow]
  * @property {number} [planeScale]
- * @property {number[] | null} [step]  plane: an integer e with h . e = 1
+ * @property {number[]} [step]        plane: an integer e with h . e = 1 (unitStep)
  * @property {{i: number, j: number, cross: number[]}} [lineRows]
  * @property {number} [sense]          line: +1/-1 rotation sense about direction, 0 for 2-folds
  * @property {number} [i0]             line: the parameter coordinate
@@ -528,15 +542,7 @@ function analyseRotation(W, handedness) {
     // A lattice translation t moves the plane by h . t / 2 and nothing else
     // that matters (its in-plane part changes the glide by a lattice vector),
     // so one t per value of h . t is enough: multiples of an e with h . e = 1.
-    let step = null;
-    for (let x = -2; x <= 2 && !step; x += 1) {
-      for (let y = -2; y <= 2 && !step; y += 1) {
-        for (let z = -2; z <= 2 && !step; z += 1) {
-          if (x * h[0] + y * h[1] + z * h[2] === 1) step = [x, y, z];
-        }
-      }
-    }
-    return { ...info, kind: 'plane', direction, h, planeRow: best, planeScale: scale, step };
+    return { ...info, kind: 'plane', direction, h, planeRow: best, planeScale: scale, step: unitStep(h) };
   }
 
   if (type < 0) return { ...info, kind: 'point', direction, inverse: inverse3(IminusW) };
@@ -548,10 +554,13 @@ function analyseRotation(W, handedness) {
   const inverse = inverse3([...row(IminusW, lineRows.i), ...row(IminusW, lineRows.j), ...direction]);
 
   // Translations along the axis only change the coset representative, so the
-  // parameter coordinate's component of t can stay 0 (its direction component
-  // is +/-1, so any t is such a one plus a multiple of the direction). The
-  // other two then follow from (I - W) x - w - t being parallel to the axis
-  // for a point x of the cell: t_j = c_j . x + o_j, with c_j below.
+  // parameter coordinate's component of t only matters modulo the
+  // direction's component there, u_i0: any t is one with t_i0 in
+  // 0 .. |u_i0| - 1 plus a multiple of the direction (just t_i0 = 0 when
+  // u_i0 = +/-1, as it is in every conventional cell; a sheared cell can have
+  // axes along [3-20]). The other two then follow from (I - W) x - w - t
+  // being parallel to the axis for a point x of the cell: t_j = c_j . x +
+  // o_j, with c_j below.
   const i0 = lineParameterIndex(direction);
   const free = [0, 1, 2].filter((k) => k !== i0);
   const tRows = free.map((j) => sub3(row(IminusW, j), scale3(row(IminusW, i0), direction[j] / direction[i0])));
@@ -664,6 +673,59 @@ function clipPlane(h, d) {
 // Glide classification
 // ---------------------------------------------------------------------------
 
+/**
+ * An integer e with h . e = 1, h a primitive integer normal: a short one from
+ * a small box when there is one, else Bezout's (a steep plane of a sheared
+ * cell, h = [5, 7, 0], has none in the box).
+ * @param {number[]} h
+ * @returns {number[]}
+ */
+function unitStep(h) {
+  for (let x = -2; x <= 2; x += 1) {
+    for (let y = -2; y <= 2; y += 1) {
+      for (let z = -2; z <= 2; z += 1) {
+        if (x * h[0] + y * h[1] + z * h[2] === 1) return [x, y, z];
+      }
+    }
+  }
+  // g = gcd(h0, h1) = a h0 + b h1, and 1 = gcd(g, h2) = c g + d h2.
+  const [g, a, b] = extendedGcd(h[0], h[1]);
+  const [, c, d] = extendedGcd(g, h[2]);
+  return [c * a + 0, c * b + 0, d + 0];
+}
+
+/**
+ * A reduced basis of the integer vectors in the plane h . x = 0 (h primitive),
+ * worked out rather than searched for: with g = gcd(h0, h1) = a h0 + b h1,
+ * (h1, -h0, 0)/g and (a h2, b h2, -g) span it (their cross product is h, the
+ * plane lattice's covolume), then Lagrange-Gauss reduction makes the pair
+ * short and nearly orthogonal (in fractional length, as the box search ranks
+ * them).
+ * @param {number[]} h
+ * @returns {number[][]}
+ */
+function exactPlaneBasis(h) {
+  let u;
+  let v;
+  if (h[0] === 0 && h[1] === 0) {
+    u = [1, 0, 0];
+    v = [0, 1, 0];
+  } else {
+    const [g, a, b] = extendedGcd(h[0], h[1]);
+    u = [h[1] / g, -h[0] / g, 0];
+    v = [a * h[2], b * h[2], -g];
+  }
+  for (;;) {
+    if (dot3(v, v) < dot3(u, u)) [u, v] = [v, u];
+    const mu = Math.round(dot3(u, v) / dot3(u, u));
+    if (mu === 0) break;
+    const shorter = sub3(v, scale3(u, mu));
+    if (dot3(shorter, shorter) >= dot3(v, v)) break;
+    v = shorter;
+  }
+  return [u.map((c) => c + 0), v.map((c) => c + 0)];
+}
+
 // Per plane normal: an integer basis of the lattice vectors lying in the plane
 // and the centrings that can be brought into it. Small and reused for every
 // plane of that orientation.
@@ -674,7 +736,8 @@ function planeLattice(h, centrings, cache) {
 
   // The integer vectors in the plane form a 2D lattice of covolume |h| (h
   // primitive). Among the short ones, the pair whose cross product is +/-h is
-  // a basis of it.
+  // a basis of it; a steep plane of a sheared cell can have none that short,
+  // and gets the reduced basis worked out instead (exactPlaneBasis).
   /** @type {number[][]} */
   const candidates = [];
   for (let x = -2; x <= 2; x += 1) {
@@ -696,9 +759,11 @@ function planeLattice(h, centrings, cache) {
       }
     }
   }
+  if (!basis) basis = exactPlaneBasis(h);
 
   // A centring vector c is in the plane's direction space iff h . c is an
-  // integer; then c + n lies in the plane for some small integer n.
+  // integer; then c + n lies in the plane for some integer n: a small one
+  // when there is one, else n = -(h . c) e with h . e = 1.
   /** @type {number[][]} */
   const inPlane = [];
   for (const c of centrings) {
@@ -713,7 +778,7 @@ function planeLattice(h, centrings, cache) {
         }
       }
     }
-    if (found) inPlane.push(found);
+    inPlane.push(found ?? sub3(c, scale3(unitStep(h), Math.round(hc))));
   }
   const value = { basis, inPlane };
   cache.set(key, value);
@@ -1274,8 +1339,9 @@ export function symmetryElementsInCell(operations, {
  * cell, one per distinct element.
  *
  *   point  (I - W) x = w0 + t, so t_i = row_i . x - w0_i over the cell.
- *   line   t keeps a zero in the axis's parameter coordinate; the other two
- *          range over c_j . x + o_j (analyseRotation's tRows).
+ *   line   t's component in the axis's parameter coordinate runs over
+ *          0 .. |u_i0| - 1 (only 0 for a unit u_i0); the other two range
+ *          over c_j . x + o_j (analyseRotation's tRows).
  *   plane  only h . t moves the plane: t = m e with h . e = 1, and
  *          h . x = (h . w0 + m) / 2 bounds m.
  */
@@ -1292,17 +1358,20 @@ function translationsReachingCell(info, w0) {
   }
   if (info.kind === 'line') {
     const u = info.direction;
-    const ranges = info.free.map((j, n) => {
-      const [lo, hi] = cubeRange(info.tRows[n]);
-      const offset = -w0[j] + w0[info.i0] * u[j] / u[info.i0];
-      return integersIn(lo + offset, hi + offset);
-    });
-    for (const a of ranges[0]) {
-      for (const b of ranges[1]) {
-        const t = [0, 0, 0];
-        t[info.free[0]] = a;
-        t[info.free[1]] = b;
-        out.push(t);
+    for (let r = 0; r < Math.abs(u[info.i0]); r += 1) {
+      const ranges = info.free.map((j, n) => {
+        const [lo, hi] = cubeRange(info.tRows[n]);
+        const offset = -w0[j] + (w0[info.i0] + r) * u[j] / u[info.i0];
+        return integersIn(lo + offset, hi + offset);
+      });
+      for (const a of ranges[0]) {
+        for (const b of ranges[1]) {
+          const t = [0, 0, 0];
+          t[info.i0] = r;
+          t[info.free[0]] = a;
+          t[info.free[1]] = b;
+          out.push(t);
+        }
       }
     }
     return out;
@@ -1479,9 +1548,25 @@ function collectLine(found, info, located, intrinsic, centrings, periods) {
     direction: u,
     point: anchor.map((c, k) => (k === i0 ? 0 : c)),
     segment,
-    classKey: `A|${dirKey}|${anchor.map((c, k) => (k === i0 ? '0' : keyNum(mod1(c)))).join(',')}`,
+    classKey: `A|${dirKey}|${lineClassAnchor(u, anchor, i0)}`,
     ops,
   });
+}
+
+/**
+ * The anchor of a line, as a key shared by its lattice translates: the other
+ * two coordinates of its point at x_i0 = 0, modulo 1. A translation t moves
+ * that point by t - u t_i0 / u_i0, so with a unit u_i0 the key is just those
+ * coordinates mod 1; otherwise the translates also shift it by r u / u_i0,
+ * r = 0 .. |u_i0| - 1, and the least of those keys stands for all.
+ */
+function lineClassAnchor(u, anchor, i0) {
+  let best = null;
+  for (let r = 0; r < Math.abs(u[i0]); r += 1) {
+    const key = anchor.map((c, k) => (k === i0 ? '0' : keyNum(mod1(c - (r * u[k]) / u[i0])))).join(',');
+    if (best === null || key < best) best = key;
+  }
+  return best;
 }
 
 /**
