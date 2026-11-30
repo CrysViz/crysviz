@@ -121,7 +121,11 @@ const sameSu = (v) => v != null && Math.abs(v - CC_SU) < 1e-6;
     const cv = await import('./core/crystal-viewer.js');
     window.__cifLoad = cv.loadStructure(text, 'pm1.cif');
   }, PM1_CIF);
-  await page.waitForFunction(() => !document.getElementById('cifSymmetryModal')?.hidden, null, { timeout: 30000 });
+  // The prompt is built when first needed: wait for it, not just for no hidden one.
+  await page.waitForFunction(() => {
+    const modal = document.getElementById('cifSymmetryModal');
+    return !!modal && !modal.hidden && !!document.getElementById('cifSymmetryModalErrors');
+  }, null, { timeout: 30000 });
   await page.evaluate(() => {
     const box = /** @type {HTMLInputElement} */ (document.getElementById('cifSymmetryModalErrors'));
     if (!box.checked) box.click();
