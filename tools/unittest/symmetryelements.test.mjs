@@ -785,7 +785,7 @@ test('the meanings say what the user asked for, plainly', () => {
   assert.equal(line('n'), 'n — glide plane: mirror, then move half a diagonal');
   assert.match(line('d'), /^d — "diamond" glide: mirror, then move ¼ of a diagonal$/);
   assert.equal(line('e'), 'e — double glide plane: two glides through the same plane');
-  assert.match(line('g'), /^g — glide plane with a glide along no cell axis or face diagonal \(vector in the tooltip\)$/);
+  assert.match(line('g'), /^g — general glide plane: mirror, then glide by a vector none of a, b, c, n, d, e stands for, e\.g\. ½\(a\+b\) in a plane x, x, z \(vector in the tooltip\)$/);
   assert.match(line('-1'), /^-1 — inversion centre/);
   for (const s of ['-3', '-4', '-6']) assert.match(line(s), /rotoinversion: turn \d+°, then invert through the point/);
   assert.equal(symbolLabel('6_3'), '6₃');
