@@ -71,9 +71,10 @@ mirror, dashed for a glide). Click the part again, or **Representatives**, to go
 **Everything** draws every element in the cell. Elements are shown on every face and edge of the
 cell they meet (an axis on a cell edge is drawn on all four edges). A busy cell — a family with
 more than 60 elements in the cell, as in most cubic groups and some others such as F222, I4/mmm,
-R-3m or P6/mmm — starts Everything without its screw axes and `-4` points (and, in a supercell
-holding that many planes, its general glides `g`); the card names them, a tick in the key brings
-them back, and the Representatives and direction views always draw them.
+R-3m or P6/mmm — starts Everything without its screw axes and `-4` points, except those the full
+symbol names (P6₃/mmc keeps its 6₃, Fd-3m its 4₁), and, in a supercell holding that many planes,
+without its general glides `g`; the card names them, a tick in the key brings them back, and the
+Representatives and direction views always draw them.
 
 **Graphical symbols of symmetry elements** (open the first time; it stays as you leave it) — the
 International Tables' term — is also where you choose what is drawn. It says where the symbols come

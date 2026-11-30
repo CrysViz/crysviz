@@ -150,6 +150,25 @@ const SRTIO3_TRAJ = (() => {
 // a√2: I4/mmm at a tight tolerance (and already its conventional cell), Fm-3m
 // at a loose one - whose conventional cell is the 4-atom cube, so the
 // tolerance change symmetrises to a new structure.
+// Diamond Si (Fd-3m): F 4_1/d -3 2/m in full, a busy cubic cell.
+const SI_DIAMOND = `Si diamond
+1.0
+5.431 0 0
+0 5.431 0
+0 0 5.431
+Si
+8
+Direct
+0 0 0
+0 0.5 0.5
+0.5 0 0.5
+0.5 0.5 0
+0.25 0.25 0.25
+0.25 0.75 0.75
+0.75 0.25 0.75
+0.75 0.75 0.25
+`;
+
 const CU_BCT = `Cu bct
 1.0
 2.553 0 0
@@ -2121,6 +2140,17 @@ async function elementsFitAtoms(page) {
   H.check('a P3₁21 crystal in left-handed axes is named P3₁21 (152) with its 3₁ axes, nothing missing',
     /^P3₁21 \(152\)/.test(quartz.text.replace(/^.*?(P3)/, '$1')) && quartz.tiles.join(' ') === '3₁ 2 1'
       && /3_1/.test(quartzSymbols) && !/3_2/.test(quartzSymbols), `${quartz.tiles.join(' ')} / ${quartzSymbols} / ${quartz.text.slice(0, 80)}`);
+
+  // --- the busy rule keeps what the symbol names -------------------------------
+  await load(page, SI_DIAMOND, 'Si_diamond');
+  await openSymmetry(page);
+  await toggle(page, 'symElShowBtn');
+  await showView(page, 'all');
+  const si = await state(page);
+  H.check('Fd-3m Everything: the busy cell keeps its 4₁ (named in F 4₁/d -3 2/m) and starts without 4₃',
+    si.full === 'F 4_1/d -3 2/m' && si.keys.includes('4₁:true') && si.keysOff.includes('4_3')
+      && !/without its [^:]*4₁/.test(si.note) && /without its [^:]*4₃/.test(si.note),
+    JSON.stringify({ full: si.full, off: si.keysOff, note: si.note }));
 
   // --- moyo failing: reported, nothing ticked --------------------------------
   await load(page, SRTIO3, 'SrTiO3_broken');

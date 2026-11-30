@@ -665,7 +665,10 @@ function describeCell(P, operations) {
       ? `a cell 1/${ratio(1 / det)} the size of the conventional one`
       : 'a primitive cell of the centred lattice';
   }
-  if (axisAligned && P.every((v, k) => v === [1, 0, 0, 0, 1, 0, 0, 0, 1][k])) {
+  // Moyo may take the conventional frame turned by a symmetry of the crystal
+  // (a cubic cell's axes cycled): then only the origin differs.
+  const isSymmetry = (operations ?? []).some((op) => op.rotation.every((v, k) => Math.abs(v - P[k]) < 1e-6));
+  if (axisAligned && (P.every((v, k) => v === [1, 0, 0, 0, 1, 0, 0, 0, 1][k]) || isSymmetry)) {
     return 'the conventional cell with its origin elsewhere';
   }
   if (axisAligned) return 'the conventional cell with its axes in another order or direction';
@@ -783,13 +786,15 @@ function missingSymmetry(operations, number, symbol) {
 }
 
 /** The symbols Everything leaves out for these elements (see BUSY_FAMILY). */
-function busyCellSymbols(elements) {
+function busyCellSymbols(elements, symbol = null) {
   const hidden = new Set();
+  // What the full symbol names stays on: P6_3/mmc keeps its 6_3, Fd-3m its 4_1.
+  const named = new Set((symbol?.parts ?? []).map((part) => part.axis).filter(Boolean));
   const busy = (family, extra, keep) => {
     const members = elements.filter((e) => e.family === family);
     // `keep`: never hide a family down to nothing.
     if (members.length <= BUSY_FAMILY || !members.some(keep)) return;
-    for (const e of members) if (extra(e)) hidden.add(e.symbol);
+    for (const e of members) if (extra(e) && !named.has(e.symbol)) hidden.add(e.symbol);
   };
   busy('axes', (e) => e.screw > 0, (e) => e.screw === 0);
   // General glides go only where a glide with a proper letter stays drawn.
@@ -831,7 +836,7 @@ function snapshotSettings(previous) {
 function carriedSettings(elements, symbol, carried) {
   const hidden = carried.hidden.filter((s) => carried.symbols.has(s));
   const busy = new Set(carried.busy.filter((s) => carried.symbols.has(s)));
-  for (const s of busyCellSymbols(elements)) if (!carried.symbols.has(s)) busy.add(s);
+  for (const s of busyCellSymbols(elements, symbol)) if (!carried.symbols.has(s)) busy.add(s);
   const checked = [...new Set(elements.filter((e) => carried.checked.get(e.classKey) === e.symbol)
     .map((e) => e.classKey))];
   let view = carried.view;
@@ -891,7 +896,7 @@ async function computeSymmetryElements(tolerance, setStatus, { families, previou
   const carried = previous ? snapshotSettings(previous) : null;
   const settingsFor = (elements, symbol) => (carried
     ? carriedSettings(elements, symbol, carried)
-    : { busy: busyCellSymbols(elements) });
+    : { busy: busyCellSymbols(elements, symbol) });
   const show = (structure, { elements, info, result, symbol }, inputs = null) => {
     showSymmetryElements({
       elements, lattice: structure.lattice, structure, info, families, inputs, symbol, ...settingsFor(elements, symbol),
@@ -1366,10 +1371,13 @@ function symbolViewHtml(model, on, ticked) {
       && !isAlongDirection(e, part.direction, model.lattice))).length;
     const crossing = groupByLatticeTranslation(shown.filter((e) => e.family === 'axes'
       && !isAlongDirection(e, part.direction, model.lattice))).length;
-    const centres = shown.some((e) => e.family === 'inversion' && !isAlongDirection(e, part.direction, model.lattice));
+    // The points left out, by what they are: the inversion centres, the -4 points, ...
+    const points = sortSymbols(new Set(shown.filter((e) => e.family === 'inversion'
+      && !isAlongDirection(e, part.direction, model.lattice)).map((e) => e.symbol)))
+      .map((sym) => (sym === '-1' ? 'the inversion centres' : `the ${escapeHtml(symbolMeaning(sym)?.label ?? sym)} points`));
     const left = [across ? `${across} ${across === 1 ? 'plane' : 'planes'}` : '',
       crossing ? `${crossing} ${crossing === 1 ? 'axis' : 'axes'}` : ''].filter(Boolean).join(' and ');
-    const out = [left ? `${left} across it` : '', centres ? 'the inversion centres' : ''].filter(Boolean).join(', and ');
+    const out = [left ? `${left} across it` : '', points.join(' and ')].filter(Boolean).join(', and ');
     note = `Along ${escapeHtml(dir)}: the axes along it and the planes that contain it, every copy in the cell;
       looked down, the International Tables' diagram.${plus}
       ${out ? `<span class="sym-el-view-left">Not drawn here: ${out}.</span>` : ''}
