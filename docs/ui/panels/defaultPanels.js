@@ -229,8 +229,9 @@ function buildFeaturesBody(body) {
   // Fast | Auto | Advanced polyhedra search, with what runs now underneath.
   group.appendChild(createPolyhedraSearchRow());
 
-  // During playback: how much longer than its cutoff a bond (and the
-  // polyhedron corner with it) may get before it breaks.
+  // While frames play (trajectory, relaxation, MD): how much longer than
+  // its cutoff a bond (and the polyhedron corner with it) may get before it
+  // breaks.
   group.appendChild(createBondBreakToleranceRow());
 
   const completePolyhedra = detachStaticRow('completePolyhedraToggle');
