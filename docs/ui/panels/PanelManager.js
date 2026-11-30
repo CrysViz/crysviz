@@ -135,8 +135,9 @@ const panelPrefDefaults = {
   // Lattice Plots ▸ card heights the user dragged, px by plot id
   // (ui/LatticePlotsPanel.js); empty = every card flex-shares the stack.
   latticePlotHeights: {},
-  // Font size of each Plotly chart, by plot id (ui/plotFontScale.js); a chart
-  // at the default size has no entry.
+  // Font size of every Plotly chart (ui/plotFontScale.js), and the older
+  // size per plot id it replaces (read once, then emptied).
+  plotFontScale: 1,
   plotFontScales: {},
   // EOS Plots ▸ "V vs P": the P-V card drawn as V(P), pressure across
   // (ui/EOSPlotsPanel.js).

@@ -6,7 +6,7 @@
 import { eosForm } from './eosMath.js';
 import { loadPlotly } from '../utils/plotlyLoader.js';
 import { downloadBlob } from '../ui/SavePanel.js';
-import { withPlotFontScale } from '../ui/plotFontScale.js';
+import { withPlotFontScale, PLOT_FONT_SIZES } from '../ui/plotFontScale.js';
 
 const COLORS = {
   DATA: '#d62828',
@@ -54,7 +54,7 @@ function fontSizes(isExpanded) {
   // notch from an earlier pass that read as too large for the tick/legend text.
   return isExpanded
     ? { base: 22, tick: 19, title: 26, legend: 18, annotation: 18 }
-    : { base: 11, tick: 11, title: 12, legend: 10, annotation: 10 };
+    : { ...PLOT_FONT_SIZES };
 }
 
 function axisTitle(text, size, standoff) {

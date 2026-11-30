@@ -28,7 +28,7 @@
 import { loadPlotly } from '../utils/plotlyLoader.js';
 import { expandSplitItem, closeExpandedSplitItem } from './panels/SideDock.js';
 import { exportHistogramPNG } from './AnalysisPanels/histogramPlotly.js';
-import { withPlotFontScale } from './plotFontScale.js';
+import { withPlotFontScale, PLOT_FONT_SIZES } from './plotFontScale.js';
 
 // Default id for the chart div — there is only ever one trajectory plot
 // instance (see plotTheme below), so a fixed id is safe and is what lets
@@ -402,7 +402,12 @@ export function createTrajectoryPlot(hostEl, options = {}) {
   function chartSizes() {
     return isExpanded
       ? { base: 15, legend: 14, xTitle: 15, rowLabel: 15, tick: 14, scale: 1.5 }
-      : { base: 11, legend: 10, xTitle: 11, rowLabel: 11, tick: 10, scale: 1 };
+      : {
+        // The card view at the size every chart shares (ui/plotFontScale.js);
+        // a row's label is its axis title.
+        base: PLOT_FONT_SIZES.base, legend: PLOT_FONT_SIZES.legend, xTitle: PLOT_FONT_SIZES.title,
+        rowLabel: PLOT_FONT_SIZES.title, tick: PLOT_FONT_SIZES.tick, scale: 1,
+      };
   }
 
   // A legend only where a plot holds more than one line (T and T target);

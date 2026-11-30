@@ -4,7 +4,7 @@ Fits an equation of state — Birch–Murnaghan of third or second order, or Vin
 structures, typically the same cell at several volumes or pressures, relaxed. The data come from one of three places: the
 structures you have loaded, a scan computed with a potential, or a P/E/V data file. The fit plots
 open in a separate EOS Fit window in the wide dock on the right of the 3D scene; like any window,
-they can be dragged out to float or into the left bar. The **A** slider beside a plot's buttons sets that plot's font size (60–250 %, remembered for each plot; double-click it for 100 %).
+they can be dragged out to float or into the left bar. The **A** slider beside a plot's buttons sets the font size of every plot at once (60–250 %, remembered; double-click it for 100 %), so all plots, and the PNGs saved from them, share one font size.
 **V vs P** under the P vs V card turns it into volume against pressure (pressure across, volume
 up; remembered): its difference plots turn with it, the P difference to the right of the plot and
 the reference V difference below it.

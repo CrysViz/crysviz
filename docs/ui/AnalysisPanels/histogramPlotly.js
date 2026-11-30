@@ -9,7 +9,7 @@
 import { loadPlotly } from '../../utils/plotlyLoader.js';
 import { downloadBlob } from '../SavePanel.js';
 import { HISTOGRAM_COLORS, paletteColor } from './histogramColors.js';
-import { withPlotFontScale } from '../plotFontScale.js';
+import { withPlotFontScale, PLOT_FONT_SIZES } from '../plotFontScale.js';
 
 export { HISTOGRAM_COLORS };
 
@@ -93,9 +93,10 @@ export async function renderGroupedHistogram(plotId, {
   const dividerColor = isLight ? '#999999' : '#666666';
   const edgeColor = isLight ? 'rgba(0,0,0,0.13)' : 'rgba(255,255,255,0.13)';
   const barLineColor = isLight ? 'rgba(0,0,0,0.3)' : 'rgba(255,255,255,0.3)';
+  // The card view at the size every chart shares (ui/plotFontScale.js).
   const sizes = isExpanded
     ? { tick: 16, title: 19, legend: 15 }
-    : { tick: 13, title: 14, legend: 12 };
+    : { tick: PLOT_FONT_SIZES.tick, title: PLOT_FONT_SIZES.title, legend: PLOT_FONT_SIZES.legend };
 
   const data = groups.map((g, i) => {
     const isSelected = (k) => selected?.label === g.label && selected.index === k;
@@ -289,37 +290,8 @@ export function onHistogramBarClick(plotId, handler) {
   });
 }
 
-// "Slightly bigger" for the export specifically: the on-screen layout's font
-// sizes are tuned for a small on-screen card, and scale (below) keeps the
-// PNG sharp but doesn't fix the proportion — stretched across the much
-// larger export canvas, that same absolute size reads smaller than it did
-// on screen.
-const EXPORT_FONT_BUMP = 1.35;
-
-/** Every font-size path worth bumping for export: the base font, the legend,
- *  and each tick/title font for EVERY x/y axis actually present — scanned
- *  dynamically (xaxis, xaxis2, ..., yaxis, yaxis2, yaxis3, ...) rather than a
- *  fixed xaxis/yaxis pair, since some layouts (the trajectory plot's
- *  temperature/energy/force/pressure multi-axis view) have more than one of
- *  each. */
-function fontSizePaths(layout) {
-  const paths = [];
-  if (layout?.font?.size != null) paths.push('font.size');
-  if (layout?.legend?.font?.size != null) paths.push('legend.font.size');
-  for (const key of Object.keys(layout ?? {})) {
-    if (!/^[xy]axis\d*$/.test(key)) continue;
-    if (layout[key]?.tickfont?.size != null) paths.push(`${key}.tickfont.size`);
-    if (layout[key]?.title?.font?.size != null) paths.push(`${key}.title.font.size`);
-  }
-  return paths;
-}
-
-function getByPath(obj, path) {
-  return path.split('.').reduce((o, k) => o?.[k], obj);
-}
-
 export async function exportHistogramPNG(plotId) {
-  // Plotly.downloadImage rejected overlap; toImage does not, so serialize font changes.
+  // Plotly.downloadImage rejected overlap; toImage does not, so serialize exports.
   if (exportInProgress) return;
   exportInProgress = true;
   try {
@@ -332,22 +304,12 @@ export async function exportHistogramPNG(plotId) {
     // image sharp even for a compact ~66px-tall card.
     const width = Math.max(plotDiv?.offsetWidth || 0, 900);
     const height = Math.max(plotDiv?.offsetHeight || 0, 500);
-
-    // Bump every font size up just for the export, then put the live chart
-    // back exactly as it was — relayout (not react) so nothing else about the
-    // chart's data/traces is touched.
-    const paths = fontSizePaths(plotDiv?.layout);
-    const original = Object.fromEntries(paths.map((p) => [p, getByPath(plotDiv.layout, p)]));
-    const bumped = Object.fromEntries(paths.map((p) => [p, original[p] * EXPORT_FONT_BUMP]));
-
-    if (paths.length) await Plotly.relayout(plotId, bumped);
-    try {
-      const dataUrl = await Plotly.toImage(plotId, { format: 'png', width, height, scale: 3 });
-      const blob = await (await fetch(dataUrl)).blob();
-      downloadBlob(plotId + '.png', blob);
-    } finally {
-      if (paths.length) await Plotly.relayout(plotId, original);
-    }
+    // The fonts as on screen: the plot font size (ui/plotFontScale.js) sets
+    // every chart's, so exports of all charts share one size (at scale 3, as
+    // the EOS, Lattice and Phonon exports).
+    const dataUrl = await Plotly.toImage(plotId, { format: 'png', width, height, scale: 3 });
+    const blob = await (await fetch(dataUrl)).blob();
+    downloadBlob(plotId + '.png', blob);
   } finally {
     exportInProgress = false;
   }

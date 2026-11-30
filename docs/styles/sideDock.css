@@ -279,10 +279,19 @@ body.panel-hidden #viewArea.split-dock-bottom .split-handle {
   display: inline-flex;
   align-items: center;
   gap: var(--sp-1);
-  margin-right: auto;
+  /* Not the global label's 16 px / 8 px margins: they set the slider 4 px
+     below the buttons and toggles beside it. */
+  margin: 0 auto 0 0;
   color: var(--muted-fg);
   font-size: var(--fs-sm);
   cursor: pointer;
+}
+
+/* The expanded view's toggles grow (EOSPanel.css .eos-mini-toggle): the A
+   grows with them. */
+.split-item.expanded .plot-font-scale {
+  font-size: var(--fs-lg);
+  gap: var(--sp-2);
 }
 
 .plot-font-scale .plot-font-scale-icon {

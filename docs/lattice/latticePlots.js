@@ -7,7 +7,7 @@
 
 import { loadPlotly } from '../utils/plotlyLoader.js';
 import { getPlotTheme } from '../eos/eosPlots.js';
-import { withPlotFontScale } from '../ui/plotFontScale.js';
+import { withPlotFontScale, PLOT_FONT_SIZES } from '../ui/plotFontScale.js';
 
 export { togglePlotTheme, getPlotTheme, exportPlotAsPNG, resizePlot, clearPlot } from '../eos/eosPlots.js';
 
@@ -27,7 +27,7 @@ export const SERIES_COLORS = {
 function fontSizes(isExpanded) {
   return isExpanded
     ? { base: 20, tick: 17, title: 22, legend: 16 }
-    : { base: 11, tick: 11, title: 12, legend: 10 };
+    : { ...PLOT_FONT_SIZES };
 }
 
 /** Marker sizes scale with the fonts in the expanded view — otherwise the

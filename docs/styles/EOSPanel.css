@@ -375,11 +375,14 @@
   min-width: 0; /* let the two plots actually shrink to share the row */
 }
 
-/* P-V plot only: a mini "Show Error Plots" toggle on the left (empty space
-   there), action buttons kept on the right. */
-.eos-plot-actions-split {
+/* P-V plot only: the mini toggles (Show Error Plots, V vs P) on the left
+   (empty space there), the font slider and action buttons kept on the right.
+   Two classes: sideDock.css, loaded later, sets .split-item-actions to
+   flex-end, which put the toggles right up against the slider. */
+.split-item-actions.eos-plot-actions-split {
   justify-content: space-between;
   align-items: center;
+  column-gap: var(--sp-4);
 }
 
 .eos-plot-actions-right {

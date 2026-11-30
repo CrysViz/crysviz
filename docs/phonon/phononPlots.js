@@ -6,7 +6,7 @@
 import { loadPlotly } from '../utils/plotlyLoader.js';
 import { getPlotTheme } from '../eos/eosPlots.js';
 import { prettyLabel } from './phononSession.js';
-import { withPlotFontScale } from '../ui/plotFontScale.js';
+import { withPlotFontScale, PLOT_FONT_SIZES } from '../ui/plotFontScale.js';
 
 export { togglePlotTheme, getPlotTheme, exportPlotAsPNG, resizePlot, clearPlot } from '../eos/eosPlots.js';
 
@@ -27,7 +27,7 @@ const COLORS = {
 function fontSizes(isExpanded) {
   return isExpanded
     ? { base: 20, tick: 17, title: 22, legend: 16, annotation: 16 }
-    : { base: 11, tick: 11, title: 12, legend: 10, annotation: 10 };
+    : { ...PLOT_FONT_SIZES };
 }
 
 function baseLayout(plotId, isExpanded) {
