@@ -137,11 +137,11 @@ cannot become a trajectory.
 Drop a table with Volume, Energy and Pressure columns, separated by spaces, tabs, commas (.csv)
 or semicolons; Energy or Pressure may be left out (a P–V or an E–V file). A header names the columns,
 as the first line or a comment line before the data (`# V E P`, `Volume(A^3) Energy(eV)
-Pressure(GPa)`, `V [A^3] P [GPa]`; V/Volume, E/Energy/Etot/TOTEN, P/Pressure, units allowed). Without
-a header the columns are told by their values: all negative is the energy, both signs the pressure,
-and of two all-positive columns the volume is the one that changes least. The line under the drop
-zone says which column was taken for what; rows without numbers are skipped and counted. Its units
-are set above the drop zone.
+Pressure(GPa)`, `V [A^3] P [GPa]`; V/Volume, E/Energy/Etot/TOTEN, P/Pressure, units allowed). The
+header is required: a file without one, or whose header names no volume and no energy or pressure
+column, is not fitted, and a notice asks for one (columns are never guessed from their values). The
+line under the drop zone says which column was taken for what; rows without numbers are skipped and
+counted. Its units are set above the drop zone.
 
 A **Reference** file (pressures and volumes to compare with, e.g. from experiment) has P and V
 columns and, optionally, an error column, in any order named by a header (`# P V err`; else P V

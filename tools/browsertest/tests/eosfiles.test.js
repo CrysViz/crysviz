@@ -1,10 +1,12 @@
 // EOS window, data and reference files (eos/eosMath.js detectColumns,
 // parseReferenceData; ui/EOSPanel.js): every way of writing the same BM3
-// table gives the same fit — headers with units and digits, comment
-// headers, no header (columns told by their values, energies not taken for
-// pressures), .csv, tabs, CRLF, an E-V-only file — and a reference file of
-// two columns (no errors) or a .csv draws its points and fit, while one
-// with no rows says so instead of drawing a flat line.
+// table with a header gives the same fit — names with units and digits,
+// comment headers, .csv, tabs, CRLF, an E-V-only file; a file without a
+// header, or whose header does not name its columns, is not fitted but
+// answered with a notice asking for one (columns are never guessed from
+// their values); and a reference file of two columns (no errors) or a .csv
+// draws its points and fit, while one with no rows says so instead of
+// drawing a flat line.
 'use strict';
 const H = require('../harness');
 const L = require('../eosHelpers');
@@ -13,9 +15,15 @@ const VOL = [34, 36, 38, 40, 42, 44, 46];
 const value = (V, c) => (c === 'V' ? V : c === 'E' ? L.bmE(V) : L.bmP(V)).toFixed(6);
 const table = (cols, header, sep = ' ', eol = '\n') =>
   [...(header === null ? [] : [header]), ...VOL.map((V) => cols.map((c) => value(V, c)).join(sep))].join(eol) + eol;
-// Compression only: every pressure positive (two all-positive columns).
-const SQUEEZED = [30, 31, 32, 33, 34, 35, 36];
-const squeezed = SQUEEZED.map((V) => `${V} ${L.bmE(V).toFixed(6)} ${L.bmP(V).toFixed(6)}`).join('\n');
+// The notice a data file without named columns brings up (ui/ConfirmModal.js).
+const notice = (page) => page.evaluate(() => {
+  const modal = document.getElementById('confirmModal');
+  return modal && !modal.hidden ? {
+    title: document.getElementById('confirmModalTitle')?.textContent,
+    message: document.getElementById('confirmModalMessage')?.textContent,
+  } : null;
+});
+const dismiss = (page) => page.evaluate(() => document.getElementById('confirmModalOk')?.click());
 
 (async () => {
   const { browser, page, errors } = await H.launchApp();
@@ -25,7 +33,6 @@ const squeezed = SQUEEZED.map((V) => `${V} ${L.bmE(V).toFixed(6)} ${L.bmP(V).toF
 
   const both = [
     ['# V E P', table(['V', 'E', 'P'], '# V E P')],
-    ['no header', table(['V', 'E', 'P'], null)],
     ['Volume(A^3) Energy(eV) Pressure(GPa)', table(['V', 'E', 'P'], 'Volume(A^3) Energy(eV) Pressure(GPa)')],
     ['# Volume[A3] Energy[eV] Pressure[GPa]', table(['V', 'E', 'P'], '# Volume[A3] Energy[eV] Pressure[GPa]')],
     ['V [A^3]  E [eV]  P [GPa]', table(['V', 'E', 'P'], 'V [A^3]  E [eV]  P [GPa]')],
@@ -44,11 +51,23 @@ const squeezed = SQUEEZED.map((V) => `${V} ${L.bmE(V).toFixed(6)} ${L.bmP(V).toF
       JSON.stringify({ status: r.status, info: r.info, ev: r.ev, pv: r.pv }));
   }
 
-  await h.dataFile(squeezed, 'squeezed.dat');
+  // No header: a notice, no fit; the fit shown stays and says so.
+  await h.dataFile(table(['V', 'E', 'P'], null), 'bare.dat');
+  await page.waitForTimeout(600);
+  let n = await notice(page);
+  let r = await h.read();
+  H.check('a file without a header: a notice asks for one ("# V E P"), nothing is fitted, the previous fit stays',
+    n?.title === 'No column header found' && /# V E P/.test(n?.message ?? '') && /bare\.dat: no column header — not fitted\. The fit shown is still of the previous data/.test(r.status ?? ''),
+    JSON.stringify({ n, status: r.status }));
+  await dismiss(page);
   await page.waitForTimeout(300);
-  let r = await h.settled((s) => /^Fit complete/.test(s.status ?? ''), 30000);
-  H.check('no header, every pressure positive: volume, energy and pressure columns still told apart',
-    /Volume: 1, Energy: 2, Pressure: 3/.test(r.info ?? '') && L.near(r.pv.V0, 40, 0.01), JSON.stringify({ info: r.info, pv: r.pv }));
+  H.check('...and OK closes the notice', (await notice(page)) === null);
+  await h.dataFile(table(['V', 'E', 'P'], 'a b c'), 'names.dat');
+  await page.waitForTimeout(600);
+  n = await notice(page);
+  H.check('a header that names no volume column: a notice too', n?.title === 'Columns not named' && /no volume/.test(n?.message ?? ''), JSON.stringify(n));
+  await dismiss(page);
+  await page.waitForTimeout(300);
 
   await h.dataFile(table(['V', 'E'], 'V E'), 'ev.dat');
   await page.waitForTimeout(300);
@@ -56,11 +75,11 @@ const squeezed = SQUEEZED.map((V) => `${V} ${L.bmE(V).toFixed(6)} ${L.bmP(V).toF
   H.check('an E-V file: the E-V fit, no P-V fit, and the window says E-V only',
     r.evShown && !r.pvShown && L.near(r.ev.V0, 40, 1e-3) && /E-V only/.test(r.info ?? ''), JSON.stringify({ info: r.info, ev: r.ev, pvShown: r.pvShown }));
 
-  await h.dataFile('40\n42\n44\n', 'one.dat');
+  await h.dataFile('V E P X\n40 -10.1 5\n42 -10.3 1\n', 'short.dat');
   await page.waitForTimeout(600);
   r = await h.read();
-  H.check('a file whose columns cannot be told apart: an error naming the file, the previous fit kept and said so',
-    /one\.dat could not be read/.test(r.status ?? '') && /still of the previous data/.test(r.status ?? ''), r.status);
+  H.check('a file that cannot be read (rows shorter than its header): an error naming the file, the previous fit kept and said so',
+    /short\.dat could not be read/.test(r.status ?? '') && /still of the previous data/.test(r.status ?? '') && (await notice(page)) === null, r.status);
 
   // Reference files over a fit of the table.
   await h.dataFile(table(['V', 'E', 'P'], '# V E P'), 'main.dat');
@@ -85,6 +104,6 @@ const squeezed = SQUEEZED.map((V) => `${V} ${L.bmE(V).toFixed(6)} ${L.bmP(V).toF
   H.check('a reference file without rows: an error, and the reference shown before stays',
     /Error loading reference: no rows/.test(r.status ?? '') && r.pvTraces.some((t) => t.name === 'Reference' && t.n === 7), JSON.stringify({ status: r.status }));
 
-  H.check('no page errors', errors.filter((e) => !/could not be read|Could not tell|no rows/.test(e)).length === 0, errors.slice(0, 4).join(' | '));
+  H.check('no page errors', errors.filter((e) => !/No data rows|no rows/.test(e)).length === 0, errors.slice(0, 4).join(' | '));
   await H.finish(browser);
 })().catch(H.crash);

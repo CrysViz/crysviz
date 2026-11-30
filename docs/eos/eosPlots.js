@@ -6,7 +6,7 @@
 import { eosForm } from './eosMath.js';
 import { loadPlotly } from '../utils/plotlyLoader.js';
 import { downloadBlob } from '../ui/SavePanel.js';
-import { withPlotFontScale, PLOT_FONT_SIZES } from '../ui/plotFontScale.js';
+import { withPlotFontScale, getPlotFontScale, PLOT_FONT_SIZES } from '../ui/plotFontScale.js';
 
 const COLORS = {
   DATA: '#d62828',
@@ -144,13 +144,21 @@ export function onEOSPointClick(plotId, handler) {
   wirePointClick(plotId);
 }
 
+// Each chart's last draw (its plot function with its arguments): a plot font
+// size change draws it again, so where its legend goes (keepLegendClear)
+// follows the new size — scaling the live layout's fonts alone left the
+// legend and the parameter box running into each other.
+/** @type {Map<string, () => Promise<void>>} */
+const lastDraws = new Map();
+
 async function renderInto(plotId, data, layout) {
   const Plotly = await loadPlotly();
   // The plots window may close while Plotly is loading. newPlot throws when
   // its target has disappeared, so treat a closed window as a cancelled draw.
   if (!document.getElementById(plotId)) return;
   const config = { responsive: true, displayModeBar: false };
-  await Plotly.newPlot(plotId, data, withPlotFontScale(plotId, layout, config), config);
+  const onRescale = () => { lastDraws.get(plotId)?.().catch((error) => console.error('EOS plot redraw failed:', error)); };
+  await Plotly.newPlot(plotId, data, withPlotFontScale(plotId, layout, config, { onRescale }), config);
   renderGeneration.set(plotId, (renderGeneration.get(plotId) || 0) + 1);
   wirePointClick(plotId);
   requestAnimationFrame(() => {
@@ -190,6 +198,44 @@ function shownRing(plotId, xs, ys, currentIndex, size, axes = {}) {
 
 /** The parameter box of a fit: V0, K0, K0' (marked when the form holds it
  *  fixed), and the form's short name. */
+// A text's width in px in the plots' font (canvas metrics).
+/** @type {CanvasRenderingContext2D | null | undefined} */
+let measure;
+function textWidth(text, px) {
+  if (measure === undefined) measure = document.createElement('canvas').getContext('2d');
+  if (!measure) return text.length * px * 0.6;
+  measure.font = `${px}px 'CrysViz Sans', 'CrysViz Sans Math', sans-serif`;
+  return measure.measureText(text).width;
+}
+
+/**
+ * The parameter box sits at the top centre and the legend at the top right;
+ * in a narrow card at a large plot font size they run into each other. Then
+ * the legend goes outside the plot, on the right (Plotly widens the margin
+ * for it). Measured at the sizes they will be drawn at, so a card where both
+ * fit keeps its layout.
+ * @param {string} plotId
+ * @param {any} layout
+ * @param {any[]} data
+ */
+function keepLegendClear(plotId, layout, data) {
+  const box = layout.annotations?.[0];
+  const el = document.getElementById(plotId);
+  if (!box || !el?.clientWidth || box.xanchor !== 'center' || layout.legend?.xanchor !== 'right') return;
+  const names = data.filter((t) => t.showlegend !== false && t.name).map((t) => String(t.name));
+  if (!names.length) return;
+  const scale = getPlotFontScale();
+  const width = el.clientWidth - (layout.margin?.l ?? 0) - (layout.margin?.r ?? 0);
+  const boxPx = box.font.size * scale;
+  const legendPx = layout.legend.font.size * scale;
+  const boxWidth = Math.max(...String(box.text).split('<br>').map((line) => textWidth(line.replace(/<[^>]+>/g, ''), boxPx))) + 12;
+  // Each entry: its symbol (~40 px) and its name, with the legend's padding.
+  const legendWidth = Math.max(...names.map((name) => textWidth(name, legendPx))) + 40 + legendPx;
+  const boxRight = box.x * width + boxWidth / 2;
+  const legendLeft = layout.legend.x * width - legendWidth;
+  if (boxRight + 4 > legendLeft) Object.assign(layout.legend, { x: 1.02, xanchor: 'left' });
+}
+
 function paramText(form, V0, K0, K0Prime, prefix = '', volUnit = 'Å³') {
   const k0p = form.fixedK0Prime === null ? K0Prime.toFixed(2) : `${form.fixedK0Prime} (fixed)`;
   return `${prefix}${form.short}<br>V₀ = ${V0.toFixed(2)} ${volUnit}<br>K₀ = ${K0.toFixed(2)} GPa<br>K₀′ = ${k0p}`;
@@ -312,6 +358,7 @@ function plotUnits(ctx) {
  *         labels?: string[] (hover text per point),
  *         currentIndex?: number | null (point shown in the viewer, ringed) } */
 export async function plotEV(plotId, ctx, isExpanded = false) {
+  lastDraws.set(plotId, () => plotEV(plotId, ctx, isExpanded));
   const { volumes, energies, evParams } = ctx;
   const form = eosForm(ctx.form);
   const vMin = Math.min(...volumes);
@@ -344,6 +391,7 @@ export async function plotEV(plotId, ctx, isExpanded = false) {
   const ring = shownRing(plotId, volumes, energies, ctx.currentIndex, 13 * mScale);
   if (ring) data.push(ring);
   layout.shapes = bandShapes(ctx.marks, 'x', 'paper');
+  keepLegendClear(plotId, layout, data);
 
   await renderInto(plotId, data, layout);
 }
@@ -404,6 +452,7 @@ function transposeFigure(data, layout) {
  * its parameters, with no data markers.
  */
 export async function plotPV(plotId, ctx, isExpanded = false) {
+  lastDraws.set(plotId, () => plotPV(plotId, ctx, isExpanded));
   const { volumes, evParams, referenceData, referenceFit, showErrorPlots } = ctx;
   const form = eosForm(ctx.form);
   const pAt = (V, V0, K0, K0Prime) => form.pressure(V, V0, K0, K0Prime);
@@ -636,6 +685,7 @@ export async function plotPV(plotId, ctx, isExpanded = false) {
   }
 
   if (ctx.flip) flipPV(data, layout, { showPDiff, showVDiff, legendOutside, sizes, isExpanded, volTitle });
+  else if (!legendOutside) keepLegendClear(plotId, layout, data);
   await renderInto(plotId, data, layout);
 }
 
@@ -688,6 +738,7 @@ function flipPV(data, layout, { showPDiff, showVDiff, legendOutside, sizes, isEx
  *        refName: string }
  */
 export async function plotDH(plotId, ctx, isExpanded = false) {
+  lastDraws.set(plotId, () => plotDH(plotId, ctx, isExpanded));
   const layout = baseLayout(plotId, 'Pressure (GPa)', `ΔH (${ctx.unit})`, isExpanded);
   const sizes = fontSizes(isExpanded);
   const mScale = markerScale(isExpanded);
@@ -747,6 +798,7 @@ export async function exportPlotAsPNG(plotId) {
 /** Wipes a chart back to empty (e.g. resetting the overall fit) — best-effort,
  *  since there may be no chart yet to purge. */
 export async function clearPlot(plotId) {
+  lastDraws.delete(plotId);
   try {
     const Plotly = await loadPlotly();
     if (document.getElementById(plotId)) await Plotly.purge(plotId);

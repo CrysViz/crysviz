@@ -1,7 +1,7 @@
 // EOS data files: column detection (docs/eos/eosMath.js detectColumns).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { detectColumns, parseReferenceData } from '../../docs/eos/eosMath.js';
+import { detectColumns, parseReferenceData, DataHeaderError } from '../../docs/eos/eosMath.js';
 
 const rows = ['40.0 -10.10 5.0', '42.0 -10.30 1.0', '44.0 -10.25 -1.5'];
 
@@ -19,11 +19,9 @@ test('other comment lines are skipped; the last name row before the data is the 
   assert.deepEqual(out.columnInfo.headers, ['volume', 'energy', 'pressure']);
 });
 
-test('a plain header line and a headerless file still work', () => {
+test('a plain header line works; a file without a header is refused, not guessed', () => {
   assert.deepEqual(detectColumns(['V E P', ...rows]).pressures, [5, 1, -1.5]);
-  const bare = detectColumns(rows);
-  assert.equal(bare.columnInfo.hasHeaders, false);
-  assert.equal(bare.volumes.length, 3);
+  assert.throws(() => detectColumns(rows), (e) => e instanceof DataHeaderError && e.code === 'NO_HEADER' && /# V E P/.test(e.message));
 });
 
 test('no data rows is an error, not an empty fit', () => {
@@ -61,16 +59,11 @@ test('reference data: a descriptive comment is not taken for the header', () => 
 // pressures, V and E swapped, a header read as data), or not at all.
 const roles = (out) => [out.columnInfo.v, out.columnInfo.e, out.columnInfo.p];
 
-test('no header: energies (all negative) are not taken for pressures', () => {
-  const out = detectColumns(rows);
-  assert.deepEqual(roles(out), [0, 1, 2]);
-  assert.deepEqual(out.energies, [-10.1, -10.3, -10.25]);
-  // Compression only (all pressures positive): the volume is the column
-  // spanning the smaller ratio.
-  const squeezed = detectColumns(['40.0 -10.10 30', '42.0 -10.30 15', '44.0 -10.25 5']);
-  assert.deepEqual(roles(squeezed), [0, 1, 2]);
-  const pv = detectColumns(['0.5 44', '10 40', '20 37']);
-  assert.deepEqual([pv.pressures, pv.volumes, pv.energies], [[0.5, 10, 20], [44, 40, 37], null]);
+test('no header: refused whatever the values (a remark is no header either)', () => {
+  const noHeader = (e) => e instanceof DataHeaderError && e.code === 'NO_HEADER';
+  assert.throws(() => detectColumns(['40.0 -10.10 30', '42.0 -10.30 15', '44.0 -10.25 5']), noHeader);
+  assert.throws(() => detectColumns(['0.5 44', '10 40', '20 37']), noHeader);
+  assert.throws(() => detectColumns(['# EOS scan of Si', ...rows]), noHeader);
 });
 
 test('header names with units and digits name the columns', () => {
@@ -102,10 +95,13 @@ test('csv, semicolons, trailing remarks, Fortran exponents and a Unicode minus',
   assert.equal(odd.columnInfo.skipped, 1);
 });
 
-test('columns that cannot be told apart are an error, not a guess', () => {
-  // One column; or two with values of both signs (no volume column).
-  assert.throws(() => detectColumns(['40', '42', '44']), /Could not tell/);
-  assert.throws(() => detectColumns(['# a b', '1 -2', '-3 4']), /Could not tell/);
+test('a header that does not name a volume and a pressure or energy is refused', () => {
+  const unnamed = (e) => e instanceof DataHeaderError && e.code === 'HEADER_NAMES';
+  assert.throws(() => detectColumns(['a b c', ...rows]), unnamed);
+  assert.throws(() => detectColumns(['V H S', ...rows]), (e) => unnamed(e) && /pressure or energy/.test(e.message));
+  assert.throws(() => detectColumns(['E P X', ...rows]), (e) => unnamed(e) && /no volume/.test(e.message));
+  // Columns it does not name are left out.
+  assert.deepEqual(detectColumns(['V E P H', '40 -10.1 5 1', '42 -10.3 1 2']).columnInfo.e, 1);
 });
 
 test('reference data: two columns (no errors), csv, units of their own, bad rows skipped', () => {

@@ -142,17 +142,32 @@ function dataColumnRole(name) {
   return null;
 }
 
+/** The header line a data file needs, as the window's notice shows it. */
+export const DATA_HEADER_HINT = 'Add a header line naming the columns, e.g. "# V E P" (or "# V P" for a P–V file, "# V E" for an E–V file): '
+  + 'V/Volume, E/Energy, P/Pressure, units allowed ("Volume(A^3) Energy(eV) Pressure(GPa)").';
+
+/** A data file whose columns are not named: no header, or a header that
+ *  does not name a volume and a pressure or energy column. `code` tells the
+ *  two apart ('NO_HEADER', 'HEADER_NAMES'). */
+export class DataHeaderError extends Error {
+  /** @param {string} message @param {'NO_HEADER'|'HEADER_NAMES'} code */
+  constructor(message, code) {
+    super(message);
+    this.name = 'DataHeaderError';
+    this.code = code;
+  }
+}
+
 /**
- * Read an EOS data file: which column holds V, E and P, and their values.
- * By the header's names when there is a header; columns it does not name
- * (or every column, without a header) by their values: all negative is
- * the energy, values of both signs the pressure, and of two all-positive
- * columns the one spanning the smaller ratio (max / min) the volume — an
- * EOS scan compresses by tens of percent while its pressures change many
- * times over. Volume and one of energy and pressure are required: a P–V
- * file has no energies (energies null), an E–V file no pressures
- * (pressures null). Rows with a missing or non-numeric value in a column
- * used are skipped (columnInfo.skipped counts them).
+ * Read an EOS data file: which column holds V, E and P, by the names of its
+ * header — never guessed from the values (whether a column is a volume, an
+ * energy or a pressure cannot be told reliably across units), so a file
+ * without a header, or whose header does not name them, is refused with a
+ * DataHeaderError the window shows as a notice. Volume and one of energy
+ * and pressure are required: a P–V file has no energies (energies null), an
+ * E–V file no pressures (pressures null). Columns the header names otherwise
+ * are ignored. Rows with a missing or non-numeric value in a column used are
+ * skipped (columnInfo.skipped counts them).
  * @param {string[]} lines
  */
 export function detectColumns(lines) {
@@ -175,41 +190,23 @@ export function detectColumns(lines) {
       if (isNameRow(names) && names.length === first.length && names.some((n) => dataColumnRole(n))) headers = names;
     }
   }
-  const nColumns = headers ? headers.length : first.length;
-  const table = rows.map((line) => lineFields(line).map(fieldNumber)).filter((values) => values.length === nColumns);
-  if (!table.some((values) => values.some(Number.isFinite))) {
-    throw new Error(headers
-      ? `No data rows with ${nColumns} numeric columns found (the header names ${nColumns}: ${headers.join(' ')}).`
-      : `No data rows with ${nColumns} numeric columns found.`);
-  }
+  if (!headers) throw new DataHeaderError(`No header line found. ${DATA_HEADER_HINT}`, 'NO_HEADER');
 
   const role = { v: -1, e: -1, p: -1 };
-  if (headers) {
-    headers.forEach((name, i) => {
-      const r = dataColumnRole(name);
-      if (r && role[r] === -1) role[r] = i;
-    });
-  }
-  // Columns the header does not name, by their values.
-  const taken = new Set(Object.values(role));
-  const free = [...Array(nColumns).keys()].filter((i) => !taken.has(i) && (!headers || !dataColumnRole(headers[i])));
-  const stats = (i) => {
-    const xs = table.map((values) => values[i]).filter(Number.isFinite);
-    return { neg: xs.length > 0 && xs.every((x) => x < 0), pos: xs.length > 0 && xs.every((x) => x > 0), ratio: Math.max(...xs) / Math.min(...xs) };
-  };
-  const neg = free.filter((i) => stats(i).neg);
-  const pos = free.filter((i) => stats(i).pos).sort((a, b) => stats(a).ratio - stats(b).ratio);
-  const mixed = free.filter((i) => !stats(i).neg && !stats(i).pos);
-  if (role.e === -1 && neg.length) role.e = neg.shift();
-  if (role.p === -1 && mixed.length) role.p = mixed.shift();
-  if (role.v === -1 && pos.length) role.v = pos.shift();
-  if (role.p === -1 && pos.length) role.p = pos.shift();
-  if (role.p === -1 && neg.length && role.e !== -1) role.p = neg.shift();
+  headers.forEach((name, i) => {
+    const r = dataColumnRole(name);
+    if (r && role[r] === -1) role[r] = i;
+  });
   if (role.v === -1 || (role.p === -1 && role.e === -1)) {
-    throw new Error('Could not tell which column holds the volumes and which the energies or pressures. '
-      + 'Name them in a header line, e.g. "# V E P" (V/Volume, E/Energy, P/Pressure; Energy or Pressure may be left out).');
+    throw new DataHeaderError(`The header (${headers.join(' ')}) names no ${role.v === -1 ? 'volume' : 'pressure or energy'} column. ${DATA_HEADER_HINT}`,
+      'HEADER_NAMES');
   }
 
+  const nColumns = headers.length;
+  const table = rows.map((line) => lineFields(line).map(fieldNumber)).filter((values) => values.length === nColumns);
+  if (!table.some((values) => values.some(Number.isFinite))) {
+    throw new Error(`No data rows with ${nColumns} numeric columns found (the header names ${nColumns}: ${headers.join(' ')}).`);
+  }
   const used = [role.v, role.e, role.p].filter((i) => i >= 0);
   const kept = table.filter((values) => used.every((i) => Number.isFinite(values[i])));
   if (!kept.length) throw new Error('No data rows with numbers in the volume and energy or pressure columns.');
@@ -219,10 +216,8 @@ export function detectColumns(lines) {
     energies: column(role.e),
     volumes: column(role.v),
     columnInfo: {
-      p: role.p, e: role.e, v: role.v,
-      headers: headers ?? Array.from({ length: nColumns }, (_, i) => `col${i + 1}`),
-      hasHeaders: !!headers, hasEnergy: role.e >= 0, hasPressure: role.p >= 0,
-      skipped: rows.length - kept.length,
+      p: role.p, e: role.e, v: role.v, headers, hasHeaders: true,
+      hasEnergy: role.e >= 0, hasPressure: role.p >= 0, skipped: rows.length - kept.length,
     },
   };
 }

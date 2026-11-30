@@ -10,6 +10,7 @@
 //     points and the two branches are transposed too (drawn on a scratch div)
 //   - off again gives back the very same P-V chart; the choice is remembered
 //     across a reload, the expanded view and the PNG export follow it
+//   - at a large plot font size the parameter box and the legend stay apart
 // Needs SciPy in Pyodide from jsdelivr; offline, point CRYSVIZ_PYODIDE_DIR at
 // an unpacked Pyodide 0.25.0 (harness.js).
 'use strict';
@@ -228,5 +229,27 @@ const sameArray = (a, b) => Array.isArray(a) && Array.isArray(b) && a.length ===
   H.check('after a reload the switch is still on and the fit is drawn V vs P',
     reloaded.toggle === true && reloaded.heading === 'V vs P' && sameArray(trace(reloaded, 'Data').y, VOLUMES), JSON.stringify(reloaded.heading));
   await flip(false);
+
+  // A large plot font size: the parameter box (top centre) and the legend
+  // (top right) must not run into each other — the legend goes outside on
+  // the right — and back at 11 px the legend is inside again.
+  const boxes = (px) => page.evaluate(async (tick) => {
+    const { applyPlotFontScale } = await import('./ui/plotFontScale.js');
+    applyPlotFontScale(tick / 11);
+    await new Promise((r) => setTimeout(r, 1500));
+    const rect = (el) => { const b = el?.getBoundingClientRect(); return b ? { l: b.left, r: b.right, t: b.top, b: b.bottom } : null; };
+    return Object.fromEntries(['ev-plot', 'pv-plot'].map((id) => {
+      const el = /** @type {any} */ (document.getElementById(id));
+      return [id, { legend: rect(el?.querySelector('g.legend')), box: rect(el?.querySelector('g.annotation')), x: el?.layout?.legend?.x }];
+    }));
+  }, px);
+  const apart = (a, b) => !!a && !!b && (a.r <= b.l || b.r <= a.l || a.b <= b.t || b.b <= a.t);
+  const large = await boxes(24);
+  H.check('at 24 px the parameter box and the legend do not overlap (E vs V and P vs V)',
+    apart(large['ev-plot'].legend, large['ev-plot'].box) && apart(large['pv-plot'].legend, large['pv-plot'].box), JSON.stringify(large));
+  const normal = await boxes(11);
+  H.check('back at 11 px the legend sits inside the plot, top right, again',
+    normal['ev-plot'].x === 0.98 && normal['pv-plot'].x === 0.98 && apart(normal['ev-plot'].legend, normal['ev-plot'].box), JSON.stringify(normal));
+  H.check('no page errors (font sizes)', errors.length === 0, errors[0] || '');
   await H.finish(browser);
 })().catch(H.crash);

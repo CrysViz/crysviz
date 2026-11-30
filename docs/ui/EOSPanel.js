@@ -18,7 +18,7 @@
 // that frame, and the frame on screen is ringed in both plots.
 
 import {
-  CONVERSION_FACTORS, detectColumns, parseReferenceData, formatParam, EOS_FORMS, DEFAULT_EOS_FORM, eosForm,
+  CONVERSION_FACTORS, detectColumns, DataHeaderError, parseReferenceData, formatParam, EOS_FORMS, DEFAULT_EOS_FORM, eosForm,
 } from '../eos/eosMath.js';
 import { fitEOS, fitReferencePV, analyzeEOS } from '../eos/eosFit.js';
 import { spaceGroupChanges, cellShapeSteps, SPACEGROUP_TOLERANCES } from '../eos/eosStructureChecks.js';
@@ -30,6 +30,7 @@ import {
 import { runEOSScan } from '../eos/eosCompute.js';
 import { setRedrawHandler, setPlotVisible, getShowErrorPlots, getFlipPV } from './EOSPlotsPanel.js';
 import { openPanel, closePanel, getPanel } from './panels/PanelManager.js';
+import { noticeDialog } from './ConfirmModal.js';
 import { ensureActiveCalculator, snapshotCurrentStructure } from './BackendPanel/AtomisticPanels.js';
 import { mountPotentialNotice, potentialLabel, potentialSource } from '../atomistic/potentialNotice.js';
 import { createRow, updateRow, selectStructure, onRowOrderChange, onRowRename, openNamePopup } from './FileBrowswerPanel.js';
@@ -490,18 +491,28 @@ async function handlePrimaryFile(container, file) {
     setFramePoints(null);
     state.nAtoms = null; // unknown: the energy noise floor is per cell
 
-    const { p, e, v, headers, hasHeaders, skipped } = columnData.columnInfo;
-    // Which column is which, by name or (without a header) by its values.
-    const column = (label, i) => `${label}: ${i + 1}${hasHeaders ? ` ("${headers[i]}")` : ''}`;
+    const { p, e, v, headers, skipped } = columnData.columnInfo;
+    // Which column is which, by the header's names.
+    const column = (label, i) => `${label}: ${i + 1} ("${headers[i]}")`;
     const found = [column('Volume', v), ...(e >= 0 ? [column('Energy', e)] : []), ...(p >= 0 ? [column('Pressure', p)] : [])];
-    const only = e < 0 ? ' — no Energy column found, P-V only' : (p < 0 ? ' — no Pressure column found, E-V only' : '');
+    const only = e < 0 ? ' — no Energy column, P-V only' : (p < 0 ? ' — no Pressure column, E-V only' : '');
     const skippedNote = skipped ? `; ${plural(skipped, 'row')} without numbers skipped` : '';
-    setDataInfo(container, `${file.name}: ${hasHeaders ? 'columns' : 'columns told by their values (no header)'} — `
-      + `${found.join(', ')}${only}${skippedNote}.`);
+    setDataInfo(container, `${file.name}: columns — ${found.join(', ')}${only}${skippedNote}.`);
   } catch (error) {
     // Nothing was read: whatever is shown stays, and says so.
-    setStatus(container, `Error: ${file.name} could not be read: ${error.message}`
-      + (state.volumes?.length ? ' The fit shown is still of the previous data.' : ''));
+    const kept = state.volumes?.length ? ' The fit shown is still of the previous data.' : '';
+    if (error instanceof DataHeaderError) {
+      // Columns are only taken by their names (a volume, an energy and a
+      // pressure cannot be told apart by their values across units): ask
+      // for the header in a notice the user cannot miss.
+      setStatus(container, `${file.name}: ${error.code === 'NO_HEADER' ? 'no column header' : 'its header does not name the columns'} — not fitted.${kept}`);
+      void noticeDialog(`${file.name}: ${error.message}`, {
+        title: error.code === 'NO_HEADER' ? 'No column header found' : 'Columns not named',
+        detail: '# V E P\n40.0  -10.10  5.0\n42.0  -10.30  1.0\n…',
+      });
+      return;
+    }
+    setStatus(container, `Error: ${file.name} could not be read: ${error.message}${kept}`);
     console.error(error);
     return;
   }
