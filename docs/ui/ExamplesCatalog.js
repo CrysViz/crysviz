@@ -70,6 +70,10 @@ function focusables() {
 
 function onKeydown(/** @type {KeyboardEvent} */ e) {
   if (!modal || modal.hidden) return;
+  // A dialog opened on top (the feature search's Ctrl+F, the reload
+  // confirm) owns its keys: Escape closes it, not the gallery underneath.
+  const target = /** @type {Element|null} */ (e.target instanceof Element ? e.target : null);
+  if (target && !modal.contains(target) && target.closest('[role="dialog"], dialog, [aria-modal="true"]')) return;
   // A single key ("x", an arrow) would otherwise also run its shortcut on
   // the view underneath; Ctrl/Cmd combinations (search, reload) pass.
   if (!e.ctrlKey && !e.metaKey && !e.altKey) e.stopPropagation();
@@ -150,12 +154,14 @@ function buildCard(entry) {
 
   const img = document.createElement('img');
   img.className = 'examples-thumb';
-  img.src = exampleAssetUrl(entry.thumbnail);
+  // loading/decoding before src: setting src starts the fetch, so lazy
+  // set afterwards would come too late.
+  img.loading = 'lazy';
+  img.decoding = 'async';
   img.alt = ''; // the title beside it names the card
   img.width = 320;
   img.height = 200;
-  img.loading = 'lazy';
-  img.decoding = 'async';
+  img.src = exampleAssetUrl(entry.thumbnail);
   // A missing thumbnail leaves a plain tile rather than a broken-image icon.
   img.addEventListener('error', () => img.classList.add('examples-thumb-missing'), { once: true });
 
@@ -217,7 +223,13 @@ function focusFirstCard() {
   (first ?? /** @type {HTMLElement|null} */ (modal.querySelector('#examplesCatalogClose')))?.focus({ preventScroll: true });
 }
 
+/** True while an example is being opened: a held Enter (key repeat)
+ *  would otherwise reopen the gallery from the link and open the first card
+ *  again, loading the same example twice. */
+let opening = false;
+
 async function chooseExample(id) {
+  if (opening) return;
   const entry = (await fetchExampleCatalog()).find((e) => e.id === id);
   if (!entry) return;
   // Close first: the progress overlay over the view is the loading
@@ -226,7 +238,12 @@ async function chooseExample(id) {
   const compact = isCompactViewport();
   closeExamplesCatalog({ restoreFocus: !compact });
   if (compact) closeMobilePanel();
-  await openExample(entry);
+  opening = true;
+  try {
+    await openExample(entry);
+  } finally {
+    opening = false;
+  }
 }
 
 /**
@@ -237,7 +254,7 @@ async function chooseExample(id) {
  */
 export async function openExamplesCatalog({ returnFocus = null } = {}) {
   build();
-  if (!modal.hidden) return;
+  if (!modal.hidden || opening) return;
   previousFocus = returnFocus ?? document.activeElement;
   modal.hidden = false;
   if (rendered) focusFirstCard();
@@ -251,8 +268,12 @@ export async function openExamplesCatalog({ returnFocus = null } = {}) {
 export function closeExamplesCatalog({ restoreFocus = true } = {}) {
   if (!modal || modal.hidden) return;
   modal.hidden = true;
-  const target = /** @type {HTMLElement|null} */ (previousFocus);
+  // What opened it may be gone by now (the feature search's input hides when
+  // it runs an action): fall back to the Browse examples link.
+  const opener = /** @type {HTMLElement|null} */ (previousFocus);
   previousFocus = null;
+  const visible = (/** @type {HTMLElement|null} */ el) => !!el && el.isConnected && el.getClientRects().length > 0;
+  const target = visible(opener) ? opener : /** @type {HTMLElement|null} */ (document.getElementById('examplesButton'));
   if (restoreFocus && target && typeof target.focus === 'function') target.focus({ preventScroll: true });
 }
 

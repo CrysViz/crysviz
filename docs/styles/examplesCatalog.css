@@ -24,7 +24,10 @@
   background: none;
   border: none;
   border-radius: var(--radius-4);
-  color: var(--accent-fg);
+  /* The link-text token, not --accent-fg: the Default palette's green
+     accent reads at about 3.4:1 on the Files surface, under the 4.5:1 that
+     text this size needs. */
+  color: var(--info-bright);
   font-size: var(--fs-md);
   font-weight: var(--fw-medium);
   white-space: nowrap;

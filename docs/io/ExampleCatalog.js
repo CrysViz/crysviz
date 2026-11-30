@@ -42,9 +42,16 @@ const ID_RE = /^[a-z0-9][a-z0-9-]*$/;
 /** @type {Promise<ExampleEntry[]>|null} */
 let catalogPromise = null;
 
-/** A manifest path as a URL (relative to catalog.json). */
+/** A manifest path as a URL (relative to catalog.json). Throws for one
+ *  that resolves outside docs/examples/: isSafeExamplePath screens the
+ *  manifest, this checks what the URL parser actually made of it. */
 export function exampleAssetUrl(path) {
-  return new URL(path, CATALOG_URL).href;
+  const url = new URL(path, CATALOG_URL);
+  const dir = new URL('./', CATALOG_URL);
+  if (url.origin !== dir.origin || !url.pathname.startsWith(dir.pathname)) {
+    throw new Error(`Example path outside docs/examples/: ${path}`);
+  }
+  return url.href;
 }
 
 /** The row name an example gets: its file's own name, as Open would give. */
@@ -54,15 +61,15 @@ export function exampleFileName(entry) {
 
 const isText = (v) => typeof v === 'string' && v.trim() !== '';
 
-/** A manifest path the gallery may fetch: relative, below docs/examples/.
- *  No scheme (https:, data:, javascript:), no leading slash or backslash,
- *  no `..` segment — exampleAssetUrl's `new URL(path, CATALOG_URL)` would
- *  otherwise take any of them somewhere else. */
+/** A manifest path the gallery may fetch: relative, below docs/examples/,
+ *  made of plain name characters only (the README's naming rule). A
+ *  whitelist, not a list of bad patterns: the URL parser decodes `%2e%2e`
+ *  to `..` and drops tabs and newlines (`ht\ttps:`), so a pattern check on
+ *  the raw text can be walked around. No `.` or `..` segment either. */
+const SAFE_EXAMPLE_PATH = /^[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)*$/;
 export function isSafeExamplePath(path) {
-  if (!isText(path)) return false;
-  const p = path.trim();
-  if (/^[a-z][a-z0-9+.-]*:/i.test(p) || /^[/\\]/.test(p) || p.includes('\\')) return false;
-  return !p.split('/').some((segment) => segment === '..' || segment === '.');
+  if (typeof path !== 'string' || !SAFE_EXAMPLE_PATH.test(path)) return false;
+  return !path.split('/').some((segment) => segment === '..' || segment === '.');
 }
 
 /**

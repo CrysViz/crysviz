@@ -7,7 +7,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, existsSync, statSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { CATALOG_URL, exampleAssetUrl, validCatalogEntries } from '../../docs/io/ExampleCatalog.js';
+import { CATALOG_URL, exampleAssetUrl, validCatalogEntries, isSafeExamplePath } from '../../docs/io/ExampleCatalog.js';
 import { detectFormat, headOf } from '../../docs/io/formats.js';
 
 const REQUIRED = ['id', 'title', 'description', 'file', 'thumbnail'];
@@ -90,5 +90,23 @@ test('every session is a CrysViz session the app recognises', () => {
     assert.ok(Array.isArray(f.elements) && f.elements.length > 0, `${e.id}: the shown frame has no atoms`);
     assert.equal(f.positions?.length, f.elements.length, `${e.id}: positions and elements differ in length`);
     assert.ok(statSync(p).size <= MAX_SESSION_BYTES, `${e.id}: ${e.file} is over ${MAX_SESSION_BYTES / 1024} KiB`);
+  }
+});
+
+// A contributed catalog.json must not make the gallery fetch from anywhere but
+// docs/examples/. The URL parser decodes %2e and drops tabs and newlines, so
+// these are what a raw-text pattern check let through.
+test('manifest paths that would leave docs/examples/ are refused', () => {
+  const hostile = [
+    '../secret.crysviz', './x.crysviz', '/abs.crysviz', 'a/../../b.crysviz', 'a\\b.crysviz',
+    '%2e%2e/%2e%2e/secret.crysviz', '.%2E/x', '..\t/x', 'ht\ttps://evil.com/a', 'https://evil.com/a.crysviz',
+    '//evil.com/a.crysviz', 'data:text/plain,x', 'javascript:alert(1)', ' x.crysviz', 'x.crysviz\n', '', null,
+  ];
+  for (const p of hostile) assert.equal(isSafeExamplePath(p), false, `accepted ${JSON.stringify(p)}`);
+  for (const p of ['Si-vibration.crysviz', 'thumbnails/si-vibration.webp', 'a_b.c-d/e.webp']) {
+    assert.equal(isSafeExamplePath(p), true, `refused ${p}`);
+  }
+  for (const p of ['%2e%2e/%2e%2e/secret.crysviz', 'https://evil.com/a', '//evil.com/a']) {
+    assert.throws(() => exampleAssetUrl(p), /outside docs\/examples/, `resolved ${p}`);
   }
 });
