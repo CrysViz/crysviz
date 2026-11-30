@@ -296,6 +296,40 @@ async function hide(page) {
     rhCard.parts.join(' | ') === '-3 [111] | 2/c [1-10]' && !rhCard.cell?.partial, JSON.stringify(rhCard.parts));
   await hide(page);
 
+  // --- Wyckoff mode carries over to a symmetrised copy ------------------------
+  // A locked supercell: "Make the conventional cell" adds and selects a new row,
+  // which is locked too (same tolerance), and so is a Conv. Cell copy of it.
+  await load(page, HCP_223, 'Mg_223_wyckoff');
+  await openSymmetry(page);
+  const lockState = () => page.evaluate(async () => {
+    const { fileBrowser } = await import('./state/store.js');
+    const { isWyckoffModeActive } = await import('./ui/SymmetryEditModule.js');
+    const s = fileBrowser.selectedStructure;
+    return { name: fileBrowser.fileData[fileBrowser.selectedRowIndex]?.name ?? null, locked: isWyckoffModeActive(s),
+      tolerance: s?.symmetry?.tolerance ?? null, button: document.getElementById('getWyckoffBtn')?.textContent.trim() };
+  });
+  const waitLocked = async () => {
+    for (let i = 0; i < 100; i += 1) {
+      const state = await lockState();
+      if (state.locked && /Disable/.test(state.button)) return state;
+      await page.waitForTimeout(100);
+    }
+    return lockState();
+  };
+  await H.clickById(page, 'getWyckoffBtn');
+  const lockedSource = await waitLocked();
+  await timedShow(page, 'symElShowBtn', 'symCellConventional');
+  const lockedCopy = await waitLocked();
+  H.check('Wyckoff mode: Make the conventional cell selects a new row that is locked too, at the same tolerance',
+    lockedSource.locked && lockedCopy.locked && lockedCopy.name !== lockedSource.name
+      && lockedCopy.tolerance === lockedSource.tolerance && /Disable/.test(lockedCopy.button),
+    JSON.stringify({ lockedSource, lockedCopy }));
+  await hide(page);
+  await H.clickById(page, 'getConvBtn');
+  const convCopy = await waitLocked();
+  H.check('...and a Conv. Cell copy of a locked structure is locked as well',
+    convCopy.locked && convCopy.name !== lockedCopy.name && /^sym_conv_/.test(convCopy.name ?? ''), JSON.stringify(convCopy));
+
   H.check('no page errors', errors.length === 0, errors.slice(0, 3).join(' | '));
   await H.finish(browser);
 })().catch(H.crash);

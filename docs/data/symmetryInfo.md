@@ -172,6 +172,8 @@ rhombohedral cell"):
   **Conv. Cell**, added as a new `sym_conv_` structure in the Files list — and draws on that. The
   asymmetric unit is only defined in moyo's symmetrised standard cell, so this is its only way: it
   asks for every cell that is not that cell, a conventional cell of the group included.
+  With the Wyckoff editor on, the new row is locked too, at the same tolerance (as are the
+  Conv. Cell and Prim. Cell copies), so you stay in Wyckoff mode.
 - **Cancel** draws nothing (the button stays **Show Symmetry Elements**).
 
 The answer is remembered for that structure for the session (Cancel is not); a structure that

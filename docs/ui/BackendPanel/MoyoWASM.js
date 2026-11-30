@@ -2053,8 +2053,16 @@ export function buildSymmetrisedContainer(fileName, positions, lattice, elements
   return container;
 }
 
-/** Register a standardised cell as a new, selected row: the Prim./Conv. Cell buttons and the host's symmetrize. */
+/**
+ * Register a standardised cell as a new, selected row: the Prim./Conv. Cell
+ * buttons, "Make the conventional cell" (symmetry elements, asymmetric unit)
+ * and the host's symmetrize. Made from a structure locked in the Wyckoff
+ * editor, the new row is locked too, at the same tolerance, so selecting it
+ * does not drop out of Wyckoff mode.
+ */
 export function newContainerFromSymmetrisation(primConv,positions,lattice,elements){
+  const source = fileBrowser.selectedStructure;
+  const lockTolerance = isWyckoffModeActive(source) ? (source.symmetry?.tolerance ?? defaultSymprec()) : null;
   const fileName = `sym_${primConv}_${structureShip.container[fileBrowser.selectedRowIndex].fileName}`;
   const container = buildSymmetrisedContainer(fileName, positions, lattice, elements);
   structureShip.container.push(container)
@@ -2062,5 +2070,13 @@ export function newContainerFromSymmetrisation(primConv,positions,lattice,elemen
   filesTableBody()?.appendChild(row);
   fileBrowser.fileData.push({ name: fileName, traj: container.structures.length, step: container.structures.length });
   selectLastAddedRow();
+  if (lockTolerance !== null) {
+    const copy = fileBrowser.selectedStructure;
+    enableWyckoffEditor(copy, lockTolerance).catch((error) => {
+      const status = document.getElementById('calcResult');
+      if (status) status.textContent = `The new cell could not be locked: ${describeMoyoFailure(error, lockTolerance)}`;
+      syncWyckoffButton();
+    });
+  }
   return container;
   }
