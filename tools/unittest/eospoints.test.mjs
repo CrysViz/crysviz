@@ -58,7 +58,7 @@ test('a quantity missing at some points is dropped for all, with a count', () =>
 test('nothing to fit, and too few points, are errors', () => {
   assert.match(eosDatasetFromSeries(series([40, 42, 44], [NaN, NaN, NaN], [NaN, NaN, NaN])).error, /neither energies nor stresses/);
   assert.match(eosDatasetFromSeries(series([40, 42, 44], [1, NaN, 2], [NaN, 3, 4])).error, /energy at 2, stress at 2 of 3/);
-  assert.match(eosDatasetFromSeries(series([40, 42], [1, 2], [3, 4])).error, /at least 3 points with a cell and an energy or a stress; there are 2/);
+  assert.match(eosDatasetFromSeries(series([40, 42], [1, 2], [3, 4])).error, /^Too few structures available: an EOS fit needs at least 3 with a cell and an energy or a stress; there are 2\.$/);
   assert.match(eosDatasetFromSeries(series([40, 42, 44, 46], [1, 2, NaN, NaN], [3, 4, NaN, NaN])).error, /there are 2\.$/);
   assert.match(eosDatasetFromSeries(series([], [], [])).error, /there are none/);
 });

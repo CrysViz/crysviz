@@ -574,16 +574,44 @@ function structSourceNow() {
 
 /** The followed source's points, in source order (null: its trajectory row
  *  is gone). */
+/** Fewest points an EOS fit takes (eosDatasetFromSeries's default). */
+const MIN_EOS_POINTS = 3;
+
 function followPoints(follow) {
   if (follow.source === 'trajectory') {
     // The trajectory source follows the selection, like Lattice Analysis:
     // selecting another trajectory refits to it. A selected single-frame
     // row is no trajectory: the fit stays on the last one (if still loaded).
+    // Nor is one with fewer frames than a fit takes (a 2-step relaxation):
+    // the fit stays, and the window warns (follow.tooShort, see
+    // showTooShortWarning).
     const selected = selectedTrajectoryContainer();
-    if (selected) follow.container = selected;
+    follow.tooShort = null;
+    if (selected && selected.structures.length >= MIN_EOS_POINTS) follow.container = selected;
+    else if (selected && selected !== follow.container) follow.tooShort = selected;
     return structureShip.container.includes(follow.container) ? trajectoryPoints(follow.container) : null;
   }
   return checkedStructurePoints({ frame: follow.frame });
+}
+
+// The status under a "too few structures" warning, put back when the
+// selection moves on without a refit.
+let statusBeforeWarning = null;
+
+/** Warn while a followed trajectory source has a too-short trajectory
+ *  selected (the fit shown stays the previous one's); clear it after. */
+function showTooShortWarning(body, follow) {
+  const short = follow.tooShort;
+  if (short) {
+    if (statusBeforeWarning === null) statusBeforeWarning = statusText;
+    const name = trajectoryPoints(short)[0]?.name ?? short.fileName ?? 'The selected trajectory';
+    const n = short.structures.length;
+    setStatus(body, `Too few structures available: ${name} has only ${plural(n, 'frame')}, and an EOS fit needs ${MIN_EOS_POINTS} or more. `
+      + `The fit shown is still of ${follow.container?.fileName ?? 'the previous trajectory'}.`);
+  } else if (statusBeforeWarning !== null) {
+    setStatus(body, statusBeforeWarning);
+    statusBeforeWarning = null;
+  }
 }
 
 /** Hover label of a point: the row name, with the frame when the row has
@@ -647,6 +675,8 @@ async function fitFromStructures({ explicit = false } = {}) {
   if (!follow || !body) return null;
   const token = ++structToken;
   const points = followPoints(follow);
+  if (explicit) statusBeforeWarning = null; // the fit below writes its own status
+  else showTooShortWarning(body, follow);
   if (!points) {
     // The fitted trajectory's row was deleted and no other trajectory is
     // selected: keep its fit until one is.

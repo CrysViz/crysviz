@@ -20,7 +20,9 @@
 //   - Selected trajectory: a 5-step OUTCAR whose steps are the EOS points
 //   - the trajectory source follows the selection: loading (selecting)
 //     another trajectory refits to it, a single-frame row leaves the fit,
-//     selecting the first trajectory again refits back
+//     selecting the first trajectory again refits back; a 2-frame
+//     relaxation keeps the fit with a "too few structures" warning, which
+//     clears when a full trajectory is selected again
 //   - frames with energies but no stress: E–V fit only, the P–V card shows
 //     the pressure the E–V fit implies, no P–V table
 //   - Reset stops following: ticking rows afterwards fits nothing
@@ -267,9 +269,9 @@ const RELAX_NAMES = { 40: 'relax_c', 36: 'relax_a', 44: 'relax_e', 38: 'relax_b'
 
   // ---- 5. too few rows ------------------------------------------------------------
   await setChecked(['relax_a', 'relax_b', 'relax_c'], false);
-  const few = await settled((r) => /at least 3 points/.test(r.status));
+  const few = await settled((r) => /Too few structures available/.test(r.status));
   H.check('two rows ticked: an error that says to tick more, and no fit shown',
-    /at least 3 points with a cell and an energy or a stress; there are 2/.test(few.status) && /Tick the structures/.test(few.status) && !few.shown,
+    /^Too few structures available: an EOS fit needs at least 3 with a cell and an energy or a stress; there are 2\./.test(few.status) && /Tick the structures/.test(few.status) && !few.shown,
     JSON.stringify(few));
   await setChecked(['relax_a'], true);
   const three = await settled((r) => r.ev.n === 3);
@@ -321,6 +323,15 @@ const RELAX_NAMES = { 40: 'relax_c', 36: 'relax_a', 44: 'relax_e', 38: 'relax_b'
   const backTraj = await settled((r) => /^scan_traj: 5 frames/.test(r.info) && r.shown && r.pvShown);
   H.check('selecting the first trajectory again refits back to it, P–V included',
     onTruth(backTraj.ev) && onTruth(backTraj.pv) && near(backTraj.ring?.[0], 44, 1e-6), JSON.stringify(backTraj.info));
+  await selectRow('relax_a'); // two frames: too few for a fit
+  const short = await settled((r) => /Too few structures available/.test(r.status));
+  H.check('a 2-frame trajectory selected: warned, and the fit of scan_traj stays',
+    short.status === 'Too few structures available: relax_a has only 2 frames, and an EOS fit needs 3 or more. The fit shown is still of scan_traj.'
+      && short.shown && /^scan_traj: 5 frames/.test(short.info) && onTruth(short.pv) && short.ring === null, JSON.stringify(short));
+  await selectRow('scan_traj');
+  const cleared = await settled((r) => !/Too few/.test(r.status));
+  H.check('selecting a full trajectory again clears the warning', cleared.status === 'Fit complete.'
+    && near(cleared.ring?.[0], 44, 1e-6), JSON.stringify({ status: cleared.status, ring: cleared.ring }));
 
   // ---- 8. Reset stops following -------------------------------------------------------
   await H.clickById(page, 'eosResetFitBtn');

@@ -56,7 +56,7 @@ export function eosDatasetFromSeries(series, { minPoints = 3, names = [] } = {})
     const have = order.length === 0 ? 'there are none' : `there ${order.length === 1 ? 'is' : 'are'} ${order.length}`;
     result.error = n > 0 && noData.length === n
       ? 'The points carry neither energies nor stresses: there is nothing to fit.'
-      : `An EOS fit needs at least ${minPoints} points with a cell and an energy or a stress; ${have}.`;
+      : `Too few structures available: an EOS fit needs at least ${minPoints} with a cell and an energy or a stress; ${have}.`;
     return result;
   }
 

@@ -20,7 +20,8 @@ file — a VASP OUTCAR or vasprun.xml, a QE output, an extended XYZ with energie
 
 **Fit structures** fits them and opens the plots. From then on the fit follows the Files window:
 tick or untick a row and it refits; with *Selected trajectory*, selecting another trajectory
-refits to it (a single-frame row leaves the fit as it is). Picking another Source or Frame
+refits to it (a single-frame row leaves the fit as it is, and a trajectory of fewer than 3
+frames too, with a warning that it has too few structures). Picking another Source or Frame
 refits too. A click on a plot point shows that structure, and the structure on screen is ringed
 in both plots. Loading a data file, computing a scan or **Reset fit** stops following.
 
