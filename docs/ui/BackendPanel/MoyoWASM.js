@@ -31,7 +31,7 @@ import {
 } from '../../render/index.js';
 import {
   symmetryElementsInCell, rowMajorOperations, groupByLatticeTranslation, formatFraction, conventionalTransform,
-  formatDirection,
+  formatDirection, lettersInOwnAxes,
 } from './symmetryElements.js';
 import { symbolView, cartesianDirection, isAlongDirection, fullSymbol } from './symmetrySymbol.js';
 import { setViewDirection } from '../WindowAndSceneControls.js';
@@ -716,9 +716,7 @@ const ENANTIOMORPH = Object.fromEntries([[76, 78], [91, 95], [92, 96], [144, 145
  */
 function lettersFrame(P) {
   if (!P) return 'cell';
-  const det = P[0] * (P[4] * P[8] - P[5] * P[7]) - P[1] * (P[3] * P[8] - P[5] * P[6])
-    + P[2] * (P[3] * P[7] - P[4] * P[6]);
-  return Math.abs(Math.abs(det) - 1) < 1e-6 ? 'own' : 'conventional';
+  return lettersInOwnAxes(P) ? 'own' : 'conventional';
 }
 
 /**
@@ -1474,8 +1472,10 @@ function picksHtml(model, checked, ticked, pinnedKey) {
       const pills = on.map((c, k) => {
         const rep = c.representative;
         const tick = checked.has(c.classKey);
-        const glide = rep.kind === 'glide'
-          ? `glide (${rep.glide.map((v) => formatFraction(v, { unicode: false })).join(', ')})\n` : '';
+        // A double glide e names both its glides.
+        const glides = rep.kind === 'glide' ? (rep.glides ?? [rep.glide]) : [];
+        const glide = glides.length ? `${glides.length > 1 ? 'glides' : 'glide'} ${glides.map((g) => `(${
+          g.map((v) => formatFraction(v, { unicode: false })).join(', ')})`).join(' and ')}\n` : '';
         const copies = c.ids.length > 1 ? ` (${c.ids.length} copies in the cell)` : '';
         const title = `${rep.text}${copies}\n${glide}${rep.operations.join('\n')}\nClick to ${tick ? 'untick' : 'tick'} it.`;
         return `<button type="button" class="sym-el-pos${isDrawn(c) ? '' : ' is-hidden'}"
