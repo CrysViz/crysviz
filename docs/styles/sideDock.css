@@ -273,8 +273,8 @@ body.panel-hidden #viewArea.split-dock-bottom .split-handle {
 }
 
 /* The font-size slider at the start of a plot card's button row
-   (ui/plotFontScale.js): a small "A" and a short range. Also in the
-   Trajectory plot's toolbar. */
+   (ui/plotFontScale.js): a small "A", a short range, the tick size it sets
+   and a reset. Also in the Trajectory plot's toolbar. */
 .plot-font-scale {
   display: inline-flex;
   align-items: center;
@@ -301,10 +301,53 @@ body.panel-hidden #viewArea.split-dock-bottom .split-handle {
 
 /* Two classes: the global input[type="range"] rule is 100% wide. */
 .plot-font-scale input[type="range"] {
-  width: 72px;
+  width: 64px;
   min-width: 48px;
   margin: 0;
-  flex: 0 1 72px;
+  flex: 0 1 64px;
+}
+
+/* The tick labels' size the slider sets ("13 px"): a fixed width, so the
+   row does not shift while the slider is dragged. */
+.plot-font-scale .plot-font-scale-value {
+  min-width: 2.9em; /* "28 px" */
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* Reset to 11 px: a small borderless icon (restore-icon.svg as a mask in
+   the text colour, as the action buttons' icons); greyed out at 11 px. */
+.plot-font-scale .plot-font-scale-reset {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1px;
+  border: 0;
+  border-radius: var(--radius-4);
+  background: transparent;
+  color: var(--muted-fg);
+  cursor: pointer;
+}
+
+.plot-font-scale .plot-font-scale-reset::before {
+  content: "";
+  display: block;
+  width: 1.1em;
+  height: 1.1em;
+  background-color: currentColor;
+  -webkit-mask: url("../data/icons/restore-icon.svg") center / contain no-repeat;
+  mask: url("../data/icons/restore-icon.svg") center / contain no-repeat;
+}
+
+.plot-font-scale .plot-font-scale-reset:hover:not(:disabled) {
+  background: var(--wash-2);
+  color: var(--panel-fg);
+}
+
+.plot-font-scale .plot-font-scale-reset:disabled {
+  opacity: 0.35;
+  cursor: default;
 }
 
 /* The Export, Expand and light/dark icons are SVG masks in the text colour,

@@ -4,7 +4,7 @@ Fits an equation of state — Birch–Murnaghan of third or second order, or Vin
 structures, typically the same cell at several volumes or pressures, relaxed. The data come from one of three places: the
 structures you have loaded, a scan computed with a potential, or a P/E/V data file. The fit plots
 open in a separate EOS Fit window in the wide dock on the right of the 3D scene; like any window,
-they can be dragged out to float or into the left bar. The **A** slider beside a plot's buttons sets the font size of every plot at once (60–250 %, remembered; double-click it for 100 %), so all plots, and the PNGs saved from them, share one font size.
+they can be dragged out to float or into the left bar. The **A** slider beside a plot's buttons sets the font size of every plot at once, as the size of the tick labels (7–28 px, shown beside it; the other text scales with it; remembered). The ↺ next to it, or a double-click, goes back to 11 px. All plots, and the PNGs saved from them, share one font size.
 **V vs P** under the P vs V card turns it into volume against pressure (pressure across, volume
 up; remembered): its difference plots turn with it, the P difference to the right of the plot and
 the reference V difference below it.
@@ -72,6 +72,10 @@ it found; flagged points are marked on the plots (open diamonds) and a jump's vo
   on the tolerance is named but not counted — and a step in c/a, b/a or an angle much larger than the
   typical one is reported. **Show in Lattice Analysis** opens Lattice Analysis on the same structures,
   against pressure.
+
+**Ignore warnings** (at the top of the results) keeps the plots clean, e.g. for figures: no flagged
+points, no shaded jumps and no branches on the plots, and no Checks list. The checks still run in
+the background, and switching it off shows what they found. It lasts for the session.
 
 Up to 150 points the checks run by themselves; with more, **Check for jumps** runs the outlier and
 jump checks. The same checks are in Python: `from crysviz.eos import analyze_eos`.

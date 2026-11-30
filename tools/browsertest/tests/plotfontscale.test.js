@@ -1,13 +1,16 @@
 // Font size of the Plotly charts (ui/plotFontScale.js): every plot card has a
-// font-size slider in its button row, before the light/dark button, and all
-// of them set one size for every chart, remembered across a reload — so
-// every chart, and every PNG exported from one, shares a font size.
+// font-size slider in its button row, before the light/dark button, setting
+// the tick labels' size in whole px (7–28, shown beside it as "13 px", with a
+// reset to 11 px), and all of them set one size for every chart, remembered
+// across a reload — so every chart, and every PNG exported from one, shares
+// a font size.
 //
 // Real Plotly is needed (layout fonts, Plotly.react): the test is skipped
 // when Plotly cannot load (offline, no CDN).
 //   - scaleLayoutFonts: every *font size (axis titles, ticks, legend,
 //     annotations) times the scale, axes get automargin, base font set; the
-//     scale snaps to the slider; the older size per plot keeps its largest
+//     scale snaps to whole tick px, 7–28; the older size per plot keeps its
+//     largest
 //   - at 100 % every chart's card uses the same sizes (ticks 11 px, axis
 //     titles 12 px): the histograms, Lattice, Trajectory, EOS, Phonon plots
 //   - moving any chart's slider moves every slider and re-scales every chart
@@ -16,7 +19,8 @@
 //   - exports carry the same fonts: a histogram's and an EOS chart's PNG are
 //     rendered with the same tick size (no export-only enlargement)
 //   - the slider sits level with the buttons beside it
-//   - double-click resets every chart to 100 %; a reload keeps the size
+//   - the px value follows every slider; the reset button (greyed at 11 px)
+//     and a double-click set every chart back to 11 px; a reload keeps the size
 'use strict';
 const H = require('../harness');
 const fs = require('fs');
@@ -89,9 +93,11 @@ const OUTCAR = [
     JSON.stringify(pure.sizes) === '[22,24,20,18,20,16,20]' && pure.color === '#fff' && pure.margin === 50
       && pure.auto.every(Boolean) && pure.untouched === 10 && pure.same, JSON.stringify(pure));
   H.check('a layout without a base size gets Plotly\'s 12 scaled', pure.noBase === 18, String(pure.noBase));
-  H.check('the scale snaps to the slider: 0.6 to 2.5 in 0.1 steps', JSON.stringify(pure.snap) === '[0.6,2.5,1.3]', JSON.stringify(pure.snap));
-  H.check('the older size per plot becomes one size, the largest (1.8), and is cleared',
-    pure.migrated === 1.8 && JSON.stringify(pure.oldAfter) === '{}' && pure.now === 1, JSON.stringify(pure));
+  const px = (scale) => Math.round(scale * 11 * 1e6) / 1e6;
+  H.check('the scale snaps to whole tick px, 7 to 28 (0.123 → 7 px, 9 → 28 px, 1.26 → 14 px)',
+    JSON.stringify(pure.snap.map(px)) === '[7,28,14]', JSON.stringify(pure.snap));
+  H.check('the older size per plot becomes one size, the largest (1.8 → 20 px), and is cleared',
+    px(pure.migrated) === 20 && JSON.stringify(pure.oldAfter) === '{}' && pure.now === 1, JSON.stringify(pure));
 
   const plotlyOk = await page.evaluate(async () => {
     try { await (await import('./utils/plotlyLoader.js')).loadPlotly(); return true; } catch { return false; }
@@ -102,7 +108,7 @@ const OUTCAR = [
     return;
   }
 
-  /** The slider of a chart and the chart's font sizes. */
+  /** The slider of a chart (its px), its readout and reset, and the chart's font sizes. */
   const chart = (plotId) => page.evaluate((plotId) => {
     const el = document.getElementById(plotId);
     const card = el?.closest('.split-item, .trajPlot');
@@ -113,6 +119,8 @@ const OUTCAR = [
     return {
       drawn: !!(el && el.data),
       slider: input ? Number(input.value) : null,
+      value: label?.querySelector('.plot-font-scale-value')?.textContent ?? null,
+      resetDisabled: label?.querySelector('.plot-font-scale-reset')?.disabled ?? null,
       title: label?.title ?? '',
       beforeTheme: !!next && (next.matches('[data-split-action="theme"]') || next.matches('.trajPlotThemeBtn')),
       tick: L?.xaxis?.tickfont?.size ?? null,
@@ -137,11 +145,11 @@ const OUTCAR = [
   const near = (a, b) => Number.isFinite(a) && Number.isFinite(b) && Math.abs(a - b) < 1e-6;
   const TICK = 11;
   const TITLE = 12;
-  /** Every listed chart's slider at `scale` and its ticks at 11 px × scale. */
-  const allAt = async (ids, scale) => {
+  /** Every listed chart's slider and readout at `px` and its ticks at px. */
+  const allAt = async (ids, px) => {
     const charts = {};
     for (const id of ids) charts[id] = await chart(id);
-    const ok = Object.values(charts).every((c) => c.slider === scale && near(c.tick, TICK * scale));
+    const ok = Object.values(charts).every((c) => c.slider === px && c.value === `${px} px` && near(c.tick, px));
     return { ok, charts };
   };
 
@@ -150,22 +158,23 @@ const OUTCAR = [
   await page.waitForTimeout(300);
   await H.clickById(page, 'openCoordinationHistogram');
   const coord0 = await until(async () => ({ ...(await chart('coordinationHistogramPlot')), ok: (await chart('coordinationHistogramPlot')).drawn }));
-  H.check('Coordination histogram: a slider at 100 % right before its light/dark button; ticks 11 px, titles 12 px as every chart',
-    coord0.drawn && coord0.slider === 1 && coord0.beforeTheme && /all plots: 100 %/.test(coord0.title)
-      && coord0.tick === TICK && coord0.xTitle === TITLE, JSON.stringify(coord0));
-  await slide('coordinationHistogramPlot', 2);
+  H.check('Coordination histogram: a slider at 11 px ("11 px", reset greyed) right before its light/dark button; ticks 11 px, titles 12 px as every chart',
+    coord0.drawn && coord0.slider === 11 && coord0.value === '11 px' && coord0.resetDisabled === true && coord0.beforeTheme
+      && /all plots: tick labels 11 px \(100 %\)/.test(coord0.title) && coord0.tick === TICK && coord0.xTitle === TITLE, JSON.stringify(coord0));
+  await slide('coordinationHistogramPlot', 22);
   const coord2 = await until(async () => { const c = await chart('coordinationHistogramPlot'); return { ...c, ok: near(c.tick, 2 * TICK) }; });
   const pref = await page.evaluate(async () => (await import('./ui/panels/PanelManager.js')).getPanelPref('plotFontScale'));
-  H.check('slider at 2.0 doubles the chart\'s fonts and says 200 %; one size is stored',
-    near(coord2.tick, 2 * TICK) && near(coord2.base, 2 * coord0.base) && /200 %/.test(coord2.title) && pref === 2, JSON.stringify([coord2, pref]));
+  H.check('slider at 22 px doubles the chart\'s fonts, reads "22 px" (200 %), reset enabled; one size is stored',
+    near(coord2.tick, 2 * TICK) && near(coord2.base, 2 * coord0.base) && coord2.value === '22 px' && coord2.resetDisabled === false
+      && /200 %/.test(coord2.title) && pref === 2, JSON.stringify([coord2, pref]));
 
   // ---- 3. a chart drawn later opens at the shared size ---------------------------------
   await H.clickById(page, 'openBondLengthHistogram');
   await page.waitForTimeout(600);
   await page.evaluate(() => document.getElementById('blh-card__All_Pairs')?.querySelector('.blh-collapse-toggle')?.click());
   const blh = await until(async () => { const c = await chart('bondLengthHistogramPlot__All_Pairs'); return { ...c, ok: c.drawn && c.slider !== null }; });
-  H.check('Bond Length histogram card, drawn later: its slider at 200 %, its fonts too',
-    blh.slider === 2 && blh.beforeTheme && near(blh.tick, 2 * TICK), JSON.stringify(blh));
+  H.check('Bond Length histogram card, drawn later: its slider at 22 px, its fonts too',
+    blh.slider === 22 && blh.value === '22 px' && blh.beforeTheme && near(blh.tick, 2 * TICK), JSON.stringify(blh));
 
   // ---- 4. the module's own redraw keeps the size ---------------------------------------
   await page.evaluate(() => document.getElementById('coordinationHistogramPlot').closest('.split-item').querySelector('[data-split-action="theme"]').click());
@@ -180,20 +189,20 @@ const OUTCAR = [
   await page.waitForTimeout(600);
   await H.clickById(page, 'laShowPlotsBtn');
   const lat0 = await until(async () => { const c = await chart('lattice-abc-plot'); return { ...c, ok: c.drawn && c.slider !== null }; });
-  H.check('Lattice a/b/c card: a slider before light/dark, opened at the shared 200 %',
-    lat0.beforeTheme && lat0.slider === 2 && near(lat0.tick, 2 * TICK) && near(lat0.xTitle, 2 * TITLE), JSON.stringify(lat0));
-  await slide('lattice-abc-plot', 1.5);
+  H.check('Lattice a/b/c card: a slider before light/dark, opened at the shared 22 px',
+    lat0.beforeTheme && lat0.slider === 22 && near(lat0.tick, 2 * TICK) && near(lat0.xTitle, 2 * TITLE), JSON.stringify(lat0));
+  await slide('lattice-abc-plot', 16);
   const ids1 = ['lattice-abc-plot', 'lattice-angles-plot', 'coordinationHistogramPlot', 'bondLengthHistogramPlot__All_Pairs'];
-  const at15 = await until(() => allAt(ids1, 1.5));
-  H.check('the Lattice slider at 1.5 moves every slider and chart: both Lattice cards and both histograms', at15.ok, JSON.stringify(at15.charts));
+  const at16 = await until(() => allAt(ids1, 16));
+  H.check('the Lattice slider at 16 px moves every slider, readout and chart: both Lattice cards and both histograms', at16.ok, JSON.stringify(at16.charts));
 
   await page.evaluate(async () => (await import('./ui/panels/PanelManager.js')).openPanel('trajectory'));
   const traj0 = await until(async () => { const c = await chart('trajectoryPlotChart'); return { ...c, ok: c.drawn && c.slider !== null }; }, null, 20000);
-  H.check('Trajectory plot: a slider before light/dark, at 1.5 (ticks 11 px × 1.5, as every chart)',
-    traj0.beforeTheme && traj0.slider === 1.5 && near(traj0.tick, 1.5 * TICK), JSON.stringify(traj0));
-  await slide('trajectoryPlotChart', 1.8);
-  const at18 = await until(() => allAt([...ids1, 'trajectoryPlotChart'], 1.8));
-  H.check('the Trajectory slider at 1.8 moves all of them', at18.ok, JSON.stringify(at18.charts));
+  H.check('Trajectory plot: a slider before light/dark, at 16 px (ticks 16 px, as every chart)',
+    traj0.beforeTheme && traj0.slider === 16 && traj0.value === '16 px' && near(traj0.tick, 16), JSON.stringify(traj0));
+  await slide('trajectoryPlotChart', 20);
+  const at20 = await until(() => allAt([...ids1, 'trajectoryPlotChart'], 20));
+  H.check('the Trajectory slider at 20 px moves all of them', at20.ok, JSON.stringify(at20.charts));
 
   // ---- 6. EOS plots ----------------------------------------------------------------------
   await page.evaluate(async () => (await import('./ui/panels/PanelManager.js')).openPanel('eos'));
@@ -210,25 +219,32 @@ const OUTCAR = [
   });
   const ev0 = await chart('ev-plot');
   const pv0 = await chart('pv-plot');
-  H.check('EOS plots: both cards have a slider before light/dark, at 1.8',
-    ev0.beforeTheme && pv0.beforeTheme && ev0.slider === 1.8 && near(pv0.tick, 1.8 * TICK), JSON.stringify({ ev0, pv0 }));
-  await slide('pv-plot', 1.4);
+  H.check('EOS plots: both cards have a slider before light/dark, at 20 px',
+    ev0.beforeTheme && pv0.beforeTheme && ev0.slider === 20 && near(pv0.tick, 20), JSON.stringify({ ev0, pv0 }));
+  await slide('pv-plot', 15);
   const ids2 = [...ids1, 'trajectoryPlotChart', 'ev-plot', 'pv-plot'];
-  const at14 = await until(() => allAt(ids2, 1.4));
-  H.check('the P vs V slider at 1.4 moves E vs V and every other chart', at14.ok, JSON.stringify(at14.charts));
+  const at15 = await until(() => allAt(ids2, 15));
+  H.check('the P vs V slider at 15 px moves E vs V and every other chart', at15.ok, JSON.stringify(at15.charts));
   const pvAnno = await page.evaluate(() => document.getElementById('pv-plot').layout.annotations[0].font.size);
-  H.check('the parameter box grows too (10 px annotation × 1.4)', near(pvAnno, 14), String(pvAnno));
+  H.check('the parameter box grows too (10 px annotation × 15/11)', near(pvAnno, 10 * 15 / 11), String(pvAnno));
 
   // The slider sits level with the buttons beside it (no label margins).
   const level = await page.evaluate(() => {
     const card = document.getElementById('pv-wrapper') ?? document.getElementById('pv-plot-wrapper');
     const mid = (el) => { const r = el.getBoundingClientRect(); return r.top + r.height / 2; };
     const label = card.querySelector('.plot-font-scale');
+    const toggles = [...card.querySelectorAll('.eos-mini-toggle .toggle_text')].map(mid);
+    const button = card.querySelector('[data-split-action="theme"]').getBoundingClientRect();
+    const t = card.querySelector('.eos-mini-toggle .toggle_text').getBoundingClientRect();
     return { slider: mid(label.querySelector('input')), A: mid(label.querySelector('.plot-font-scale-icon')),
-      button: mid(card.querySelector('[data-split-action="theme"]')), toggle: mid(card.querySelector('.eos-mini-toggle .toggle_text')) };
+      value: mid(label.querySelector('.plot-font-scale-value')), reset: mid(label.querySelector('.plot-font-scale-reset')),
+      button: mid(card.querySelector('[data-split-action="theme"]')), toggles,
+      sameLine: t.top < button.bottom && t.bottom > button.top, width: card.getBoundingClientRect().width };
   });
-  H.check('the A and its slider are level with the buttons and the toggles (within 1 px)',
-    Math.abs(level.slider - level.button) < 1 && Math.abs(level.A - level.button) < 1 && Math.abs(level.toggle - level.button) < 1, JSON.stringify(level));
+  const lv = (a, b) => Math.abs(a - b) < 1;
+  H.check('the A, its slider, the px value and the reset are level with the buttons; the toggles level with each other (and with the buttons when on their line)',
+    lv(level.slider, level.button) && lv(level.A, level.button) && lv(level.value, level.button) && lv(level.reset, level.button)
+      && lv(level.toggles[0], level.toggles[1]) && (!level.sameLine || lv(level.toggles[0], level.button)), JSON.stringify(level));
 
   // Exports carry the same fonts: capture the tick size each export renders with.
   const exported = await page.evaluate(async () => {
@@ -249,7 +265,7 @@ const OUTCAR = [
     return seen;
   });
   H.check('a histogram\'s and an EOS chart\'s PNG render with the same tick size and pixel scale (no export-only enlargement)',
-    exported.length === 2 && near(exported[0].tick, 1.4 * TICK) && near(exported[1].tick, 1.4 * TICK)
+    exported.length === 2 && near(exported[0].tick, 15) && near(exported[1].tick, 15)
       && exported[0].scale === exported[1].scale, JSON.stringify(exported));
 
   // ---- 7. phonon band plot ---------------------------------------------------------------
@@ -259,21 +275,27 @@ const OUTCAR = [
     await (await import('./core/crystal-viewer.js')).loadStructure(band, 'band.yaml');
   }, { band: BAND_YAML });
   const ph0 = await until(async () => { const c = await chart('phonon-band-plot'); return { ...c, ok: c.drawn && c.slider !== null }; }, null, 20000);
-  H.check('Phonon band plot: a slider before light/dark, at 1.4', ph0.beforeTheme && ph0.slider === 1.4 && near(ph0.base, 1.4 * 11),
+  H.check('Phonon band plot: a slider before light/dark, at 15 px', ph0.beforeTheme && ph0.slider === 15 && near(ph0.base, 15),
     JSON.stringify(ph0));
 
   // ---- 8. reset; reload ------------------------------------------------------------------
-  await page.evaluate(() => {
-    const label = document.querySelector('input[data-plot-font-scale="phonon-band-plot"]').closest('.plot-font-scale');
-    label.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
-  });
+  // The reset button (a real click), then a double-click after moving again.
+  await page.click('#phonon-band-plot-wrapper .plot-font-scale-reset, .split-item:has(#phonon-band-plot) .plot-font-scale-reset');
   const reset = await until(async () => {
     const ph = await chart('phonon-band-plot');
-    const others = await allAt(['pv-plot', 'ev-plot'], 1);
-    return { ph, others: others.charts, ok: ph.slider === 1 && near(ph.base, 11) && others.ok };
+    const others = await allAt(['pv-plot', 'ev-plot'], 11);
+    return { ph, others: others.charts, ok: ph.slider === 11 && ph.value === '11 px' && ph.resetDisabled === true && near(ph.base, 11) && others.ok };
   });
-  H.check('double-click resets every slider and chart to 100 %', reset.ok, JSON.stringify(reset));
-  await slide('phonon-band-plot', 1.3);
+  H.check('the reset button sets every slider, readout and chart back to 11 px, and greys out', reset.ok, JSON.stringify(reset));
+  await slide('phonon-band-plot', 18);
+  await until(async () => { const c = await chart('pv-plot'); return { ok: near(c.tick, 18) }; });
+  await page.evaluate(() => {
+    const group = document.querySelector('input[data-plot-font-scale="phonon-band-plot"]').closest('.plot-font-scale');
+    group.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+  });
+  const dbl = await until(() => allAt(['phonon-band-plot', 'pv-plot', 'ev-plot'], 11));
+  H.check('a double-click on a slider does the same', dbl.ok, JSON.stringify(dbl.charts));
+  await slide('phonon-band-plot', 14);
   await page.waitForTimeout(300);
 
   await page.reload({ waitUntil: 'load' });
@@ -284,8 +306,8 @@ const OUTCAR = [
   await H.clickById(page, 'openCoordinationHistogram');
   const after = await until(async () => { const c = await chart('coordinationHistogramPlot'); return { ...c, ok: c.drawn && c.slider !== null }; });
   const prefAfter = await page.evaluate(async () => (await import('./ui/panels/PanelManager.js')).getPanelPref('plotFontScale'));
-  H.check('after a reload the charts open at the size last set (1.3)',
-    after.slider === 1.3 && near(after.tick, 1.3 * TICK) && prefAfter === 1.3, JSON.stringify({ after, prefAfter }));
+  H.check('after a reload the charts open at the size last set (14 px)',
+    after.slider === 14 && after.value === '14 px' && near(after.tick, 14) && near(prefAfter, 14 / 11), JSON.stringify({ after, prefAfter }));
 
   H.check('no page errors', errors.length === 0, errors[0] || '');
   await H.finish(browser);

@@ -89,6 +89,8 @@ const outcar = (V, cOverA, [E0, V0, K0, K0P]) => {
     return {
       status: document.querySelector('#cvPanelBody-eos .eos-status')?.textContent ?? '',
       title: box?.querySelector('.eos-checks-title')?.textContent ?? null,
+      listHidden: !!box?.hidden,
+      ignore: document.getElementById('eosIgnoreWarnings')?.checked ?? null,
       running: /Checking the fit/.test(box?.textContent ?? ''),
       items: [...(box?.querySelectorAll('.eos-check-list li') ?? [])].map((li) => ({ kind: li.className.replace('eos-check eos-check-', ''), text: li.textContent })),
       buttons: [...(box?.querySelectorAll('.eos-check-actions button') ?? [])].map((b) => b.id),
@@ -152,6 +154,22 @@ const outcar = (V, cOverA, [E0, V0, K0, K0P]) => {
     JSON.stringify([bad.evFlagged, bad.pvFlagged]));
   H.check('no Show in Lattice Analysis for a data file (no structures)', !bad.buttons.includes('eosShowLatticeBtn'), JSON.stringify(bad.buttons));
 
+  // Ignore warnings: no diamonds, no list; off again brings both back.
+  const ignore = (on) => page.evaluate((on) => {
+    const input = document.getElementById('eosIgnoreWarnings');
+    if (input.checked !== on) input.click();
+  }, on);
+  H.check('Ignore warnings: a switch at the top of the results, off by default', bad.ignore === false && !bad.listHidden, JSON.stringify(bad.ignore));
+  await ignore(true);
+  const quiet = await settled((r) => r.listHidden && !r.evFlagged.length && !r.pvFlagged.length);
+  H.check('Ignore warnings on: no diamonds on either plot, the Checks list hidden, the fit as before',
+    quiet.ignore && quiet.listHidden && !quiet.evFlagged.length && !quiet.pvFlagged.length && quiet.evTraces.includes('Fit')
+      && quiet.status === 'Fit complete.', JSON.stringify(quiet));
+  await ignore(false);
+  const loud = await settled((r) => !r.listHidden && r.evFlagged.length > 0);
+  H.check('off again: the diamonds and the list are back', JSON.stringify(loud.evFlagged) === '[43]' && has(loud, /does not fit/),
+    JSON.stringify(loud.evFlagged));
+
   // ---- 3. twelve relaxations through a transition ----------------------------------
   const dense = [30, 31, 32, 33, 34, 35].map((V) => [`dense_${V}`, outcar(V, 1.1, DENSE)]);
   const open = [38, 39, 40, 41, 42, 43].map((V) => [`open_${V}`, outcar(V, 1.0, OPEN)]);
@@ -188,6 +206,20 @@ const outcar = (V, cOverA, [E0, V0, K0, K0P]) => {
     ['Low-volume branch', 'High-volume branch'].every((n) => br.evTraces.includes(n) && br.pvTraces.includes(n)) && br.buttons.includes('eosOneFitBtn')
       && !br.evTraces.includes('Fit') && !br.pvTraces.includes('P-V Fit') && !br.pvTraces.includes('P Diff'),
     JSON.stringify([br.evTraces, br.pvTraces]));
+  // Ignore warnings in the two-branch view: one clean curve, no shaded jump;
+  // off again: the branches and the shading are back. New data keep it on.
+  await ignore(true);
+  const plain = await settled((r) => r.listHidden && !r.evBands.length && !r.pvBands.length);
+  H.check('Ignore warnings on the two-branch view: the one curve again, no branches, no shaded jump, no list',
+    plain.listHidden && !plain.evBands.length && !plain.pvBands.length && plain.evTraces.includes('Fit')
+      && !plain.evTraces.includes('Low-volume branch') && !plain.pvTraces.includes('High-volume branch'), JSON.stringify([plain.evTraces, plain.evBands]));
+  const copied = await page.evaluate(async () => (await import('./ui/EOSPanel.js')).eosCopyText('all'));
+  H.check('Copy all leaves the ignored branches out', !/branch/.test(copied) && /# P-V fit/.test(copied), copied.slice(0, 200));
+  await ignore(false);
+  const back = await settled((r) => !r.listHidden && r.evBands.length > 0 && r.evTraces.includes('Low-volume branch'));
+  H.check('off again: the branches, the shading and the list are back',
+    back.evTraces.includes('Low-volume branch') && back.evBands.length > 0 && back.branchTable.length > 0, JSON.stringify(back.evTraces));
+
   await H.clickById(page, 'eosOneFitBtn');
   const one = await settled((r) => !r.branchTable.length);
   H.check('Back to one fit removes them and brings the one curve back', !one.evTraces.includes('Low-volume branch') && one.evTraces.includes('Fit')

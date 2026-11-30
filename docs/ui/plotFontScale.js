@@ -1,13 +1,15 @@
 // Font size of the Plotly charts, one setting for all of them: a slider in
 // each plot card's button row, next to its light/dark, export and expand
-// buttons, scales every font of every chart (axis titles, tick labels,
-// legend, the parameter boxes) from 60 % to 250 %. Moving any slider moves
-// them all and re-scales every chart drawn, so plots — and the PNGs exported
-// from them — always share one font size. Remembered in the panel prefs.
+// buttons, sets the tick labels' size in whole px (7–28 px, shown beside it,
+// with a reset to 11 px), and every font of every chart (axis titles, tick
+// labels, legend, the parameter boxes) scales with it. Moving any slider
+// moves them all and re-scales every chart drawn, so plots — and the PNGs
+// exported from them — always share one font size. Remembered in the panel
+// prefs (as the scale, tick px / 11).
 //
-// At 100 % every chart's card view uses the same sizes (PLOT_FONT_SIZES:
-// ticks 11 px, axis titles 12 px, legend and boxes 10 px); the expanded view
-// has larger ones of its own.
+// At 11 px (100 %) every chart's card view uses the same sizes
+// (PLOT_FONT_SIZES: ticks 11 px, axis titles 12 px, legend and boxes 10 px);
+// the expanded view has larger ones of its own.
 //
 // The plot modules (EOS, Lattice, Phonon plots, the analysis histograms, the
 // Trajectory plot) pass every layout through withPlotFontScale() as they
@@ -25,10 +27,11 @@ import { loadPlotly } from '../utils/plotlyLoader.js';
 const PREF = 'plotFontScale';
 // Before one scale for all: a scale per plot id. Read once, then cleared.
 const OLD_PREF = 'plotFontScales';
-export const PLOT_FONT_SCALE = Object.freeze({ min: 0.6, max: 2.5, step: 0.1, default: 1 });
 /** Font sizes (px) of every chart's card view at 100 %, so charts of every
  *  kind read alike and export alike. */
 export const PLOT_FONT_SIZES = Object.freeze({ base: 11, tick: 11, title: 12, legend: 10, annotation: 10 });
+/** The slider: the tick labels' size in whole px (the default is 100 %). */
+export const PLOT_TICK_PX = Object.freeze({ min: 7, max: 28, default: PLOT_FONT_SIZES.tick });
 // Plotly's own base font size, used when a layout leaves it unset.
 const PLOTLY_BASE_FONT = 12;
 
@@ -36,11 +39,17 @@ const PLOTLY_BASE_FONT = 12;
  *  scale it is drawn at, and the config its module draws with */
 const drawn = new Map();
 
+/** The tick labels' size (whole px) at a font scale. */
+export function tickPxOf(scale) {
+  return Math.round(scale * PLOT_FONT_SIZES.tick);
+}
+
+/** A scale snapped to the slider: whole tick px, 7–28. */
 function clampScale(value) {
   const v = Number(value);
-  if (!Number.isFinite(v)) return PLOT_FONT_SCALE.default;
-  const stepped = Math.round(v / PLOT_FONT_SCALE.step) * PLOT_FONT_SCALE.step;
-  return Math.round(Math.min(PLOT_FONT_SCALE.max, Math.max(PLOT_FONT_SCALE.min, stepped)) * 100) / 100;
+  if (!Number.isFinite(v)) return 1;
+  const px = Math.min(PLOT_TICK_PX.max, Math.max(PLOT_TICK_PX.min, tickPxOf(v)));
+  return px / PLOT_FONT_SIZES.tick;
 }
 
 /** A browser that kept a size per chart keeps the largest one for all
@@ -49,18 +58,18 @@ function migrateOldScales() {
   const old = getPanelPref(OLD_PREF);
   const values = old && typeof old === 'object' ? Object.values(old).map(Number).filter(Number.isFinite) : [];
   if (!values.length) return;
-  if (getPanelPref(PREF) === PLOT_FONT_SCALE.default) setPanelPref(PREF, clampScale(Math.max(...values)));
+  if (getPanelPref(PREF) === 1) setPanelPref(PREF, clampScale(Math.max(...values)));
   setPanelPref(OLD_PREF, {});
 }
 
 /** The font scale of every chart (1 unless set). */
 export function getPlotFontScale() {
   migrateOldScales();
-  return clampScale(getPanelPref(PREF) ?? PLOT_FONT_SCALE.default);
+  return clampScale(getPanelPref(PREF) ?? 1);
 }
 
-/** Remember the font scale of every chart, rounded to the slider's step and
- *  clamped to its range; returns it. */
+/** Remember the font scale of every chart, snapped to the slider (whole
+ *  tick px, 7–28); returns it. */
 export function setPlotFontScale(scale) {
   const value = clampScale(scale);
   setPanelPref(PREF, value);
@@ -131,7 +140,20 @@ export async function rescalePlot(plotId) {
 }
 
 function sliderTitle(scale) {
-  return `Font size of all plots: ${Math.round(scale * 100)} % (remembered; double-click to reset)`;
+  return `Font size of all plots: tick labels ${tickPxOf(scale)} px (${Math.round(scale * 100)} %), `
+    + `the other text in step; remembered. Double-click or ↺ to reset to ${PLOT_TICK_PX.default} px.`;
+}
+
+/** Show a scale on one slider group: the slider, the px value, the reset. */
+function showScale(group, scale) {
+  const px = tickPxOf(scale);
+  const input = group.querySelector('input[data-plot-font-scale]');
+  if (input) /** @type {HTMLInputElement} */ (input).value = String(px);
+  const value = group.querySelector('.plot-font-scale-value');
+  if (value) value.textContent = `${px} px`;
+  const reset = /** @type {HTMLButtonElement|null} */ (group.querySelector('.plot-font-scale-reset'));
+  if (reset) reset.disabled = px === PLOT_TICK_PX.default;
+  /** @type {HTMLElement} */ (group).title = sliderTitle(scale);
 }
 
 /**
@@ -150,21 +172,27 @@ export function mountPlotFontSlider(plotId) {
   if (!anchor?.parentElement) return;
   const row = anchor.parentElement;
   if (row.querySelector(`input[data-plot-font-scale="${CSS.escape(plotId)}"]`)) return;
-  const scale = getPlotFontScale();
-  const label = document.createElement('label');
-  label.className = 'plot-font-scale';
-  label.title = sliderTitle(scale);
-  label.innerHTML = '<span class="plot-font-scale-icon" aria-hidden="true">A</span>';
+  const group = document.createElement('span');
+  group.className = 'plot-font-scale';
+  group.setAttribute('role', 'group');
+  group.innerHTML = '<span class="plot-font-scale-icon" aria-hidden="true">A</span>';
   const input = document.createElement('input');
   input.type = 'range';
-  input.min = String(PLOT_FONT_SCALE.min);
-  input.max = String(PLOT_FONT_SCALE.max);
-  input.step = String(PLOT_FONT_SCALE.step);
-  input.value = String(scale);
+  input.min = String(PLOT_TICK_PX.min);
+  input.max = String(PLOT_TICK_PX.max);
+  input.step = '1';
   input.dataset.plotFontScale = plotId;
-  input.setAttribute('aria-label', 'Plot font size');
-  label.appendChild(input);
-  row.insertBefore(label, anchor);
+  input.setAttribute('aria-label', 'Plot font size (tick labels, px)');
+  const value = document.createElement('span');
+  value.className = 'plot-font-scale-value';
+  const reset = document.createElement('button');
+  reset.type = 'button';
+  reset.className = 'plot-font-scale-reset';
+  reset.title = `Reset the font size of all plots to ${PLOT_TICK_PX.default} px (100 %)`;
+  reset.setAttribute('aria-label', 'Reset plot font size');
+  group.append(input, value, reset);
+  showScale(group, getPlotFontScale());
+  row.insertBefore(group, anchor);
 }
 
 // One redraw of every chart per frame while a slider is dragged.
@@ -183,15 +211,11 @@ function scheduleRescaleAll() {
   });
 }
 
-/** Set every chart's font size: all sliders show it, every chart drawn
- *  follows. */
+/** Set every chart's font size (a scale: tick px / 11): all sliders show
+ *  it, every chart drawn follows. */
 export function applyPlotFontScale(value) {
   const scale = setPlotFontScale(value);
-  for (const input of document.querySelectorAll('input[data-plot-font-scale]')) {
-    /** @type {HTMLInputElement} */ (input).value = String(scale);
-    const label = input.closest('.plot-font-scale');
-    if (label) /** @type {HTMLElement} */ (label).title = sliderTitle(scale);
-  }
+  for (const group of document.querySelectorAll('.plot-font-scale')) showScale(group, scale);
   scheduleRescaleAll();
   return scale;
 }
@@ -201,10 +225,13 @@ export function applyPlotFontScale(value) {
 document.addEventListener('input', (e) => {
   const input = e.target;
   if (!(input instanceof HTMLInputElement) || !input.dataset.plotFontScale) return;
-  applyPlotFontScale(input.value);
+  applyPlotFontScale(Number(input.value) / PLOT_FONT_SIZES.tick);
+});
+document.addEventListener('click', (e) => {
+  const reset = e.target instanceof Element ? e.target.closest('.plot-font-scale-reset') : null;
+  if (reset) applyPlotFontScale(1);
 });
 document.addEventListener('dblclick', (e) => {
-  const label = e.target instanceof Element ? e.target.closest('.plot-font-scale') : null;
-  const input = label?.querySelector('input[data-plot-font-scale]');
-  if (input instanceof HTMLInputElement) applyPlotFontScale(PLOT_FONT_SCALE.default);
+  const group = e.target instanceof Element ? e.target.closest('.plot-font-scale') : null;
+  if (group && !(e.target instanceof Element && e.target.closest('.plot-font-scale-reset'))) applyPlotFontScale(1);
 });

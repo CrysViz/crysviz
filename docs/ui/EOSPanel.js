@@ -95,6 +95,11 @@ let checkGeneration = 0;
 /** The status line the shown fit set ("Fit complete.", ...): the checks add
  *  what they could not test to it, while it is still the one on show. */
 let lastFitStatus = null;
+// "Ignore warnings": the checks still run, but the plots carry none of their
+// marks (flagged points, shaded volume gaps, the two branches) and the Checks
+// list is hidden — for clean figures. For this session only: a fresh start
+// shows what the checks find again.
+let ignoreWarnings = false;
 
 // The "From loaded structures" choices, kept across rebuilds (a structure
 // switch rebuilds this window): which set ('auto' until picked: the checked
@@ -222,7 +227,7 @@ async function redraw(plotId) {
     labels: state.frameLabels?.length === state.volumes.length ? state.frameLabels : null,
     currentIndex: state.framePoints?.length === state.volumes.length ? shownPointIndex() : null,
     marks: checkMarks(),
-    branches: state.branchView ? branchCurves() : null,
+    branches: state.branchView && !ignoreWarnings ? branchCurves() : null,
   };
   if (plotId === 'ev-plot' && state.evResult) {
     await plotEV('ev-plot', { volumes: state.volumes, energies: state.energies, evParams: state.evResult.params, ...pointCtx }, isExpanded);
@@ -942,6 +947,24 @@ onActiveStructureChange(() => {
 
 // ---- checks: warnings, outliers, jumps ------------------------------------------
 
+/** Whether the EOS window ignores the checks' warnings (its "Ignore
+ *  warnings" switch): no marks on the plots, no Checks list. */
+export function getIgnoreWarnings() {
+  return ignoreWarnings;
+}
+
+/** Switch "Ignore warnings": hide or show the Checks list and the plots'
+ *  marks (the checks themselves keep running). */
+export function setIgnoreWarnings(on) {
+  ignoreWarnings = !!on;
+  const input = /** @type {HTMLInputElement|null} */ (builtBody()?.querySelector('#eosIgnoreWarnings'));
+  if (input) input.checked = ignoreWarnings;
+  renderChecks();
+  updateUntestedStatus();
+  safeRedraw('ev-plot');
+  safeRedraw('pv-plot');
+}
+
 function clearChecks() {
   checkGeneration += 1;
   state.checks = null;
@@ -971,7 +994,7 @@ function pointName(k) {
  *  volume gaps of a jump, a volume step or a structural change. */
 function checkMarks() {
   const c = state.checks;
-  if (!c || c.error) return null;
+  if (!c || c.error || ignoreWarnings) return null;
   const outliers = [...new Set((c.outliers?.points ?? []).map((p) => p.index))];
   const bands = [];
   if (c.transition?.found) bands.push(c.transition.volumes);
@@ -1097,7 +1120,7 @@ function untestedSentence(c) {
 function updateUntestedStatus() {
   const body = builtBody();
   if (!body || lastFitStatus === null || !statusText.startsWith(lastFitStatus)) return;
-  const extra = untestedSentence(state.checks);
+  const extra = ignoreWarnings ? '' : untestedSentence(state.checks);
   setStatus(body, extra ? `${lastFitStatus} ${extra}` : lastFitStatus);
 }
 
@@ -1212,9 +1235,11 @@ function branchParam(r, key, digits = 3) {
 /** Fill the Checks list (and the two-branch table when shown). */
 function renderChecks() {
   const body = builtBody();
-  const box = body?.querySelector('.eos-checks');
+  const box = /** @type {HTMLElement|null} */ (body?.querySelector('.eos-checks'));
   if (!box) return;
   box.replaceChildren();
+  box.hidden = ignoreWarnings;
+  if (ignoreWarnings) return;
   const add = (tag, cls, text) => {
     const el = document.createElement(tag);
     if (cls) el.className = cls;
@@ -1543,7 +1568,7 @@ export function eosCopyText(which) {
   const reference = state.referenceFit
     ? { fit: state.referenceFit, name: state.referenceName, nPoints: state.referenceRaw?.volumes?.length ?? null }
     : null;
-  const transition = state.checks?.transition ?? null;
+  const transition = ignoreWarnings ? null : (state.checks?.transition ?? null);
   if (which === 'pv') return fitText('pv', state.pvResult);
   if (which === 'ev') return fitText('ev', state.evResult);
   if (which === 'branches') return branchesText(transition);
@@ -1727,6 +1752,13 @@ export function addEOSPanel(target = 'cvPanelBody-eos') {
     </div>
 
     <div class="eos-results control-group" hidden>
+      <label class="toggle_row toggle_container eos-ignore-warnings" title="Keep the plots clean: no flagged points, shaded jumps or branches, and no Checks list. The checks still run; switch off to see what they found. For this session.">
+        <span class="toggle_switch">
+          <input type="checkbox" id="eosIgnoreWarnings" ${ignoreWarnings ? 'checked' : ''}>
+          <span class="toggle_slider"></span>
+        </span>
+        <span class="toggle_text">Ignore warnings</span>
+      </label>
       <div class="eos-checks"></div>
       <div class="eos-pv-results">
         <div class="eos-block-head">
@@ -1793,6 +1825,10 @@ export function addEOSPanel(target = 'cvPanelBody-eos') {
     (file) => handlePrimaryFile(container, file),
   );
   container.querySelector('#eosResetFitBtn').addEventListener('click', () => resetFit(container));
+
+  container.querySelector('#eosIgnoreWarnings').addEventListener('change', (e) => {
+    setIgnoreWarnings(/** @type {HTMLInputElement} */ (e.target).checked);
+  });
 
   const formSel = /** @type {HTMLSelectElement} */ (container.querySelector('#eosForm'));
   formSel.value = eosFormChoice;
