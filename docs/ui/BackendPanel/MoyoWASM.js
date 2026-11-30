@@ -507,18 +507,46 @@ function defaultHiddenSymbols(elements) {
   const hidden = new Set();
   const busy = (family, extra, keep) => {
     const members = elements.filter((e) => e.family === family);
+    // `keep`: never hide a family down to nothing.
     if (members.length <= BUSY_FAMILY || !members.some(keep)) return;
     for (const e of members) if (extra(e)) hidden.add(e.symbol);
   };
   busy('axes', (e) => e.screw > 0, (e) => e.screw === 0);
-  busy('planes', (e) => e.symbol === 'g', (e) => e.symbol !== 'g');
+  // General glides go only where a glide with a proper letter stays drawn.
+  busy('planes', (e) => e.symbol === 'g', (e) => e.kind === 'glide' && e.symbol !== 'g');
   busy('inversion', (e) => e.symbol === '-4', (e) => e.symbol !== '-4');
+  return [...hidden];
+}
+
+/**
+ * The symbols to hide for a recomputed set of elements: the user's chip
+ * choices for every symbol the old set had, the busy-cell default for the
+ * ones that are new (a new tolerance can mean a new group).
+ */
+function carriedHiddenSymbols(elements, previous) {
+  const before = new Set(previous.elements.map((e) => e.symbol));
+  const hidden = new Set(hiddenSymmetrySymbols().filter((symbol) => before.has(symbol)));
+  for (const symbol of defaultHiddenSymbols(elements)) if (!before.has(symbol)) hidden.add(symbol);
   return [...hidden];
 }
 
 // The list entry a click pinned: its highlight outlives the pointer leaving.
 /** @type {string[] | null} */
 let pinnedSymElIds = null;
+
+// Elements already worked out, per structure on screen: switching structure
+// drops them from the renderer, and coming back (or a tolerance set back to
+// an earlier value) should not rerun moyo and the enumeration. Keyed by the
+// tolerance and what the elements depend on - the cell and the atoms - so an
+// edited structure is recomputed.
+/** @type {WeakMap<object, Map<string, {elements: any[], info: any, result: any}>>} */
+const symElCache = new WeakMap();
+
+function symElCacheKey(structure, tolerance) {
+  const atoms = (structure.atoms ?? []).map((a, i) => `${structure.elements?.[i]}${a.hidden ? '!' : ''}:`
+    + `${a.position.map((v) => v.toFixed(6)).join(',')}`).join(';');
+  return `${tolerance}|${structure.lattice.flat().map((v) => v.toFixed(6)).join(',')}|${atoms}`;
+}
 
 /**
  * Run moyo and hand the selected structure's symmetry elements to the
@@ -533,9 +561,26 @@ let pinnedSymElIds = null;
  *
  * @param {number} tolerance
  * @param {(text?: string) => void} setStatus
+ * @param {{families?: Partial<Record<string, boolean>>, previous?: any}} [options]
+ *   families: switched on or off with the new elements, in the same rebuild.
+ *   previous: the elements these replace, whose chip choices carry over.
  * @returns {boolean} whether elements are now held for the selected structure
  */
-function computeSymmetryElements(tolerance, setStatus) {
+function computeSymmetryElements(tolerance, setStatus, { families, previous } = {}) {
+  const hiddenFor = (elements) => (previous ? carriedHiddenSymbols(elements, previous) : defaultHiddenSymbols(elements));
+  const show = (structure, { elements, info, result }) => {
+    showSymmetryElements({ elements, lattice: structure.lattice, structure, info, hidden: hiddenFor(elements), families });
+    renderSymmetryResult(result);
+  };
+
+  const selected = fileBrowser.selectedStructure;
+  const cached = symElCache.get(selected)?.get(symElCacheKey(selected, tolerance));
+  if (cached) {
+    show(selected, cached);
+    setStatus('');
+    return true;
+  }
+
   let result;
   try {
     result = callMoyo('getConvUnit', tolerance);
@@ -543,7 +588,7 @@ function computeSymmetryElements(tolerance, setStatus) {
     setStatus(describeMoyoFailure(error, tolerance));
     return false;
   }
-  let structure = fileBrowser.selectedStructure;
+  let structure = selected;
   let operations = result.operations;
   let symmetrised = false;
   if (!isConventionalCellDisplayed(result, structure, tolerance)) {
@@ -562,19 +607,18 @@ function computeSymmetryElements(tolerance, setStatus) {
   const [a, b, c] = structure.lattice;
   const det = a[0] * (b[1] * c[2] - b[2] * c[1]) - a[1] * (b[0] * c[2] - b[2] * c[0])
     + a[2] * (b[0] * c[1] - b[1] * c[0]);
-  const elements = symmetryElementsInCell(rowMajorOperations(operations), { handedness: Math.sign(det) || 1 });
-  showSymmetryElements({
-    elements,
-    lattice: structure.lattice,
-    structure,
+  const entry = {
+    elements: symmetryElementsInCell(rowMajorOperations(operations), { handedness: Math.sign(det) || 1 }),
     info: {
       hm: String(result.spg_symbol).replace(/\s+/g, ''),
       number: result.spg_number,
       tolerance,
     },
-    hidden: defaultHiddenSymbols(elements),
-  });
-  renderSymmetryResult(result);
+    result,
+  };
+  if (!symElCache.has(structure)) symElCache.set(structure, new Map());
+  symElCache.get(structure).set(symElCacheKey(structure, tolerance), entry);
+  show(structure, entry);
   setStatus(symmetrised
     ? 'Symmetrised to the conventional cell — the symmetry elements are drawn in it'
     : '');
@@ -595,11 +639,14 @@ function wireSymmetryElementsCard({ getTol, setStatus }) {
     const check = /** @type {HTMLInputElement} */ (document.getElementById(SYM_EL_CHECKS[family]));
     check.addEventListener('change', () => {
       // Like Show Asymmetric Unit, the first family switched on runs moyo.
-      if (check.checked && !symmetryElementsModel() && !computeSymmetryElements(getTol(), setStatus)) {
-        syncSymmetryElementsCard();
-        return;
+      if (check.checked && !symmetryElementsModel()) {
+        if (!computeSymmetryElements(getTol(), setStatus, { families: { [family]: true } })) {
+          syncSymmetryElementsCard();
+          return;
+        }
+      } else {
+        setSymmetryElementFamily(family, check.checked);
       }
-      setSymmetryElementFamily(family, check.checked);
       pinnedSymElIds = null;
       highlightSymmetryElements(null);
       requestRender();
@@ -617,12 +664,12 @@ function wireSymmetryElementsCard({ getTol, setStatus }) {
 
   // Elements belong to the tolerance they were found at: a new tolerance can
   // mean a new group, so they are recomputed with the same families on.
+  // The families on and the chips the user set carry over, in one rebuild
+  // (the symmetrise a new tolerance may need drops them in between).
   document.getElementById('symTolInput')?.addEventListener('change', () => {
-    if (!symmetryElementsModel()) return;
-    const on = symmetryElementFamilies();
-    if (computeSymmetryElements(getTol(), setStatus)) {
-      for (const family of SYMMETRY_ELEMENT_FAMILIES) setSymmetryElementFamily(family, on[family]);
-    }
+    const previous = symmetryElementsModel();
+    if (!previous) return;
+    computeSymmetryElements(getTol(), setStatus, { families: symmetryElementFamilies(), previous });
     pinnedSymElIds = null;
     requestRender();
     syncSymmetryElementsCard();
@@ -632,14 +679,18 @@ function wireSymmetryElementsCard({ getTol, setStatus }) {
   const box = document.getElementById('symElResult');
   const rowOf = (event) => /** @type {HTMLElement | null} */ (
     event.target instanceof Element ? event.target.closest('.sym-el-row') : null);
-  const idsOf = (row) => (row?.dataset.ids ? row.dataset.ids.split(' ') : null);
+  // A row whose symbol a chip hides has nothing on screen to pick out: it
+  // neither lights anything nor dims the rest (a pinned entry stays lit), and
+  // a click does not pin it.
+  const idsOf = (row) => (row?.dataset.ids && !row.classList.contains('is-hidden')
+    ? row.dataset.ids.split(' ') : null);
   const show = (ids) => {
     highlightSymmetryElements(ids);
     requestRender();
   };
   box.addEventListener('mouseover', (event) => {
     const row = rowOf(event);
-    if (row) show(idsOf(row));
+    if (row) show(idsOf(row) ?? pinnedSymElIds);
   });
   box.addEventListener('mouseout', (event) => {
     const row = rowOf(event);
@@ -648,7 +699,7 @@ function wireSymmetryElementsCard({ getTol, setStatus }) {
   });
   box.addEventListener('focusin', (event) => {
     const row = rowOf(event);
-    if (row) show(idsOf(row));
+    if (row) show(idsOf(row) ?? pinnedSymElIds);
   });
   box.addEventListener('focusout', () => show(pinnedSymElIds));
   box.addEventListener('click', (event) => {
@@ -661,8 +712,8 @@ function wireSymmetryElementsCard({ getTol, setStatus }) {
       return;
     }
     const row = rowOf(event);
-    if (!row) return;
     const ids = idsOf(row);
+    if (!row || !ids) return;
     const same = !!pinnedSymElIds && !!ids && pinnedSymElIds.join(' ') === ids.join(' ');
     pinnedSymElIds = same ? null : ids;
     for (const other of box.querySelectorAll('.sym-el-row.is-pinned')) other.classList.remove('is-pinned');
@@ -745,11 +796,15 @@ function syncSymmetryElementsCard() {
       </div>`;
   }).join('');
 
+  // What is hidden, in the shown families. The busy-cell defaults say why;
+  // a chip the user switched off needs no explanation.
   const hiddenHere = [...hidden].map((sym) => elements.find((e) => e.symbol === sym))
     .filter((e) => e && on[e.family]);
+  const byDefault = new Set(defaultHiddenSymbols(elements));
+  const why = hiddenHere.some((e) => byDefault.has(e.symbol)) ? ' — a busy cell starts without them' : '';
   const hiddenNote = hiddenHere.length
     ? `<p class="sym-asu-note sym-el-hidden-note">Hidden: ${hiddenHere.map((e) => escapeHtml(e.label))
-      .join(', ')} — a busy cell starts without them; click a symbol to show it.</p>`
+      .join(', ')}${why}; click a symbol to show it.</p>`
     : '';
   box.innerHTML = `
     <p class="sym-asu-note sym-el-where">${where}. Hover an entry to pick it out, click to keep it.</p>

@@ -21,15 +21,23 @@ does, in three families you switch on separately:
 
 - **Mirror & glide planes** — translucent planes clipped to the cell. A mirror `m` has a solid
   outline; a glide plane (`a`, `b`, `c`, `n`, `d`, the double glide `e`, or a general `g`) has a
-  dashed outline and a different tint. The letter follows the glide vector: half a cell edge for
-  `a`/`b`/`c`, half a face or body diagonal for `n`, a quarter of one for `d`.
+  dashed outline (dash-dot for `n`, `e`, `g`, dash-dot-dot for `d`), a different tint, and its
+  letter on the plane by its lowest edge. The letter follows the glide vector as the International
+  Tables define it: half a cell edge for `a`/`b`/`c`; for a plane normal to a cell axis, half the
+  face diagonal for `n` and a quarter of it for `d`; for a diagonal plane such as x,x,z, `n` and
+  `d` only for half or a quarter of the body diagonal, (a+b+c)/2 — the (a+b)/2 glide there is a
+  `g`, as in P4bm. A plane carrying two glides at once is `e`: a/2 and b/2 (Cmce), or c/2 and
+  (a+b)/2 on the diagonal planes of an I cell (I4/mcm, Im-3m).
 - **Rotation & screw axes** — lines through the cell, with the usual symbol where each axis leaves
   the cell, facing along it: a lens for 2, a triangle for 3, a square for 4, a hexagon for 6. A
-  screw axis (2₁, 3₁, 4₂, 6₃ …) has barbs turning in its screw sense. Look down an axis to see its
-  symbol as the tables draw it.
+  screw axis nₘ has barbs turning in its screw sense — n/gcd(n, m) of them, so 4₁ has
+  four and 4₂ two, 6₁ six, 6₂ three and 6₃ two — and its subscript m written beside the symbol.
+  Look down an axis to see its symbol as the tables draw it.
 - **Inversion centres & rotoinversions** — a ball at every centre of symmetry (`-1`), and an open
   triangle, square or hexagon at the point of each `-3`, `-4`, `-6` axis. A `-3` point is always a
-  centre too; it is listed and drawn once, as the `-3`.
+  centre too; it is listed and drawn once, as the `-3`. Where the `-3` axis only touches the cell
+  at its point (a corner of garnet's or diamond's cell), the ball alone is drawn there, counted
+  with that `-3`.
 
 Elements are shown on every face and edge of the cell they meet (an axis on a cell edge is drawn
 on all four edges). The list below the toggles names each distinct element once — for example
@@ -46,5 +54,8 @@ family on first symmetrises it — the same transformation as **Conv. Cell**, ad
 `sym_conv_` structure in the Files list — and draws the elements on that. They belong to the
 structure and tolerance they were found for: switching structure or changing the cell removes
 them (the Wyckoff editor's symmetry-preserving strain is followed), and a new tolerance
-recomputes them. A structure with no symmetry besides the identity (P1) has nothing to draw, and
-the card says so. The ray and path tracers and the vector SVG export leave the elements out.
+recomputes them, keeping the families and the symbols you switched on or off. Moving atoms
+without changing the cell does not update them yet (the asymmetric unit behaves the same); a new
+tolerance recomputes them for the atoms as they are. A structure with no symmetry besides the identity (P1) has nothing
+to draw, and the card says so. The vector SVG export includes the elements as editable shapes;
+the ray and path tracers leave them out.

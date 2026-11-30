@@ -9,7 +9,10 @@
 // structure does, and - the part that would be quietly wrong otherwise - that
 // the drawn elements belong to the atoms ON SCREEN: every operation an element
 // carries maps the displayed structure onto itself, and atoms on special
-// positions sit on the elements the tables put there.
+// positions sit on the elements the tables put there. Also the drawing's
+// economy: a cubic group with everything on is a handful of merged meshes,
+// chips and toggles re-merge without recomputing, and a new tolerance keeps
+// the chips the user set.
 'use strict';
 const path = require('path');
 const fs = require('fs');
@@ -58,6 +61,7 @@ Direct
 `;
 
 const SHOTS = process.env.CRYSVIZ_SYMEL_SHOTS || '';
+const SHOT_PREFIX = process.env.CRYSVIZ_SYMEL_SHOT_PREFIX || '';
 
 async function openSymmetry(page) {
   await page.evaluate(async () => {
@@ -105,11 +109,11 @@ async function shot(page, name, { zoom = 1.3 } = {}) {
     (await import('./render/index.js')).requestRender();
   }, zoom);
   await page.waitForTimeout(800);
-  await page.screenshot({ path: path.join(SHOTS, `${name}.png`), clip: H.CANVAS_CLIP });
+  await page.screenshot({ path: path.join(SHOTS, `${SHOT_PREFIX}${name}.png`), clip: H.CANVAS_CLIP });
   const panel = await page.$('.cv-panel[data-panel-id="symmetry"]');
   if (panel) {
     await page.evaluate(() => document.getElementById('symElCard')?.scrollIntoView({ block: 'start' }));
-    await panel.screenshot({ path: path.join(SHOTS, `${name}_panel.png`) });
+    await panel.screenshot({ path: path.join(SHOTS, `${SHOT_PREFIX}${name}_panel.png`) });
   }
   await page.evaluate(async (zoom) => {
     const { app } = await import('./state/store.js');
@@ -129,15 +133,17 @@ async function state(page) {
     const checks = ['symElPlanesChk', 'symElAxesChk', 'symElInversionChk']
       .map((id) => !!document.getElementById(id)?.checked);
     const box = document.getElementById('symElResult');
-    const drawnIds = group ? group.children.map((c) => c.userData.symElementId) : [];
+    const drawnIds = render.drawnSymmetryElements();
+    const familyOf = new Map((model?.elements ?? []).map((e) => [e.id, e.family]));
     const byFamily = {};
-    for (const c of group?.children ?? []) byFamily[c.userData.symFamily] = (byFamily[c.userData.symFamily] || 0) + 1;
+    for (const id of drawnIds) byFamily[familyOf.get(id)] = (byFamily[familyOf.get(id)] || 0) + 1;
     return {
       hasModel: !!model,
       hm: model?.info?.hm ?? null,
       inScene: !!group && app.scene.children.includes(group),
       drawn: drawnIds.length,
       byFamily,
+      stats: render.symmetryElementsDrawStats(),
       families: render.symmetryElementFamilies(),
       checks,
       boxHidden: box?.hidden ?? true,
@@ -241,14 +247,17 @@ async function elementsFitAtoms(page) {
 
   const planeMeshes = await page.evaluate(async () => {
     const { groups } = await import('./state/store.js');
-    const first = groups.symmetryElementsGroup.children[0];
-    return first.children.map((m) => ({ part: m.userData.symPart, tris: m.geometry.getAttribute('position').count / 3,
-      opacity: m.material.opacity, transparent: m.material.transparent, depthWrite: m.material.depthWrite }));
+    return groups.symmetryElementsGroup.children.filter((m) => m.isMesh).map((m) => ({
+      part: m.userData.symPart, tint: m.userData.symTint, ids: m.userData.symIds.length,
+      tris: m.geometry.getAttribute('position').count / 3,
+      opacity: m.material.opacity, transparent: m.material.transparent, depthWrite: m.material.depthWrite,
+    }));
   });
   const face = planeMeshes.find((m) => m.part === 'face');
-  H.check('a plane is a translucent face that does not write depth, plus an opaque outline',
-    !!face && face.tris >= 2 && face.transparent && face.depthWrite === false
-      && planeMeshes.some((m) => m.part === 'solid' && m.opacity === 1), JSON.stringify(planeMeshes));
+  H.check('planes: ONE translucent face mesh that does not write depth, plus one opaque outline mesh',
+    planeMeshes.length === 2 && !!face && face.ids === 9 && face.tris >= 18 && face.transparent
+      && face.depthWrite === false && planeMeshes.some((m) => m.part === 'solid' && m.opacity === 1 && m.ids === 9),
+    JSON.stringify(planeMeshes));
 
   // --- axes and inversion ----------------------------------------------------
   await toggle(page, 'symElAxesChk');
@@ -285,10 +294,14 @@ async function elementsFitAtoms(page) {
     row.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
     const ids = row.dataset.ids.split(' ');
     const highlighted = render.highlightedSymmetryElements();
-    const opacities = (pred) => groups.symmetryElementsGroup.children.filter(pred)
-      .flatMap((g) => g.children.filter((m) => m.userData.symPart === 'solid').map((m) => m.material.opacity));
-    const lit = opacities((g) => ids.includes(g.userData.symElementId));
-    const dim = opacities((g) => !ids.includes(g.userData.symElementId));
+    // The base meshes dim; the picked elements are merged into an overlay
+    // drawn at full strength on top.
+    const root = groups.symmetryElementsGroup;
+    const overlay = root.userData.overlay.children;
+    const lit = overlay.filter((m) => m.userData.symPart === 'solid').map((m) => m.material.opacity);
+    const litIds = [...new Set(overlay.flatMap((m) => m.userData.symIds))].sort();
+    const dim = root.children.filter((m) => m.isMesh && m.userData.symPart === 'solid').map((m) => m.material.opacity);
+    const overlayExact = litIds.join(' ') === [...ids].sort().join(' ');
     row.dispatchEvent(new MouseEvent('mouseout', { bubbles: true, relatedTarget: document.body }));
     const after = render.highlightedSymmetryElements().length;
     // A click pins it past the pointer leaving. A second click releases the
@@ -300,13 +313,13 @@ async function elementsFitAtoms(page) {
     row.click();
     row.dispatchEvent(new MouseEvent('mouseout', { bubbles: true, relatedTarget: document.body }));
     const released = render.highlightedSymmetryElements().length === 0 && !row.classList.contains('is-pinned');
-    return { ids, highlighted, lit, dim, after, pinned, released };
+    return { ids, highlighted, lit, dim, after, pinned, released, overlayExact };
   });
   H.check('hovering an entry highlights exactly its elements',
     hover.highlighted.join(' ') === hover.ids.join(' '), `${hover.highlighted.length} of ${hover.ids.length}`);
-  H.check('...drawn at full strength while the rest dim',
-    hover.lit.length > 0 && hover.lit.every((o) => o === 1) && hover.dim.length > 0 && hover.dim.every((o) => o < 0.5),
-    `lit ${hover.lit.slice(0, 3)} dim ${hover.dim.slice(0, 3)}`);
+  H.check('...drawn at full strength in an overlay holding exactly them, while the rest dim',
+    hover.lit.length > 0 && hover.lit.every((o) => o === 1) && hover.dim.length > 0 && hover.dim.every((o) => o < 0.5)
+      && hover.overlayExact, `lit ${hover.lit.slice(0, 3)} dim ${hover.dim.slice(0, 3)} exact ${hover.overlayExact}`);
   H.check('leaving the entry clears the highlight', hover.after === 0, String(hover.after));
   H.check('a click pins the highlight, a second click releases it', hover.pinned && hover.released,
     JSON.stringify({ pinned: hover.pinned, released: hover.released }));
@@ -328,26 +341,32 @@ async function elementsFitAtoms(page) {
   await H.setSlider(page, 'symElOpacityInput', 0.5);
   const opacity = await page.evaluate(async () => {
     const { groups, general } = await import('./state/store.js');
-    const faces = groups.symmetryElementsGroup.children
-      .flatMap((g) => g.children.filter((m) => m.userData.symPart === 'face'));
+    const faces = groups.symmetryElementsGroup.children.filter((m) => m.isMesh && m.userData.symPart === 'face');
     return { stored: general.symmetryPlaneOpacity, faces: [...new Set(faces.map((m) => m.material.opacity))] };
   });
   H.check('the opacity slider repaints the plane faces in place',
     opacity.stored === 0.5 && opacity.faces.length === 1 && opacity.faces[0] === 0.5, JSON.stringify(opacity));
   await H.setSlider(page, 'symElOpacityInput', 0.16);
 
-  // --- vector SVG export: omits the elements, and does not trip over them ----
+  // --- vector SVG export: the elements as vector shapes ----------------------
   const svg = await page.evaluate(async () => {
     const { captureSceneToSvg } = await import('./render/index.js');
     try {
       const text = await (await captureSceneToSvg({ width: 640, height: 480, structure: 'vector' })).text();
-      return { ok: true, svg: text.startsWith('<?xml') || text.includes('<svg'), atoms: (text.match(/class="atom/g) || []).length };
+      const count = (re) => (text.match(re) || []).length;
+      return {
+        ok: true, svg: text.startsWith('<?xml') || text.includes('<svg'), atoms: count(/class="atom/g),
+        faces: count(/class="symel-face"/g), lines: count(/class="symel-line"/g),
+        glyphs: count(/class="symel-glyph"/g), balls: count(/class="symel-ball"/g),
+        labelled: /inkscape:label="m ⊥ \[001\] at z=0"/.test(text),
+      };
     } catch (error) {
       return { ok: false, error: String(error?.message ?? error) };
     }
   });
-  H.check('vector SVG export still works with the elements drawn (they are left out)',
-    svg.ok && svg.svg && svg.atoms > 0, JSON.stringify(svg));
+  H.check('vector SVG export draws the elements: plane faces, outlines and axes, symbols, centres',
+    svg.ok && svg.svg && svg.atoms > 0 && svg.faces >= 9 && svg.lines > 0 && svg.glyphs > 0 && svg.balls > 0
+      && svg.labelled, JSON.stringify(svg));
 
   // --- family off -------------------------------------------------------------
   await toggle(page, 'symElPlanesChk');
@@ -391,22 +410,98 @@ async function elementsFitAtoms(page) {
       && /Hidden: .*2₁/.test(cubic.text), cubic.chips.join(' '));
   H.check('only the shown kinds are drawn', cubic.drawn === cubicCounts.four + cubicCounts.three
     + cubicCounts.twos, `${cubic.drawn} drawn`);
-  await page.evaluate(() => [...document.querySelectorAll('#symElResult .sym-el-chip')]
-    .find((c) => c.textContent.trim() === '2₁').click());
-  await page.waitForTimeout(300);
+  // A hidden kind's entry has nothing on screen: hovering it lights nothing
+  // and dims nothing.
+  const hiddenHover = await page.evaluate(async () => {
+    const { groups } = await import('./state/store.js');
+    const render = await import('./render/index.js');
+    const row = [...document.querySelectorAll('#symElResult .sym-el-row.is-hidden')]
+      .find((r) => r.querySelector('.sym-el-symbol').textContent === '2₁');
+    row.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+    const root = groups.symmetryElementsGroup;
+    const out = {
+      found: !!row,
+      highlighted: render.highlightedSymmetryElements().length,
+      overlay: root.userData.overlay.children.length,
+      base: root.children.filter((m) => m.isMesh).map((m) => m.material.opacity),
+    };
+    row.dispatchEvent(new MouseEvent('mouseout', { bubbles: true, relatedTarget: document.body }));
+    return out;
+  });
+  H.check('hovering the entry of a chip-hidden kind lights nothing and dims nothing',
+    hiddenHover.found && hiddenHover.highlighted === 0 && hiddenHover.overlay === 0
+      && hiddenHover.base.every((o) => o === 1), JSON.stringify(hiddenHover));
+
+  // Chips only re-merge what is already worked out: the elements stay the
+  // same objects, and an element's shape is built once, however often its
+  // chip goes off and on.
+  const chip = async (label) => {
+    await page.evaluate((label) => [...document.querySelectorAll('#symElResult .sym-el-chip')]
+      .find((c) => c.textContent.trim() === label).click(), label);
+    await page.waitForTimeout(300);
+  };
+  await page.evaluate(async () => {
+    window.__symelElements = (await import('./render/index.js')).symmetryElementsModel().elements;
+  });
+  await chip('2₁');
   const withScrews = await state(page);
   H.check('clicking a hidden chip draws that kind', withScrews.chips.includes('2₁:true')
     && withScrews.drawn === cubic.drawn + cubicCounts.twoOne, `${cubic.drawn} -> ${withScrews.drawn}`);
-  await page.evaluate(() => [...document.querySelectorAll('#symElResult .sym-el-chip')]
-    .find((c) => c.textContent.trim() === '2₁').click());
-  await page.waitForTimeout(300);
+  H.check('...with its subscripts in a text mesh of its own tint',
+    await page.evaluate(async () => {
+      const { groups } = await import('./state/store.js');
+      const text = groups.symmetryElementsGroup.children.find((m) => m.userData.symPart === 'text'
+        && m.userData.symTint === 'axis');
+      const els = (await import('./render/index.js')).symmetryElementsModel().elements;
+      return !!text && text.userData.symIds.every((id) => els.find((e) => e.id === id).screw > 0);
+    }));
+  await chip('2₁');
+  await chip('2₁');
+  await chip('2₁');
+  const reuse = await page.evaluate(async () => {
+    const render = await import('./render/index.js');
+    return { same: render.symmetryElementsModel().elements === window.__symelElements,
+      stats: render.symmetryElementsDrawStats() };
+  });
+  H.check('chips re-merge without recomputing: same elements, no shape built twice',
+    reuse.same && reuse.stats.shapeBuilds === withScrews.stats.shapeBuilds
+      && reuse.stats.merges === withScrews.stats.merges + 3, JSON.stringify({ before: withScrews.stats, after: reuse.stats }));
+
+  // A new tolerance recomputes (it can mean a new group) - once, with the
+  // families and the user's own chip choices kept.
+  await chip('4');
+  const tolBefore = await state(page);
+  await page.evaluate(() => {
+    const input = document.getElementById('symTolInput');
+    window.__symelTol = input.value;
+    input.value = String(Number(input.value) * 2);
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  await page.waitForTimeout(800);
+  const tolAfter = await state(page);
+  H.check('a tolerance change keeps the families and the chips the user set, in one rebuild',
+    tolAfter.hm === 'Pm-3m' && tolAfter.chips.join(' ') === tolBefore.chips.join(' ') && tolAfter.chips.includes('4:false')
+      && JSON.stringify(tolAfter.families) === JSON.stringify(tolBefore.families)
+      && tolAfter.stats.merges === tolBefore.stats.merges + 1 && tolAfter.drawn === tolBefore.drawn,
+    JSON.stringify({ chips: tolAfter.chips, merges: [tolBefore.stats.merges, tolAfter.stats.merges] }));
+  const hiddenListed = (tolAfter.text.match(/Hidden: ([^—;]*)/)?.[1] ?? '').split(',').map((t) => t.trim());
+  H.check('...and the note lists it with the busy-cell defaults',
+    hiddenListed.includes('4') && hiddenListed.includes('3₁') && /busy cell/.test(tolAfter.text),
+    tolAfter.text.slice(0, 200));
+  await page.evaluate(() => {
+    const input = document.getElementById('symTolInput');
+    input.value = window.__symelTol;
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  await page.waitForTimeout(800);
+  await chip('4');
   // Colours come from the theme (ThemeManager mirrors --symel-*), not from
   // literals in the module.
   const tint = await page.evaluate(async () => {
     const { groups } = await import('./state/store.js');
     const token = getComputedStyle(document.documentElement).getPropertyValue('--symel-axis-color').trim();
-    const axis = groups.symmetryElementsGroup.children.find((g) => g.userData.symFamily === 'axes');
-    return { token: token.toLowerCase(), hex: `#${axis.children[0].material.color.getHexString()}` };
+    const axis = groups.symmetryElementsGroup.children.find((m) => m.isMesh && m.userData.symTint === 'axis');
+    return { token: token.toLowerCase(), hex: `#${axis.material.color.getHexString()}` };
   });
   H.check('axes are painted the theme\'s --symel-axis-color', !!tint.token && tint.hex === tint.token,
     `${tint.token} vs ${tint.hex}`);
@@ -449,6 +544,34 @@ async function elementsFitAtoms(page) {
   H.check('every Cu atom sits on a -3 centre (4a, m-3m)', cuSites);
   const cuFit = await elementsFitAtoms(page);
   H.check('Fm-3m elements fit the symmetrised structure', cuFit.failures.length === 0, cuFit.failures.join(' | '));
+
+  // Everything on: hundreds of elements, a handful of draw calls. (One mesh
+  // per element part used to be ~780 here.)
+  await toggle(page, 'symElPlanesChk');
+  await toggle(page, 'symElAxesChk');
+  const cuDefault = await state(page);
+  for (const label of cuDefault.chips.filter((c) => c.endsWith(':false')).map((c) => c.split(':')[0])) {
+    await page.evaluate((label) => [...document.querySelectorAll('#symElResult .sym-el-chip')]
+      .find((c) => c.textContent.trim() === label).click(), label);
+    await page.waitForTimeout(200);
+  }
+  const cuAll = await state(page);
+  const cuHover = await page.evaluate(async () => {
+    const render = await import('./render/index.js');
+    const row = [...document.querySelectorAll('#symElResult .sym-el-row')]
+      .find((r) => r.querySelector('.sym-el-symbol').textContent === '4₂');
+    row.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+    const stats = render.symmetryElementsDrawStats();
+    row.dispatchEvent(new MouseEvent('mouseout', { bubbles: true, relatedTarget: document.body }));
+    return stats;
+  });
+  H.check('Fm-3m with every family and every chip on draws in at most 10 meshes',
+    cuAll.drawn > 500 && cuAll.chips.every((c) => c.endsWith(':true')) && cuAll.stats.drawCalls <= 10,
+    `${cuAll.drawn} elements in ${cuAll.stats.drawCalls} meshes (busy default: ${cuDefault.drawn} in ${cuDefault.stats.drawCalls})`);
+  H.check('...and a highlight adds a small overlay, not a mesh per element',
+    cuHover.overlay > 0 && cuHover.overlay <= 4 && cuHover.base === cuAll.stats.base, JSON.stringify(cuHover));
+  console.log(`  [info] Fm-3m draw calls: busy default ${cuDefault.stats.drawCalls} for ${cuDefault.drawn} elements, `
+    + `all chips ${cuAll.stats.drawCalls} for ${cuAll.drawn}`);
 
   // --- P1: nothing to draw, said in words -----------------------------------
   await load(page, TRICLINIC, 'P1_test');

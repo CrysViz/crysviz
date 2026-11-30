@@ -92,6 +92,7 @@ export {
   symmetryElementsModel, isSymmetryElementsVisible, highlightSymmetryElements,
   highlightedSymmetryElements, refreshSymmetryElementsAppearance, refreshSymmetryElementsIfStale,
   updateSymmetryElements, setSymmetrySymbolVisible, hiddenSymmetrySymbols,
+  drawnSymmetryElements, symmetryElementsDrawStats, symmetryElementsVectorParts,
   SYMMETRY_ELEMENTS_EVENT, SYMMETRY_ELEMENT_FAMILIES,
 } from './SymmetryElementsModule.js';
 
