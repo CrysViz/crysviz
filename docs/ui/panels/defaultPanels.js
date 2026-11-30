@@ -24,7 +24,6 @@ import { createToggleRow } from '../ToggleSwitch.js';
 import { addLatticeAndSupercellPanel, removeLatticeAndSupercellPanel } from '../LatticeSupercellPanel.js';
 import { addPolyhedraPanel, removePolyhedraPanel } from '../PolyhedraPanel.js';
 import { createPolyhedraSearchRow } from '../PolyhedraSearchControl.js';
-import { createBondBreakToleranceRow } from '../BondBreakToleranceControl.js';
 import { addMoyoPanel } from '../BackendPanel/MoyoWASM.js';
 import { addEOSPanel, removeEOSPanel } from '../EOSPanel.js';
 import { addEOSPlotsPanel, removeEOSPlotsPanel } from '../EOSPlotsPanel.js';
@@ -226,13 +225,10 @@ function buildFeaturesBody(body) {
   polyLine.appendChild(createPolyhedraSearchRow());
   group.appendChild(polyLine);
 
-  // Fast | Auto | Advanced polyhedra search, with what runs now underneath.
+  // Fast | Auto | Advanced polyhedra search, indented right under the toggle
+  // (what runs now is in its tooltip). The Bond breaking tolerance lives in
+  // the Polyhedra window (PolyhedraPanel.js).
   group.appendChild(createPolyhedraSearchRow());
-
-  // While frames play (trajectory, relaxation, MD): how much longer than
-  // its cutoff a bond (and the polyhedron corner with it) may get before it
-  // breaks.
-  group.appendChild(createBondBreakToleranceRow());
 
   const completePolyhedra = detachStaticRow('completePolyhedraToggle');
   if (completePolyhedra) group.appendChild(completePolyhedra);
