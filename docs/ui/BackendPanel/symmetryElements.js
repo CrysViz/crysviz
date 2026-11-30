@@ -708,21 +708,26 @@ export function idealOperations(operations, lattice, tolerance) {
 
 /**
  * Where idealOperations puts the common origin s: every direction in which
- * the structure's origin is a rational point - a linear form a . s on the
- * cell's own grid (1/24 of a cell edge times its divisions), within the
- * tolerance as a distance between the planes a . x = const - is moved onto
- * it, and no other. Only what the operations see counts, the forms a in the
- * row space of the matrices I - W (an origin moved along a polar axis changes
- * no operation); they are tried as the cell axes (x, y, z) first and then as
- * the rows of the I - W themselves, so that an origin moved along x by 0.137
- * keeps y and z exact, and one moved obliquely keeps exact what is (y - z in
- * rhombohedral axes, a plane's position).
+ * the structure's origin is a rational point is moved onto the cell's own
+ * grid (1/24 of a cell edge times its divisions), and no other. A direction
+ * is a linear form a . s with small integer a that the operations see - in
+ * the row space of the matrices I - W (an origin moved along a polar axis
+ * changes no operation): the cell axes x, y, z, the short forms across a
+ * polar axis, then the short rows of the I - W (x - y, y - z: a plane's
+ * position). Each counts as rational when the planes a . x = const it moves
+ * stay within half the tolerance, and within a tenth of the grid's step in
+ * that direction: a symmetry search's origin for a relaxed structure is an
+ * average over its atoms, off by a small part of the tolerance (under a
+ * tenth, measured), while a steep form's grid is so fine that every origin
+ * would seem rational. An origin moved along x by 0.137 keeps y and z exact;
+ * one moved by a tenth of a cell, or anywhere off the grid, stays.
  *
  * When those directions are all there are - the structure's origin is a
- * rational point - s is solved exactly and `grid` says which grid it and
- * every translation are on; otherwise s moves by the least that puts the
- * rational directions on the grid, and `grid` is 0.
- * @param {number[][]} IminusWs the operations' I - W, integer
+ * rational point - s is solved exactly and `grid` says which grid every
+ * translation is then on; otherwise s moves by the least that puts the
+ * rational directions on the grid, and `grid` is 0. Either way no plane of
+ * the operations moves by more than half the tolerance, or nothing moves.
+ * @param {number[][]} IminusWs the operations' I - W, integer, one per rotation
  * @param {number[]} s an origin with every remainder on the grid (originEquations)
  * @param {number} natural the cell's own grid, 24 times its divisions
  * @param {number[][]} lattice rows a, b, c (Å)
@@ -730,6 +735,7 @@ export function idealOperations(operations, lattice, tolerance) {
  * @returns {{point: number[], grid: number}}
  */
 function idealOrigin(IminusWs, s, natural, lattice, tolerance) {
+  const size = (a) => Math.abs(a[0]) + Math.abs(a[1]) + Math.abs(a[2]);
   /** @type {Map<string, number[]>} */
   const distinct = new Map();
   for (const M of IminusWs) {
@@ -742,8 +748,7 @@ function idealOrigin(IminusWs, s, natural, lattice, tolerance) {
       distinct.set(primitive.join(), primitive);
     }
   }
-  const rows = [...distinct.values()].sort((p, q) => (Math.abs(p[0]) + Math.abs(p[1]) + Math.abs(p[2]))
-    - (Math.abs(q[0]) + Math.abs(q[1]) + Math.abs(q[2])));
+  const rows = [...distinct.values()].sort((p, q) => size(p) - size(q));
   /** @type {number[][]} */
   const basis = [];
   const independentOf = (set, a) => {
@@ -755,63 +760,74 @@ function idealOrigin(IminusWs, s, natural, lattice, tolerance) {
   for (const a of rows) if (independentOf(basis, a)) basis.push(a);
   const rank = basis.length;
   if (!rank) return { point: [0, 0, 0], grid: natural };
+  const polar = rank === 2 ? primitiveDirection(cross3(basis[0], basis[1])) : null;
   const seen = (a) => {
     if (rank === 3) return true;
-    if (rank === 2) return dot3(a, cross3(basis[0], basis[1])) === 0;
+    if (rank === 2) return dot3(a, polar) === 0;
     return !cross3(a, basis[0]).some((v) => v !== 0);
   };
 
-  // a . f moves by |L^-1 a| per Å along the normal of the planes a . x = const.
+  // a . f changes by |L^-1 a| per Å along the normal of the planes a . x = const.
   const inverse = inverse3(lattice.flat());
+  const perAngstrom = (a) => norm3(apply3(inverse, a));
+  const forms = [[1, 0, 0], [0, 1, 0], [0, 0, 1], ...(polar ? exactPlaneBasis(polar) : []), ...rows.filter((a) => size(a) <= 2)];
   /** @type {number[][]} */
   const chosen = [];
   /** @type {number[]} */
   const targets = [];
-  for (const a of [[1, 0, 0], [0, 1, 0], [0, 0, 1], ...rows]) {
+  for (const a of forms) {
     if (chosen.length === rank) break;
     if (!seen(a) || !independentOf(chosen, a)) continue;
     const value = dot3(a, s);
     const target = Math.round(value * natural) / natural;
-    if (Math.abs(value - target) <= tolerance * norm3(apply3(inverse, a))) {
+    const step = 1 / (natural * perAngstrom(a));
+    if (Math.abs(value - target) / perAngstrom(a) <= Math.min(tolerance / 2, step / 10)) {
       chosen.push(a);
       targets.push(target);
     }
   }
   if (!chosen.length) return { point: s, grid: 0 };
 
+  /** @type {{point: number[], grid: number}} */
+  let ideal;
   if (chosen.length === rank) {
-    // A rational origin: solved exactly, the directions no operation sees
-    // set on the grid too.
+    // A rational origin: solved exactly. Along what no operation sees it
+    // stays (its component there enters no translation).
     const A = [...chosen];
     const b = [...targets];
     for (const e of [[1, 0, 0], [0, 1, 0], [0, 0, 1]]) {
       if (A.length === 3) break;
       if (!independentOf(A, e)) continue;
       A.push(e);
-      b.push(Math.round(dot3(e, s) * natural) / natural);
+      b.push(dot3(e, s));
     }
     const flat = A.flat();
     const det = Math.round(det3(flat));
-    return { point: apply3(adjugate3(flat), b).map((v) => v / det), grid: natural * Math.abs(det) };
-  }
-
-  // Partly rational: the least move that puts the chosen directions on the
-  // grid, delta = C^T (C C^T)^-1 (t - C s), C at most two rows here.
-  const miss = chosen.map((a, k) => targets[k] - dot3(a, s));
-  let delta;
-  if (chosen.length === 1) {
-    delta = scale3(chosen[0], miss[0] / dot3(chosen[0], chosen[0]));
+    ideal = { point: apply3(adjugate3(flat), b).map((v) => v / det), grid: natural * Math.abs(det) };
   } else {
-    const [p, q] = chosen;
-    const pp = dot3(p, p);
-    const pq = dot3(p, q);
-    const qq = dot3(q, q);
-    const d = pp * qq - pq * pq;
-    const x = (qq * miss[0] - pq * miss[1]) / d;
-    const y = (pp * miss[1] - pq * miss[0]) / d;
-    delta = add3(scale3(p, x), scale3(q, y));
+    // Partly rational: the least move that puts the chosen directions on the
+    // grid, delta = C^T (C C^T)^-1 (t - C s), C at most two rows here.
+    const miss = chosen.map((a, k) => targets[k] - dot3(a, s));
+    let delta;
+    if (chosen.length === 1) {
+      delta = scale3(chosen[0], miss[0] / dot3(chosen[0], chosen[0]));
+    } else {
+      const [p, q] = chosen;
+      const pp = dot3(p, p);
+      const pq = dot3(p, q);
+      const qq = dot3(q, q);
+      const d = pp * qq - pq * pq;
+      const x = (qq * miss[0] - pq * miss[1]) / d;
+      const y = (pp * miss[1] - pq * miss[0]) / d;
+      delta = add3(scale3(p, x), scale3(q, y));
+    }
+    ideal = { point: add3(s, delta), grid: 0 };
   }
-  return { point: add3(s, delta), grid: 0 };
+  // How far the operations' planes move (the polar component of the move
+  // enters none): within half the tolerance, or the origin stays.
+  const delta = sub3(ideal.point, s);
+  const moved = Math.max(...rows.map((a) => Math.abs(dot3(a, delta)) / perAngstrom(a)));
+  return moved <= tolerance / 2 ? ideal : { point: s, grid: 0 };
 }
 
 /**

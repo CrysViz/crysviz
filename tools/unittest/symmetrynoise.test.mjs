@@ -116,15 +116,17 @@ test('P4mm with its origin moved by (-3e-6, 2e-6, 0): the 21 elements of the exa
 
 // --- every setting --------------------------------------------------------------
 
-test('every setting, its origin a little off (up to the tolerance): the exact elements, byte for byte', () => {
+test('every setting, its origin a little off (a quarter of the tolerance): the exact elements, byte for byte', () => {
   const rand = rng(11);
   let checked = 0;
   for (const { setting, number, ops } of SETTINGS) {
     const lattice = latticeFor(number, setting);
     const options = cardOptions(number, lattice);
     const exact = symmetryElementsInCell(ops, options);
-    // Up to 0.8 of the tolerance along each axis, in fractions of it.
-    const s = lattice.map((r) => (rand() - 0.5) * 1.6 * 0.01 / Math.hypot(...r));
+    // Up to a quarter of the tolerance along each axis, in fractions of it: a
+    // symmetry search's origin for a relaxed structure is off by under a
+    // tenth of it (an average over the atoms).
+    const s = lattice.map((r) => (rand() - 0.5) * 0.5 * 0.01 / Math.hypot(...r));
     const off = moved(ops, s);
     assert.deepEqual(symmetryElementsInCell(off, options), exact, setting);
     checked += 1;
@@ -174,6 +176,27 @@ test('an origin moved on purpose stays where it is; the elements are exact relat
   }
   // Along the polar axis the origin is anything: P4mm moved by z = 0.137 is P4mm.
   assert.deepEqual(symmetryElementsInCell(moved(ops, [-2e-4, 1e-4, 0.137]), options), symmetryElementsInCell(ops, options));
+});
+
+test('an origin moved by tenths, or anywhere, is moved by no more than half the tolerance', () => {
+  const cartesian = (L, f) => Math.hypot(...[0, 1, 2].map((k) => f[0] * L[0][k] + f[1] * L[1][k] + f[2] * L[2][k]));
+  for (const { setting, number, ops, reference } of SETTINGS) {
+    if (!reference) continue;
+    const lattice = latticeFor(number, setting);
+    for (const s of [[0.1, 0.2, 0.3], [0.137, 0.211, 0.303]]) {
+      const given = moved(ops, s);
+      const ideal = idealOperations(given, lattice, 0.01);
+      let worst = 0;
+      given.forEach((op, k) => {
+        const d = op.translation.map((v, i) => ideal[k].translation[i] - v).map((v) => v - Math.round(v));
+        worst = Math.max(worst, cartesian(lattice, d));
+      });
+      // A translation moves by twice its element's move at most (a 2-fold's (I - W) = 2).
+      assert.ok(worst <= 0.01 + 1e-9, `${setting} moved by ${s}: translations changed by ${worst.toFixed(5)} Å`);
+      // Tenths are no point of the cell's grid in any direction: nothing moves.
+      if (s[0] === 0.1) assert.ok(worst < 1e-9, `${setting} moved by tenths: ${worst}`);
+    }
+  }
 });
 
 test('an origin moved along x only keeps y exact: the mirrors at y = 0 are on both faces', () => {
@@ -388,5 +411,22 @@ test('a 6/m point whose axis only grazes the cell keeps its -1: no "-3" these gr
     assert.deepEqual(corners.filter((e) => e.symbol !== '-1').map((e) => e.text).sort(),
       ['-6 ∥ [11-1] at (0, 0, 1)', '-6 ∥ [11-1] at (1, 1, 0)'], `${number}`);
     assert.ok(!els.some((e) => e.centreOnly), `${number}`);
+  }
+});
+
+// --- steep forms ---------------------------------------------------------------------
+
+test('a 2×1×1 cell of an F primitive cell, its origin moved by tenths: drawn where it is, not on a steep form\'s fine grid', () => {
+  // Its 3-folds run along [3-2-2]: on the planes 3x - 2y - 2z = const the
+  // cell's grid is 0.014 Å apart, so every origin is within the tolerance of
+  // one; such forms do not tell a rational origin.
+  const P = mul3([0, 0.5, 0.5, 0.5, 0, 0.5, 0.5, 0.5, 0], [2, 0, 0, 0, 1, 0, 0, 0, 1]);
+  const conventional = latticeFor(225);
+  const lattice = [0, 1, 2].map((i) => [0, 1, 2].map((k) => P[i] * conventional[0][k] + P[3 + i] * conventional[1][k] + P[6 + i] * conventional[2][k]));
+  for (const number of [196, 202, 203, 209, 210, 216, 219, 225, 226, 227, 228]) {
+    const ops = moved(cellOps(tableGroup(number), P), [0.1, 0.2, 0.3]);
+    const options = { conventional: P, hexagonal: false, cubic: true, lattice, filtered: true };
+    const texts = (els) => els.map((e) => e.text).sort();
+    assert.deepEqual(texts(symmetryElementsInCell(ops, { ...options, tolerance: 0.01 })), texts(symmetryElementsInCell(ops, options)), `${number}`);
   }
 });
