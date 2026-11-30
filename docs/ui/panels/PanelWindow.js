@@ -110,6 +110,8 @@ export class PanelWindow {
     // Set by PanelManager when a side-docked panel is auto-closed because its
     // feature became unavailable, so it can be reopened when the feature returns.
     this._closedForUnavailable = false;
+    /** Collapsed because its feature went away (PanelManager applyPanelAvailability). */
+    this._collapsedForUnavailable = false;
     this.barCollapsed = false; // title bar shrunk to a thin strip
     // Floating window displaced to the dock's right edge so the visible dock
     // doesn't cover it; cleared when the user repositions the window. The

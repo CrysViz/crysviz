@@ -180,7 +180,8 @@ export function mountPotentialNotice(host, { pressures = () => [], showPotential
   else host.appendChild(el);
 
   // Dropped once the notice has been in the page and left it (its window was
-  // rebuilt); one built in a detached container waits.
+  // rebuilt); one built in a detached container waits. The list holds it
+  // weakly (below), so one dropped before it was ever seen in the page goes too.
   let wasConnected = false;
   const gone = () => {
     if (el.isConnected) wasConnected = true;
@@ -188,9 +189,10 @@ export function mountPotentialNotice(host, { pressures = () => [], showPotential
   };
   /** @type {HTMLButtonElement|null} */
   let expand = null;
+  const ref = new WeakRef(el);
   const render = () => {
     if (gone()) {
-      notices.delete(notice);
+      notices.delete(ref);
       return;
     }
     const potential = activePotential();
@@ -252,9 +254,9 @@ export function mountPotentialNotice(host, { pressures = () => [], showPotential
       el.appendChild(alert);
     }
   };
-  const notice = { render, gone };
   sweepNotices();
-  notices.add(notice);
+  noticeOf.set(el, { render, gone });
+  notices.add(ref);
   if (!listening && typeof window !== 'undefined') {
     window.addEventListener(CHANGE_EVENT, renderNotices);
     listening = true;
@@ -268,17 +270,30 @@ export function mountPotentialNotice(host, { pressures = () => [], showPotential
  * window was rebuilt is dropped at the next change or the next notice
  * mounted. Each used to listen on its own and stop only at the next change
  * of potential, so until then every rebuilt window stayed alive through its
- * listener: one more EOS window for every row switch or load.
- * @type {Set<{render: () => void, gone: () => boolean}>}
+ * listener: one more EOS window for every row switch or load. The list holds
+ * the notices' elements weakly (their render and check functions hang off the
+ * element): a notice built before its window was in the page (the Cell &
+ * Supercell window's Order Structure) was never seen there, so never
+ * dropped, and kept every rebuilt Cell window alive.
+ * @type {Set<WeakRef<HTMLElement>>}
  */
 const notices = new Set();
+/** @type {WeakMap<HTMLElement, {render: () => void, gone: () => boolean}>} */
+const noticeOf = new WeakMap();
 let listening = false;
 
 function sweepNotices() {
-  for (const notice of notices) if (notice.gone()) notices.delete(notice);
+  for (const ref of notices) {
+    const el = ref.deref();
+    const notice = el && noticeOf.get(el);
+    if (!notice || notice.gone()) notices.delete(ref);
+  }
 }
 
 function renderNotices() {
   sweepNotices();
-  for (const notice of notices) notice.render();
+  for (const ref of notices) {
+    const el = ref.deref();
+    if (el) noticeOf.get(el)?.render();
+  }
 }

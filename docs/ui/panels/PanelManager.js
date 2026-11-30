@@ -768,9 +768,16 @@ export function registerPanel(def) {
  * An unavailable side-docked window would otherwise be a greyed tab over a
  * live body — close it out of the dock and flag the close (_closedForUnavailable)
  * so it reopens side-docked, and rebuilds, the moment its feature returns.
+ * A window elsewhere (main dock, floating) is collapsed by setAvailable(false);
+ * open at the time, it is flagged (_collapsedForUnavailable) and opened again
+ * when its feature returns. It used to stay collapsed: a look at a single
+ * structure folded the Trajectory window away for good.
  */
 function applyPanelAvailability(panel) {
   const avail = panel.def.available ? !!panel.def.available() : true;
+  if (!avail && panel.available && !panel.collapsed && panel.dock !== 'right') {
+    panel._collapsedForUnavailable = true;
+  }
   panel.setAvailable(avail);
   if (!avail && panel.dock === 'right' && !panel.closed) {
     panel._closedForUnavailable = true;
@@ -778,6 +785,9 @@ function applyPanelAvailability(panel) {
   } else if (avail && panel._closedForUnavailable && panel.closed) {
     panel._closedForUnavailable = false;
     openPanel(panel.id); // available now true -> expand() builds the content
+  } else if (avail && panel._collapsedForUnavailable) {
+    panel._collapsedForUnavailable = false;
+    if (!panel.closed && panel.dock !== 'right' && panel.collapsed) panel.expand();
   }
   return avail;
 }
@@ -803,8 +813,11 @@ function notifyAvailabilityRefreshed() {
  */
 export function refreshActivePanels() {
   for (const panel of panels.values()) {
+    // Built just now (reopened as its feature returned): already for this
+    // structure, not built twice.
+    const wasBuilt = panel.built;
     const avail = applyPanelAvailability(panel);
-    if (panel.def.lifecycle === 'rebuild' && panel.built) {
+    if (panel.def.lifecycle === 'rebuild' && panel.built && wasBuilt) {
       if (!avail) {
         panel.collapse();
         destroyContent(panel);
@@ -874,6 +887,7 @@ export function openPanel(id, { expand = true } = {}) {
   // A manual open clears the auto-close flag so a later user-initiated close
   // isn't mistaken for an availability close and auto-reopened.
   panel._closedForUnavailable = false;
+  panel._collapsedForUnavailable = false;
   if (revealed || !panel.def.hiddenUntilStructure) panel.el.hidden = false;
   if (panel.dock === 'right') {
     sideDockPanel(panel, { front: true, expand: false });
@@ -948,6 +962,7 @@ export function removeStoreFeature(id) {
   // An availability close (side dock, feature gone) would otherwise reopen
   // the window the moment its feature returns.
   panel._closedForUnavailable = false;
+  panel._collapsedForUnavailable = false;
   // Shelved collapsed, so a structure switch only marks its content stale
   // (refreshActivePanels) and re-adding it rebuilds through expand().
   if (panel.dock !== 'right') panel.collapse();
