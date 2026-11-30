@@ -818,11 +818,24 @@ export function showSymmetryElements({
 
 /** Draw or hide every element with this symbol ('m', '2_1', '-4', ...), in every view. */
 export function setSymmetrySymbolVisible(symbol, visible) {
-  if (visible) {
-    hiddenSymbols.delete(symbol);
-    busySymbols.delete(symbol);
-  } else {
-    hiddenSymbols.add(symbol);
+  setSymmetrySymbolsVisible([symbol], visible);
+}
+
+/**
+ * Draw or hide every element with any of these symbols, in every view, in one
+ * rebuild (a family's tick in the key). Drawing one takes it out of a busy
+ * cell's defaults too.
+ * @param {Iterable<string>} symbols
+ * @param {boolean} visible
+ */
+export function setSymmetrySymbolsVisible(symbols, visible) {
+  for (const symbol of symbols) {
+    if (visible) {
+      hiddenSymbols.delete(symbol);
+      busySymbols.delete(symbol);
+    } else {
+      hiddenSymbols.add(symbol);
+    }
   }
   updateSymmetryElements();
 }
@@ -945,6 +958,18 @@ export function hideSymmetryElements() {
 export function setSymmetryElementFamily(family, on) {
   if (!(family in families)) return;
   families[family] = !!on;
+  updateSymmetryElements();
+}
+
+/**
+ * Switch several families at once, in one rebuild (the card's "Show symmetry
+ * elements" switches all three).
+ * @param {Partial<Record<'planes' | 'axes' | 'inversion', boolean>>} on
+ */
+export function setSymmetryElementFamilies(on) {
+  for (const family of SYMMETRY_ELEMENT_FAMILIES) {
+    if (family in on) families[family] = !!on[family];
+  }
   updateSymmetryElements();
 }
 

@@ -90,10 +90,11 @@ export {
 export { symmetryInputs, symmetryInputsChanged, SYMMETRY_STALE_EVENT } from './symmetryInputs.js';
 
 export {
-  showSymmetryElements, hideSymmetryElements, setSymmetryElementFamily, symmetryElementFamilies,
+  showSymmetryElements, hideSymmetryElements, setSymmetryElementFamily, setSymmetryElementFamilies,
+  symmetryElementFamilies,
   symmetryElementsModel, isSymmetryElementsVisible, highlightSymmetryElements,
   highlightedSymmetryElements, refreshSymmetryElementsAppearance, refreshSymmetryElementsIfStale,
-  updateSymmetryElements, setSymmetrySymbolVisible, hiddenSymmetrySymbols,
+  updateSymmetryElements, setSymmetrySymbolVisible, setSymmetrySymbolsVisible, hiddenSymmetrySymbols,
   drawnSymmetryElements, symmetryElementsDrawStats, symmetryElementsVectorParts,
   setSymmetryElementsChecked, checkedSymmetryElements, setSymmetryShowOnlyChecked,
   isSymmetryShowOnlyChecked, isSymmetryElementDrawn, drawnSymmetrySymbols, symmetryTintColor,

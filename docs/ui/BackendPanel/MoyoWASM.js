@@ -20,11 +20,11 @@ import {
   asymmetricUnitNeedsCellBox, latticesMatch, requestRender,
   refreshAsuAppearance, setAsuAtomHighlight, isAsuAtomHighlightOn,
   asuAtomsInside, asymmetricUnitShift, ASU_DROPPED_EVENT, isAsymmetricUnitStale,
-  showSymmetryElements, setSymmetryElementFamily, symmetryElementFamilies, isSymmetryElementsStale,
+  showSymmetryElements, setSymmetryElementFamilies, symmetryElementFamilies, isSymmetryElementsStale,
   symmetryInputs, SYMMETRY_STALE_EVENT,
   symmetryElementsModel, highlightSymmetryElements, refreshSymmetryElementsAppearance,
-  setSymmetrySymbolVisible, hiddenSymmetrySymbols,
-  setSymmetryElementsChecked, checkedSymmetryElements, setSymmetryShowOnlyChecked,
+  setSymmetrySymbolsVisible, hiddenSymmetrySymbols,
+  setSymmetryElementsChecked, checkedSymmetryElements,
   isSymmetryShowOnlyChecked, isSymmetryElementDrawn,
   SYMMETRY_ELEMENTS_EVENT, SYMMETRY_ELEMENT_FAMILIES,
   setSymmetryView, symmetryView, symmetrySymbolSettings, busySymmetrySymbols,
@@ -217,21 +217,11 @@ export async function addMoyoPanel(target = "cvPanelBody-symmetry") {
 
       <div class="sym-card" id="symElCard">
         <div class="sym-card-title">Symmetry elements</div>
-        <div class="sym-row sym-el-toggles">
-          <label class="sym-asu-check" for="symElPlanesChk">
-            <input type="checkbox" id="symElPlanesChk" data-family="planes">
-            <span class="sym-el-swatch sym-el-mirror" aria-hidden="true"></span>
-            Mirror &amp; glide planes
-          </label>
-          <label class="sym-asu-check" for="symElAxesChk">
-            <input type="checkbox" id="symElAxesChk" data-family="axes">
-            <span class="sym-el-swatch sym-el-axis" aria-hidden="true"></span>
-            Rotation &amp; screw axes
-          </label>
-          <label class="sym-asu-check" for="symElInversionChk">
-            <input type="checkbox" id="symElInversionChk" data-family="inversion">
-            <span class="sym-el-swatch sym-el-inversion" aria-hidden="true"></span>
-            Inversion centres &amp; rotoinversions
+        <div class="sym-row">
+          <label class="sym-asu-check" for="symElShowChk"
+            title="Draw the space group's symmetry elements in the cell; the key below picks which kinds">
+            <input type="checkbox" id="symElShowChk">
+            Show symmetry elements
           </label>
         </div>
         <div class="sym-row sym-asu-controls">
@@ -681,7 +671,6 @@ function askAsuCell(result, structure) {
 
 // --- symmetry elements -------------------------------------------------------
 
-const SYM_EL_CHECKS = { planes: 'symElPlanesChk', axes: 'symElAxesChk', inversion: 'symElInversionChk' };
 const SYM_EL_FAMILY_TITLES = {
   planes: 'Mirror & glide planes',
   axes: 'Rotation & screw axes',
@@ -903,9 +892,11 @@ async function computeSymmetryElements(tolerance, setStatus, { families, previou
 }
 
 /**
- * The Symmetry elements card: three family toggles, the plane opacity, the
- * legend option, what to show (the symbol part by part, a part's direction,
- * everything), the key and the list. State lives in the renderer
+ * The Symmetry elements card: one switch, the plane opacity, the legend
+ * option, what to show (the symbol part by part, a part's direction,
+ * everything, the checked elements), the key - which is also where kinds are
+ * switched, a family at a time or a symbol at a time - and the single
+ * elements to pick. State lives in the renderer
  * (render/SymmetryElementsModule.js); the card only ever reads it back, so a
  * panel rebuild or a drop from outside cannot leave the two disagreeing.
  */
@@ -913,30 +904,34 @@ function wireSymmetryElementsCard({ getTol, setStatus }) {
   const card = document.getElementById('symElCard');
   if (!card) return;
 
-  for (const family of SYMMETRY_ELEMENT_FAMILIES) {
-    const check = /** @type {HTMLInputElement} */ (document.getElementById(SYM_EL_CHECKS[family]));
-    check.addEventListener('change', async () => {
-      // Like Show Asymmetric Unit, the first family switched on runs moyo -
-      // also over stale elements that had nothing switched on (they would
-      // only say "recompute"); their chips and ticks carry over.
-      const held = symmetryElementsModel();
-      const nothingOn = !SYMMETRY_ELEMENT_FAMILIES.some((f) => symmetryElementFamilies()[f]);
-      if (check.checked && (!held || (nothingOn && isSymmetryElementsStale()))) {
-        const computed = await computeSymmetryElements(getTol(), setStatus,
-          { families: { [family]: true }, previous: held ?? undefined });
-        if (!computed) {
-          syncSymmetryElementsCard();
-          return;
-        }
-      } else {
-        setSymmetryElementFamily(family, check.checked);
+  // "Show symmetry elements" switches all three families together; the key
+  // then hides and shows kinds. Like Show Asymmetric Unit, switching it on
+  // runs moyo - also over stale elements that had nothing switched on (they
+  // would only say "recompute"); their key ticks and picks carry over.
+  const showCheck = /** @type {HTMLInputElement} */ (document.getElementById('symElShowChk'));
+  showCheck.addEventListener('change', async () => {
+    const held = symmetryElementsModel();
+    const nothingOn = !SYMMETRY_ELEMENT_FAMILIES.some((f) => symmetryElementFamilies()[f]);
+    const all = Object.fromEntries(SYMMETRY_ELEMENT_FAMILIES.map((f) => [f, showCheck.checked]));
+    if (showCheck.checked && (!held || (nothingOn && isSymmetryElementsStale()))) {
+      const computed = await computeSymmetryElements(getTol(), setStatus, { families: all, previous: held ?? undefined });
+      if (!computed) {
+        syncSymmetryElementsCard();
+        return;
       }
-      pinnedSymElIds = null;
-      highlightSymmetryElements(null);
-      requestRender();
-      syncSymmetryElementsCard();
-    });
-  }
+    } else {
+      // Every kind unticked in the key: switching on again shows them, not nothing.
+      const { hidden } = symmetrySymbolSettings();
+      if (showCheck.checked && held && held.elements.every((e) => hidden.includes(e.symbol))) {
+        setSymmetrySymbolsVisible(hidden, true);
+      }
+      setSymmetryElementFamilies(all);
+    }
+    pinnedSymElIds = null;
+    highlightSymmetryElements(null);
+    requestRender();
+    syncSymmetryElementsCard();
+  });
 
   const opacityInput = /** @type {HTMLInputElement} */ (document.getElementById('symElOpacityInput'));
   opacityInput.value = String(general.symmetryPlaneOpacity);
@@ -972,22 +967,35 @@ function wireSymmetryElementsCard({ getTol, setStatus }) {
   document.getElementById('symTolInput')?.addEventListener('change', recompute);
   document.getElementById('symElRecomputeBtn')?.addEventListener('click', recompute);
 
-  // Hover or focus an entry to pick its element out; click to keep it picked.
-  // The entry is the whole list item, its tick box included.
+  // Hover or focus something to pick its elements out in 3D: a part of the
+  // symbol, a symbol in the key (every drawn element of it), a line of the
+  // single elements (all its positions) or one position. A click on a line
+  // keeps it picked.
   const box = document.getElementById('symElResult');
-  const rowOf = (event) => {
-    const item = event.target instanceof Element ? event.target.closest('.sym-el-item') : null;
-    return /** @type {HTMLElement | null} */ (item?.querySelector('.sym-el-row') ?? null);
-  };
-  // A row with nothing on screen (its symbol's chip is off, or the view does
-  // not draw it) neither lights anything nor dims the rest (a pinned entry
-  // stays lit), and a click does not pin it.
+  // A line with nothing on screen (its symbol is unticked in the key, or the
+  // view does not draw it) neither lights anything nor dims the rest (a
+  // pinned line stays lit), and a click does not pin it.
   const idsOf = (row) => (row?.dataset.ids && !row.classList.contains('is-hidden')
     ? row.dataset.ids.split(' ') : null);
-  // A part of the symbol: hovering it picks out what it names, every copy
-  // the view draws.
-  const tileOf = (event) => (event.target instanceof Element
-    ? /** @type {HTMLElement | null} */ (event.target.closest('.sym-el-part[data-ids]')) : null);
+  const idsOfSymbol = (symbol) => (symmetryElementsModel()?.elements ?? [])
+    .filter((e) => e.symbol === symbol).map((e) => e.id);
+  /**
+   * What the thing under the pointer (or focused) picks out: ids, null for
+   * nothing (the pin, if any, shows), undefined when it picks nothing at all.
+   * @returns {string[] | null | undefined}
+   */
+  const pickedBy = (target) => {
+    if (!(target instanceof Element)) return undefined;
+    const pos = target.closest('.sym-el-pos[data-ids]');
+    if (pos instanceof HTMLElement) return idsOf(pos);
+    const tile = target.closest('.sym-el-part[data-ids]');
+    if (tile instanceof HTMLElement) return tile.dataset.ids ? tile.dataset.ids.split(' ') : null;
+    const keyRow = target.closest('.sym-el-key-row[data-symbol]');
+    if (keyRow instanceof HTMLElement) return idsOfSymbol(keyRow.dataset.symbol);
+    const row = target.closest('.sym-el-item')?.querySelector('.sym-el-row');
+    if (row instanceof HTMLElement) return idsOf(row);
+    return undefined;
+  };
   const show = (ids) => {
     highlightSymmetryElements(ids);
     requestRender();
@@ -996,55 +1004,56 @@ function wireSymmetryElementsCard({ getTol, setStatus }) {
     requestRender();
     syncSymmetryElementsCard();
   };
-  box.addEventListener('mouseover', (event) => {
-    const tile = tileOf(event);
-    if (tile) {
-      show(tile.dataset.ids ? tile.dataset.ids.split(' ') : pinnedSymElIds);
-      return;
-    }
-    const row = rowOf(event);
-    if (row) show(idsOf(row) ?? pinnedSymElIds);
-  });
+  const pick = (event) => {
+    const ids = pickedBy(event.target);
+    if (ids !== undefined) show(ids ?? pinnedSymElIds);
+  };
+  box.addEventListener('mouseover', pick);
+  box.addEventListener('focusin', pick);
   box.addEventListener('mouseout', (event) => {
-    const item = event.target instanceof Element ? event.target.closest('.sym-el-item, .sym-el-part') : null;
+    const item = event.target instanceof Element
+      ? event.target.closest('.sym-el-item, .sym-el-part, .sym-el-key-row, .sym-el-pos') : null;
     const into = event.relatedTarget instanceof Node ? event.relatedTarget : null;
     if (item && !item.contains(into)) show(pinnedSymElIds);
   });
-  box.addEventListener('focusin', (event) => {
-    const tile = tileOf(event);
-    if (tile) {
-      show(tile.dataset.ids ? tile.dataset.ids.split(' ') : pinnedSymElIds);
+  box.addEventListener('focusout', () => show(pinnedSymElIds));
+  // The key's ticks (a symbol, or a family's every symbol) and a line's tick
+  // (every position on it in or out of the checked set).
+  box.addEventListener('change', (event) => {
+    const input = event.target instanceof HTMLInputElement ? event.target : null;
+    if (!input) return;
+    if (input.classList.contains('sym-el-key-tick') && input.dataset.symbol) {
+      setSymmetrySymbolsVisible([input.dataset.symbol], input.checked);
+    } else if (input.classList.contains('sym-el-family-tick') && input.dataset.family) {
+      const family = input.dataset.family;
+      setSymmetrySymbolsVisible(new Set((symmetryElementsModel()?.elements ?? [])
+        .filter((e) => e.family === family).map((e) => e.symbol)), input.checked);
+    } else if (input.classList.contains('sym-el-line-tick') && input.dataset.classes) {
+      setSymmetryElementsChecked(input.dataset.classes.split(' '), input.checked);
+    } else {
       return;
     }
-    const row = rowOf(event);
-    if (row) show(idsOf(row) ?? pinnedSymElIds);
-  });
-  box.addEventListener('focusout', () => show(pinnedSymElIds));
-  // A tick: one entry (every copy of its element) in or out of the picked set.
-  box.addEventListener('change', (event) => {
-    const pick = event.target instanceof HTMLInputElement && event.target.classList.contains('sym-el-pick')
-      ? event.target : null;
-    if (!pick?.dataset.class) return;
-    setSymmetryElementsChecked([pick.dataset.class], pick.checked);
     changed();
   });
-  // The key's open/closed state is remembered ('toggle' does not bubble).
+  // The key's and the single elements' open/closed state is remembered
+  // ('toggle' does not bubble).
   box.addEventListener('toggle', (event) => {
-    if (event.target instanceof HTMLDetailsElement && event.target.classList.contains('sym-el-key')) {
-      setPanelPref('symmetryKeyOpen', event.target.open);
-    }
+    const details = event.target;
+    if (!(details instanceof HTMLDetailsElement)) return;
+    if (details.classList.contains('sym-el-picks')) setPanelPref('symmetryPicksOpen', details.open);
+    else if (details.classList.contains('sym-el-key')) setPanelPref('symmetryKeyOpen', details.open);
   }, true);
   box.addEventListener('click', (event) => {
     const target = event.target instanceof Element ? event.target : null;
-    const chip = target?.closest('.sym-el-chip');
-    if (chip instanceof HTMLElement) {
-      setSymmetrySymbolVisible(chip.dataset.symbol, chip.getAttribute('aria-pressed') !== 'true');
-      pinnedSymElIds = null;
+    // One position: in or out of the checked set.
+    const pos = target?.closest('.sym-el-pos[data-class]');
+    if (pos instanceof HTMLElement) {
+      setSymmetryElementsChecked([pos.dataset.class ?? ''], pos.getAttribute('aria-pressed') !== 'true');
       changed();
       return;
     }
-    // What to draw: the symbol, everything, everything along one part's
-    // direction (its tile; again for the symbol), only the ticked entries.
+    // What to draw: the symbol, everything, the checked elements, or
+    // everything along one part's direction (its tile; again for the symbol).
     const viewButton = target?.closest('[data-view]');
     if (viewButton instanceof HTMLButtonElement) {
       setSymmetryView({ kind: /** @type {any} */ (viewButton.dataset.view) });
@@ -1066,19 +1075,13 @@ function wireSymmetryElementsCard({ getTol, setStatus }) {
       viewDownSymmetryDirection();
       return;
     }
-    const only = target?.closest('[data-only]');
-    if (only instanceof HTMLButtonElement) {
-      setSymmetryShowOnlyChecked(!isSymmetryShowOnlyChecked());
-      pinnedSymElIds = null;
-      changed();
-      return;
-    }
     if (target?.closest('[data-action="uncheck"]')) {
       setSymmetryElementsChecked(checkedSymmetryElements(), false);
       changed();
       return;
     }
-    if (target?.closest('.sym-el-pick')) return; // its 'change' handles it
+    // A tick box and its label: their 'change' handles it.
+    if (target?.closest('.sym-el-pick, .sym-el-key-row, .sym-el-key-family')) return;
     const row = target?.closest('.sym-el-row');
     const ids = idsOf(row);
     if (!(row instanceof HTMLElement) || !ids) return;
@@ -1135,6 +1138,8 @@ function partElementLine(element) {
  * everything along that part's direction), and a line on what is drawn.
  */
 function symbolViewHtml(model, on, ticked) {
+  // `ticked`: the checked entries (classes); Checked draws them, and the
+  // symbol and direction views add them.
   const symbol = model.symbol;
   const parts = symbol?.parts ?? [];
   const now = symmetryView();
@@ -1177,12 +1182,15 @@ function symbolViewHtml(model, on, ticked) {
         title="One element for each part of the full symbol, the copy nearest the cell centre">The symbol</button>
       <button type="button" class="sym-el-seg-btn" data-view="all" aria-pressed="${now.kind === 'all'}"
         title="Every element in the cell">Everything</button>
+      <button type="button" class="sym-el-seg-btn" data-view="checked" aria-pressed="${now.kind === 'checked'}"${
+  ticked || now.kind === 'checked' ? ' title="Only the checked elements, every copy in the cell"'
+    : ' disabled title="Tick single elements below first"'}>Checked${ticked ? ` (${ticked})` : ''}</button>
     </div>`;
-  const plus = ticked ? ` The ${ticked} checked ${ticked === 1 ? 'entry is' : 'entries are'} drawn too.` : '';
+  const plus = ticked ? ` The ${ticked} checked ${ticked === 1 ? 'element is' : 'elements are'} drawn too.` : '';
   let note = '';
   if (now.kind === 'symbol') {
     note = `${hm} in full is ${full}: one element for each part, the copy nearest the cell centre. Click a
-      part for everything along its direction, or tick entries below to add them.${plus}`;
+      part for everything along its direction, or tick single elements below to add them.${plus}`;
   } else if (now.kind === 'direction') {
     const part = parts[now.part ?? -1];
     const dir = part?.direction ? formatDirection(part.direction) : '';
@@ -1202,7 +1210,17 @@ function symbolViewHtml(model, on, ticked) {
       <button type="button" class="sym-el-seg-btn sym-el-view-down" data-action="view-down"
         title="Turn the camera to look down ${escapeHtml(dir)}, keeping the zoom">View down ${escapeHtml(dir)}</button>`;
   } else if (now.kind === 'all') {
-    note = 'Every element in the cell.';
+    // A busy cell's defaults: say what is left out and where to get it back.
+    const busy = sortSymbols(new Set(busySymmetrySymbols()))
+      .filter((sym) => model.elements.some((e) => e.symbol === sym && on[e.family]));
+    note = busy.length
+      ? `Every element in the cell, but a busy cell starts without its ${busy.map((sym) => escapeHtml(
+        symbolMeaning(sym)?.label ?? sym)).join(', ')}: tick them in the key.`
+      : 'Every element in the cell.';
+  } else if (now.kind === 'checked') {
+    note = ticked
+      ? `Only the ${ticked} checked ${ticked === 1 ? 'element' : 'elements'}, every copy in the cell.`
+      : 'Nothing is checked, so nothing is drawn: tick single elements below, or pick another view.';
   }
   return `<div class="sym-el-view">
       <div class="sym-el-view-bar"><span class="sym-el-view-label">Show</span>${seg}</div>
@@ -1224,45 +1242,175 @@ function meaningLine(symbol) {
   return symbolMeaning(symbol)?.line ?? symbol;
 }
 
+const SYM_EL_FAMILY_SWATCH = { planes: 'sym-el-mirror', axes: 'sym-el-axis', inversion: 'sym-el-inversion' };
+
 /**
- * "Graphical symbols of symmetry elements" (the International Tables' term):
- * one line per symbol of the families shown, with
- * its glyph drawn from the scene's own shapes and colours.
+ * "Graphical symbols of symmetry elements" (the International Tables' term),
+ * which is also where kinds are switched: a group per family, its tick for
+ * every symbol in it (part ticked when some are off), then one line per
+ * symbol of the group - its tick, its glyph drawn from the scene's own shapes
+ * and colours, a short name (the full meaning on hover) and how many of its
+ * elements the view draws, of those in the cell.
  */
-function symbolKeyHtml(symbols) {
-  if (!symbols.length) return '';
-  const rows = symbols.map((symbol) => {
-    const meaning = symbolMeaning(symbol);
-    if (!meaning) return '';
-    return `<li class="sym-el-key-row" data-symbol="${escapeHtml(symbol)}">`
-      + `${symbolGlyphSvg(symbol, { className: 'sym-glyph sym-el-key-glyph', size: 28 })}`
-      + `<span class="sym-el-key-symbol">${escapeHtml(meaning.label)}</span>`
-      + `<span class="sym-el-key-text">${escapeHtml(meaning.meaning)}</span></li>`;
+function symbolKeyHtml(model, on) {
+  const hiddenNow = new Set(hiddenSymmetrySymbols());
+  const groups = SYMMETRY_ELEMENT_FAMILIES.map((family) => {
+    const members = model.elements.filter((e) => e.family === family);
+    if (!members.length) return '';
+    const symbols = sortSymbols(new Set(members.map((e) => e.symbol))).filter((sym) => symbolMeaning(sym));
+    const isOn = (sym) => on[family] && !hiddenNow.has(sym);
+    const ticked = symbols.filter(isOn).length;
+    const drawnHere = members.filter((e) => isSymmetryElementDrawn(e)).length;
+    const rows = symbols.map((symbol) => {
+      const meaning = /** @type {any} */ (symbolMeaning(symbol));
+      const own = members.filter((e) => e.symbol === symbol);
+      const drawn = own.filter((e) => isSymmetryElementDrawn(e)).length;
+      const tick = isOn(symbol);
+      const count = `${drawn} of ${own.length} in the cell drawn${tick && !drawn ? ' (not in this view)' : ''}`;
+      return `<li><label class="sym-el-key-row${tick ? '' : ' is-off'}" data-symbol="${escapeHtml(symbol)}"
+          title="${escapeHtml(`${meaning.line}\n${count}`)}"><input type="checkbox" class="sym-el-key-tick"
+          data-symbol="${escapeHtml(symbol)}"${tick ? ' checked' : ''}
+          aria-label="${escapeHtml(`Draw ${meaning.label}: ${meaning.short}`)}">`
+        + `${symbolGlyphSvg(symbol, { className: 'sym-glyph sym-el-key-glyph', size: 28 })}`
+        + `<span class="sym-el-key-symbol">${escapeHtml(meaning.label)}</span>`
+        + `<span class="sym-el-key-text">${escapeHtml(meaning.short)}</span>`
+        + `<span class="sym-el-key-count">${drawn}/${own.length}</span></label></li>`;
+    }).join('');
+    const title = SYM_EL_FAMILY_TITLES[family];
+    return `<div class="sym-el-key-family" data-family="${family}">
+        <label class="sym-asu-check"><input type="checkbox" class="sym-el-family-tick" data-family="${family}"${
+  ticked === symbols.length ? ' checked' : ''}${ticked && ticked < symbols.length ? ' data-mixed="true"' : ''}
+          aria-label="${escapeHtml(`Draw every kind of ${title.toLowerCase()}`)}"><span
+          class="sym-el-swatch ${SYM_EL_FAMILY_SWATCH[family]}" aria-hidden="true"></span>${escapeHtml(title)}</label>
+        <span class="sym-el-count">${drawnHere} drawn</span>
+      </div>
+      <ul class="sym-el-key-list">${rows}</ul>`;
   }).join('');
+  const symbols = new Set(model.elements.map((e) => e.symbol));
   const rules = [];
-  if (symbols.some((s) => s.includes('_'))) rules.push(SCREW_RULE);
-  if (symbols.some((s) => symbolMeaning(s)?.family === 'planes')) rules.push(PLANE_RULE);
+  if ([...symbols].some((sym) => sym.includes('_'))) rules.push(SCREW_RULE);
+  if (model.elements.some((e) => e.family === 'planes')) rules.push(PLANE_RULE);
   return `<details class="sym-el-key"${getPanelPref('symmetryKeyOpen') ? ' open' : ''}>
       <summary>Graphical symbols of symmetry elements</summary>
-      <p class="sym-asu-note sym-el-key-intro">Rotation axes, inversion centres and rotoinversions as in the
-        International Tables (Vol. A, 2.1.2); screw axes and glide planes in a simplified 3D form, explained
-        below.</p>
-      <ul class="sym-el-key-list">${rows}</ul>
-      ${rules.map((rule) => `<p class="sym-asu-note sym-el-key-rule">${escapeHtml(rule)}</p>`).join('')}
+      <p class="sym-asu-note sym-el-key-intro">Tick what to draw; hover a symbol to find it in 3D. Rotation
+        axes, inversion centres and rotoinversions as in the International Tables (Vol. A, 2.1.2); screw axes
+        and glide planes in a simplified 3D form.</p>
+      ${groups}
+      ${rules.length ? `<details class="sym-el-rules"><summary>How to read screw axes and plane outlines</summary>
+        ${rules.map((rule) => `<p class="sym-asu-note sym-el-key-rule">${escapeHtml(rule)}</p>`).join('')}
+      </details>` : ''}
+    </details>`;
+}
+
+const SYM_EL_FAMILY_NOUNS = {
+  planes: ['plane', 'planes'], axes: ['axis', 'axes'], inversion: ['point', 'points'],
+};
+
+/**
+ * Where a set of positions is written as "name=value[, name=value]" with
+ * the same names ("z=0", "z=½"; "x=0, y=½"), the names once and the values:
+ * { label: 'x, y', values: ['0, ½', ...] }. Otherwise no label and each
+ * position as it is ("x, -x+1, ½", "(½, ½, ½)").
+ * @param {string[]} positions
+ */
+function factorPositions(positions) {
+  const split = positions.map((pos) => pos.split(/,\s*/).map((term) => term.match(/^([^=]+)=(.+)$/)));
+  const names = split[0]?.every(Boolean) ? split[0].map((m) => m?.[1]).join(', ') : null;
+  const same = names && split.every((terms) => terms.every(Boolean) && terms.map((m) => m?.[1]).join(', ') === names);
+  return same
+    ? { label: names, values: split.map((terms) => terms.map((m) => m?.[2]).join(', ')) }
+    : { label: '', values: positions };
+}
+
+/**
+ * "Pick single elements": a line per symbol and orientation ("n ⊥ [100]"),
+ * its positions in the cell as toggles ("x = ¼ ¾"). Hover a line or a
+ * position to find it in 3D, click a line to keep it lit; tick a line (all
+ * its positions) or a position, and Checked draws just those.
+ */
+function picksHtml(model, checked, ticked, pinnedKey) {
+  const byId = new Map(model.elements.map((e) => [e.id, e]));
+  const counts = [];
+  const sections = SYMMETRY_ELEMENT_FAMILIES.map((family) => {
+    const members = model.elements.filter((e) => e.family === family);
+    if (!members.length) return '';
+    const classes = groupByLatticeTranslation(members);
+    const [one, many] = SYM_EL_FAMILY_NOUNS[family];
+    counts.push(`${classes.length} ${classes.length === 1 ? one : many}`);
+    /** @type {Map<string, {e: any, orientation: string, classes: any[]}>} */
+    const lines = new Map();
+    for (const c of classes) {
+      const e = c.representative;
+      const rest = e.text.slice(e.label.length).trim();
+      const orientation = rest.startsWith('at ') ? '' : rest.slice(0, rest.lastIndexOf(' at ')).trim();
+      const key = `${e.symbol}|${orientation}`;
+      if (!lines.has(key)) lines.set(key, { e, orientation, classes: [] });
+      lines.get(key)?.classes.push(c);
+    }
+    const drawn = members.filter((e) => isSymmetryElementDrawn(e)).length;
+    const items = [...lines.entries()].map(([key, { e, orientation, classes: on }]) => {
+      const { label, values } = factorPositions(on.map((c) => c.representative.locus));
+      const isDrawn = (c) => c.ids.some((id) => isSymmetryElementDrawn(byId.get(id)));
+      const pills = on.map((c, k) => {
+        const rep = c.representative;
+        const tick = checked.has(c.classKey);
+        const glide = rep.kind === 'glide'
+          ? `glide (${rep.glide.map((v) => formatFraction(v, { unicode: false })).join(', ')})\n` : '';
+        const copies = c.ids.length > 1 ? ` (${c.ids.length} copies in the cell)` : '';
+        const title = `${rep.text}${copies}\n${glide}${rep.operations.join('\n')}\nClick to ${tick ? 'untick' : 'tick'} it.`;
+        return `<button type="button" class="sym-el-pos${isDrawn(c) ? '' : ' is-hidden'}"
+            data-class="${escapeHtml(c.classKey)}" data-ids="${escapeHtml(c.ids.join(' '))}" aria-pressed="${tick}"
+            title="${escapeHtml(title)}">${escapeHtml(values[k])}</button>`;
+      }).join('');
+      const ids = on.flatMap((c) => c.ids);
+      const off = on.some(isDrawn) ? '' : ' is-hidden';
+      const pin = !off && pinnedKey === ids.join(' ') ? ' is-pinned' : '';
+      const ticks = on.filter((c) => checked.has(c.classKey)).length;
+      const where = [orientation, label ? `${label} =` : ''].filter(Boolean).join(' ');
+      const name = `${e.label}${orientation ? ` ${orientation}` : ''}`;
+      return `<li class="sym-el-item${off}" data-line="${escapeHtml(key)}"><input type="checkbox"
+          class="sym-el-pick sym-el-line-tick" data-classes="${escapeHtml(on.map((c) => c.classKey).join(' '))}"${
+  ticks === on.length ? ' checked' : ''}${ticks && ticks < on.length ? ' data-mixed="true"' : ''}
+          aria-label="${escapeHtml(`Pick every ${name}`)}" title="Tick every position; Checked draws just the ticked ones"><button
+          type="button" class="sym-el-row${off}${pin}" data-ids="${escapeHtml(ids.join(' '))}"
+          title="${escapeHtml(`${meaningLine(e.symbol)}\nHover to find ${on.length === 1 ? 'it' : 'them'}, click to keep ${
+  on.length === 1 ? 'it' : 'them'} lit.`)}"><span class="sym-el-swatch ${symElTint(e)}" aria-hidden="true"></span><span
+          class="sym-el-symbol">${escapeHtml(e.label)}</span><span class="sym-el-locus">${escapeHtml(where)}</span></button><span
+          class="sym-el-positions">${pills}</span></li>`;
+    }).join('');
+    return `<div class="sym-el-group" data-family="${family}">
+        <div class="sym-el-group-title"><span>${escapeHtml(SYM_EL_FAMILY_TITLES[family])}</span>
+          <span class="sym-el-count">${classes.length} · ${drawn} drawn</span></div>
+        <ul class="sym-el-list">${items}</ul>
+      </div>`;
+  }).join('');
+  return `<details class="sym-el-key sym-el-picks"${getPanelPref('symmetryPicksOpen') ? ' open' : ''}>
+      <summary>Pick single elements (${counts.join(', ')})</summary>
+      <p class="sym-asu-note sym-el-picks-intro">Hover a line or a position to find it in 3D, click a line to keep
+        it lit. Tick lines or positions, then <strong>Checked</strong> draws just those.</p>
+      ${ticked ? `<p class="sym-el-pickbar"><span class="sym-el-pickcount">${ticked} checked</span>
+        <button type="button" class="sym-el-link" data-action="uncheck">Clear</button></p>` : ''}
+      <div class="sym-el-scroll">${sections}</div>
     </details>`;
 }
 
 /** Something to find the focused control by again after the list is rebuilt. */
 function focusKeyOf(el, box) {
   if (!(el instanceof HTMLElement) || !box.contains(el)) return null;
-  if (el.classList.contains('sym-el-pick')) return `.sym-el-pick[data-class="${CSS.escape(el.dataset.class ?? '')}"]`;
-  if (el.classList.contains('sym-el-chip')) return `.sym-el-chip[data-symbol="${CSS.escape(el.dataset.symbol ?? '')}"]`;
-  if (el.dataset.only) return `[data-only="${el.dataset.only}"]`;
+  const esc = (v) => CSS.escape(v ?? '');
+  if (el.classList.contains('sym-el-line-tick')) return `.sym-el-line-tick[data-classes="${esc(el.dataset.classes)}"]`;
+  if (el.classList.contains('sym-el-pos')) return `.sym-el-pos[data-class="${esc(el.dataset.class)}"]`;
+  if (el.classList.contains('sym-el-key-tick')) return `.sym-el-key-tick[data-symbol="${esc(el.dataset.symbol)}"]`;
+  if (el.classList.contains('sym-el-family-tick')) return `.sym-el-family-tick[data-family="${esc(el.dataset.family)}"]`;
   if (el.dataset.view) return `[data-view="${el.dataset.view}"]`;
   if (el.dataset.part) return `.sym-el-part[data-part="${el.dataset.part}"]`;
   if (el.dataset.action === 'view-down') return '[data-action="view-down"]';
   if (el.classList.contains('sym-el-row')) return `.sym-el-row[data-ids="${CSS.escape(el.dataset.ids ?? '')}"]`;
-  if (el.tagName === 'SUMMARY') return '.sym-el-key > summary';
+  if (el.tagName === 'SUMMARY') {
+    if (el.parentElement?.classList.contains('sym-el-picks')) return '.sym-el-picks > summary';
+    if (el.parentElement?.classList.contains('sym-el-rules')) return '.sym-el-rules > summary';
+    return '.sym-el-key:not(.sym-el-picks) > summary';
+  }
   return null;
 }
 
@@ -1270,10 +1418,8 @@ function focusKeyOf(el, box) {
 function syncSymmetryElementsCard() {
   const model = symmetryElementsModel();
   const on = symmetryElementFamilies();
-  for (const family of SYMMETRY_ELEMENT_FAMILIES) {
-    const check = /** @type {HTMLInputElement | null} */ (document.getElementById(SYM_EL_CHECKS[family]));
-    if (check) check.checked = !!model && on[family];
-  }
+  const showCheck = /** @type {HTMLInputElement | null} */ (document.getElementById('symElShowChk'));
+  if (showCheck) showCheck.checked = !!model && SYMMETRY_ELEMENT_FAMILIES.some((family) => on[family]);
   const legendCheck = /** @type {HTMLInputElement | null} */ (document.getElementById('symElLegendChk'));
   if (legendCheck) legendCheck.checked = isSymmetryLegendEnabled();
   const box = document.getElementById('symElResult');
@@ -1317,14 +1463,8 @@ function syncSymmetryElementsCard() {
   const scrollTop = box.querySelector('.sym-el-scroll')?.scrollTop ?? 0;
   const focusKey = focusKeyOf(document.activeElement, box);
 
-  // One entry per element of the group, with how many copies the cell holds
-  // (an axis on a cell edge is drawn on all four parallel edges), a box to
-  // tick it, under a row of chips that show or hide one kind of element at a
-  // time.
-  const hidden = new Set(hiddenSymmetrySymbols());
   const checked = new Set(checkedSymmetryElements());
-  const onlyChecked = isSymmetryShowOnlyChecked();
-  // A pin on an entry that has just gone off screen goes with it.
+  // A pin on a line that has just gone off screen goes with it.
   if (pinnedSymElIds) {
     const pinned = new Set(pinnedSymElIds);
     if (!elements.some((e) => pinned.has(e.id) && isSymmetryElementDrawn(e))) {
@@ -1333,82 +1473,17 @@ function syncSymmetryElementsCard() {
     }
   }
   const pinnedKey = pinnedSymElIds?.join(' ') ?? null;
-  const byId = new Map(elements.map((e) => [e.id, e]));
-  const sections = shown.map((family) => {
-    const members = elements.filter((e) => e.family === family);
-    const classes = groupByLatticeTranslation(members);
-    const drawn = members.filter((e) => isSymmetryElementDrawn(e)).length;
-    const symbols = [...new Map(members.map((e) => [e.symbol, e])).values()];
-    const chips = symbols.map((e) => `<button type="button" class="sym-el-chip" data-symbol="${escapeHtml(e.symbol)}"
-        aria-pressed="${hidden.has(e.symbol) ? 'false' : 'true'}"
-        title="${escapeHtml(`${meaningLine(e.symbol)}\nClick to ${hidden.has(e.symbol) ? 'show' : 'hide'} them.`)}">${
-  escapeHtml(e.label)}</button>`).join('');
-    const rows = classes.map(({ classKey, representative: e, ids }) => {
-      const rest = e.text.slice(e.label.length).trim();
-      const glide = e.kind === 'glide'
-        ? `glide (${e.glide.map((v) => formatFraction(v, { unicode: false })).join(', ')})\n` : '';
-      const title = `${meaningLine(e.symbol)}\n${glide}${e.operations.join('\n')}`;
-      const copies = ids.length > 1
-        ? `<span class="sym-el-mult" title="copies in the cell">×${ids.length}</span>` : '';
-      // Listed once, drawn if any copy is (the symbol view draws one copy).
-      const off = ids.some((id) => isSymmetryElementDrawn(byId.get(id))) ? '' : ' is-hidden';
-      const pin = !off && pinnedKey === ids.join(' ') ? ' is-pinned' : '';
-      const tick = checked.has(classKey);
-      return `<li class="sym-el-item${off}"><input type="checkbox" class="sym-el-pick"
-          data-class="${escapeHtml(classKey)}"${tick ? ' checked' : ''}
-          aria-label="${escapeHtml(`Pick ${e.text}`)}"
-          title="Tick to pick this element; Show only checked draws just the ticked ones"><button type="button"
-          class="sym-el-row${off}${pin}" data-ids="${escapeHtml(ids.join(' '))}"
-          title="${escapeHtml(title)}"><span class="sym-el-swatch ${symElTint(e)}" aria-hidden="true"></span><span
-          class="sym-el-symbol">${escapeHtml(e.label)}</span><span
-          class="sym-el-locus">${escapeHtml(rest)}</span>${copies}</button></li>`;
-    }).join('');
-    const body = rows || '<li class="sym-el-empty">none in this group</li>';
-    return `<div class="sym-el-group" data-family="${family}">
-        <div class="sym-el-group-title"><span>${escapeHtml(SYM_EL_FAMILY_TITLES[family])}</span>
-          <span class="sym-el-count">${classes.length} · ${drawn} drawn</span></div>
-        ${chips ? `<div class="sym-el-chips">${chips}</div>` : ''}
-        <ul class="sym-el-list">${body}</ul>
-      </div>`;
-  }).join('');
-
-  // What is hidden, in the shown families. The busy-cell defaults say why;
-  // a chip the user switched off needs no explanation.
-  const hiddenHere = [...hidden].map((sym) => elements.find((e) => e.symbol === sym))
-    .filter((e) => e && on[e.family]);
-  const byDefault = new Set(busySymmetrySymbols());
-  const why = hiddenHere.some((e) => byDefault.has(e.symbol)) ? ' — a busy cell leaves them out of Everything' : '';
-  const hiddenNote = hiddenHere.length
-    ? `<p class="sym-asu-note sym-el-hidden-note">Hidden: ${hiddenHere.map((e) => escapeHtml(e.label))
-      .join(', ')}${why}; click a symbol to show it.</p>`
-    : '';
-
-  // Picking: tick entries, then draw only those (all their copies).
-  const ticked = elements.filter((e) => checked.has(e.classKey));
-  const tickedEntries = new Set(ticked.map((e) => e.classKey)).size;
-  const pickBar = `<div class="sym-el-pickbar">
-      <button type="button" class="sym-el-seg-btn sym-el-only" data-only="true" aria-pressed="${onlyChecked}"${
-  !onlyChecked && !tickedEntries ? ' disabled title="Tick entries in the list first"'
-    : ` title="${onlyChecked ? 'Go back to what was shown before' : 'Draw only the ticked entries, every copy'}"`}>Show only checked</button>
-      <span class="sym-el-pickcount">${tickedEntries} checked</span>
-      ${tickedEntries ? '<button type="button" class="sym-el-link" data-action="uncheck">Clear</button>' : ''}
-    </div>`;
-  const onlyNote = onlyChecked
-    ? `<p class="sym-asu-note sym-el-only-note">${tickedEntries
-      ? `Showing only the ${tickedEntries} checked ${tickedEntries === 1 ? 'entry' : 'entries'}, every copy in the cell.`
-      : 'Nothing is checked, so nothing is drawn: tick entries below, or Show all.'}</p>`
-    : '';
-
-  const present = sortSymbols(new Set(elements.filter((e) => on[e.family]).map((e) => e.symbol)));
+  const ticked = new Set(elements.filter((e) => checked.has(e.classKey)).map((e) => e.classKey)).size;
   box.innerHTML = `
-    <p class="sym-asu-note sym-el-where">${where}. Hover an entry to pick it out, click to keep it.</p>
-    ${symbolViewHtml(model, on, onlyChecked ? 0 : tickedEntries)}
+    <p class="sym-asu-note sym-el-where">${where}.</p>
+    ${symbolViewHtml(model, on, ticked)}
     ${cellNote}
-    ${symbolKeyHtml(present)}
-    ${hiddenNote}
-    ${pickBar}
-    ${onlyNote}
-    <div class="sym-el-scroll">${sections}</div>`;
+    ${symbolKeyHtml(model, on)}
+    ${picksHtml(model, checked, ticked, pinnedKey)}`;
+  // A family or a line partly ticked.
+  for (const input of box.querySelectorAll('input[data-mixed="true"]')) {
+    /** @type {HTMLInputElement} */ (input).indeterminate = true;
+  }
   box.hidden = false;
   const scroller = box.querySelector('.sym-el-scroll');
   if (scroller) scroller.scrollTop = scrollTop;

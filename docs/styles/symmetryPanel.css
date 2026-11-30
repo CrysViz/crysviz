@@ -325,14 +325,6 @@
 
 /* Symmetry elements ----------------------------------------------------- */
 
-/* Three family toggles, one per line, left-aligned as a block so their boxes
-   line up rather than each label centring on its own width. */
-.sym-row.sym-el-toggles {
-  flex-direction: column;
-  align-items: flex-start;
-  gap: var(--sp-2);
-}
-
 /* A family's colour, as drawn in the scene. The tokens are the ones
    ThemeManager mirrors into three.js, so the key and the picture agree in
    every palette. */
@@ -425,51 +417,72 @@
   font-size: var(--fs-sm);
 }
 
-/* One chip per kind of element in a family: pressed = drawn. */
-.sym-el-chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--sp-1);
-  margin: 0 0 var(--sp-2);
-}
-
-.sym-el-chip {
-  min-width: 2em;
-  padding: 1px var(--sp-2);
-  border: 1px solid var(--line-2);
-  border-radius: var(--radius-9);
-  background: var(--wash-2);
-  color: var(--fg-1);
-  font: inherit;
-  font-size: var(--fs-sm);
-  cursor: pointer;
-}
-
-.sym-el-chip[aria-pressed="false"] {
-  background: transparent;
-  border-style: dashed;
-  color: var(--fg-50);
-}
-
-/* An entry whose kind is hidden stays listed, greyed, so the list still says
-   what the group holds. */
+/* A line whose kind is unticked in the key (or that the view does not draw)
+   stays listed, greyed, so the list still says what the group holds. */
 .sym-el-row.is-hidden .sym-el-symbol,
 .sym-el-row.is-hidden .sym-el-locus {
   color: var(--fg-50);
 }
 
-/* Entries carry a box to tick them ("Show only checked"); the entry button
-   takes the rest of the line. */
+/* "Pick single elements": a line per symbol and orientation - its tick, the
+   line itself (hover to find, click to keep lit), then its positions as
+   toggles, which wrap under the line when they do not fit beside it. */
 .sym-el-item {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: var(--sp-1);
+  gap: 2px var(--sp-1);
 }
 
 .sym-el-item .sym-el-row {
-  flex: 1;
+  flex: 0 1 auto;
   min-width: 0;
   width: auto;
+}
+
+.sym-el-item .sym-el-locus {
+  flex: none;
+}
+
+.sym-el-positions {
+  display: flex;
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+  gap: 2px;
+}
+
+/* One position: pressed = checked (drawn by Checked). */
+.sym-el-pos {
+  padding: 0 var(--sp-1);
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius-9);
+  background: transparent;
+  color: var(--fg-85);
+  font: inherit;
+  font-size: var(--fs-xs);
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+.sym-el-pos:hover,
+.sym-el-pos:focus-visible {
+  background: var(--wash-2);
+  outline: none;
+}
+
+.sym-el-pos[aria-pressed="true"] {
+  border-color: var(--accent-color);
+  background: var(--accent-color);
+  color: var(--fg-1);
+}
+
+.sym-el-pos.is-hidden {
+  color: var(--fg-50);
+}
+
+.sym-el-picks-intro {
+  margin: var(--sp-1) 0 var(--sp-2);
+  text-align: left;
 }
 
 .sym-el-pick {
@@ -585,7 +598,7 @@ button.sym-el-part:focus-visible {
   color: var(--fg-1);
 }
 
-/* Show only checked, the count and Clear. */
+/* How many are checked, and Clear. */
 .sym-el-pickbar {
   display: flex;
   flex-wrap: wrap;
@@ -624,13 +637,6 @@ button.sym-el-part:focus-visible {
 .sym-el-seg-btn:disabled {
   opacity: 0.45;
   cursor: default;
-}
-
-/* "Show only checked" on its own: a toggle, pressed while only the ticked
-   entries are drawn. */
-.sym-el-seg-btn.sym-el-only {
-  border: 1px solid var(--line-2);
-  border-radius: var(--radius-9);
 }
 
 .sym-el-pickcount {
@@ -688,11 +694,69 @@ button.sym-el-part:focus-visible {
 
 .sym-el-key-row {
   display: grid;
-  grid-template-columns: 28px 2.2em 1fr;
+  grid-template-columns: auto 28px 2.2em 1fr auto;
   align-items: center;
   gap: var(--sp-2);
+  margin: 0;
   font-size: var(--fs-sm);
   color: var(--fg-75);
+  cursor: pointer;
+}
+
+.sym-el-key-row:hover {
+  color: var(--fg-1);
+}
+
+/* A kind not drawn: its line stays, faded, to tick it back. */
+.sym-el-key-row.is-off .sym-el-key-glyph,
+.sym-el-key-row.is-off .sym-el-key-symbol,
+.sym-el-key-row.is-off .sym-el-key-text {
+  opacity: 0.5;
+}
+
+.sym-el-key-tick {
+  width: 13px;
+  height: 13px;
+  margin: 0;
+  accent-color: var(--accent-fg, var(--info-bright));
+  cursor: pointer;
+}
+
+.sym-el-key-count {
+  color: var(--fg-50);
+  font-size: var(--fs-xs);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* A family's line in the key: its tick switches every symbol in it. */
+.sym-el-key-family {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--sp-2);
+  margin: var(--sp-2) 0 0;
+}
+
+.sym-el-key-family .sym-asu-check {
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-bold);
+}
+
+.sym-el-key-family .sym-el-count {
+  color: var(--fg-50);
+  font-size: var(--fs-xs);
+}
+
+/* How to read screw axes and plane outlines: folded inside the key. */
+.sym-el-rules {
+  margin: var(--sp-2) 0 0;
+}
+
+.sym-el-rules > summary {
+  color: var(--fg-75);
+  font-size: var(--fs-sm);
+  cursor: pointer;
 }
 
 .sym-el-key-symbol {
