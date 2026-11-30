@@ -34,7 +34,7 @@ import {
   formatDirection, letterAxes,
 } from './symmetryElements.js';
 import {
-  trueCellOperations, cellFrame, describeCell, rhombohedralDivisions, isConventionalCellOfGroup,
+  trueCellOperations, cellFrame, describeCell, rhombohedralDivisions, isConventionalCellOfGroup, alignedConventional,
 } from './symmetryFrame.js';
 import { symbolView, cartesianDirection, isAlongDirection, fullSymbol } from './symmetrySymbol.js';
 import { setViewDirection } from '../WindowAndSceneControls.js';
@@ -590,7 +590,10 @@ const asuCellChoice = new WeakMap();
  * when they already are a conventional cell of the group, or a supercell of
  * one - or null when it cannot be told (conventionalTransform); with the
  * cell's true operations (trueCellOperations), worked out once per moyo run
- * and shared with the elements drawn after.
+ * and shared with the elements drawn after. Any other cell gets moyo's frame
+ * turned by the rotation of the group that lines its axes up best with the
+ * cell's (alignedConventional): the letters it reads in its conventional
+ * cell, the symbol's directions and what the cell is called follow P.
  * @returns {import('./symmetryFrame.js').CellFrame & {operations: any[]}}
  */
 function conventionalFrameOf(result, structure, tolerance = defaultSymprec()) {
@@ -601,19 +604,32 @@ function conventionalFrameOf(result, structure, tolerance = defaultSymprec()) {
   } catch {
     P = null;
   }
+  // The group's operations in the standard cell, from moyo on it: asked for
+  // at most once, by cellFrame (for a supercell) or for the turn below.
+  /** @type {any[] | null | undefined} */
+  let standardOps;
+  const standard = () => {
+    if (standardOps === undefined) standardOps = standardCellOperations(result, tolerance);
+    return standardOps;
+  };
   try {
-    return {
-      ...cellFrame(P, {
-        operations,
-        lattice: structure.lattice,
-        tolerance,
-        all: () => rowMajorOperations(result.operations ?? []),
-        linear: result.std_linear ?? null,
-        originShift: result.std_origin_shift ?? null,
-        standard: () => standardCellOperations(result, tolerance),
-      }),
+    const frame = cellFrame(P, {
       operations,
-    };
+      lattice: structure.lattice,
+      tolerance,
+      all: () => rowMajorOperations(result.operations ?? []),
+      linear: result.std_linear ?? null,
+      originShift: result.std_origin_shift ?? null,
+      standard,
+    });
+    // Read in its own axes ('same'), or no frame: nothing to turn.
+    if (frame.setting === 'same' || !frame.conventional) return { ...frame, operations };
+    const conventional = alignedConventional(frame.conventional, {
+      lattice: structure.lattice,
+      rotations: standard()?.map((op) => op.rotation) ?? null,
+      cellRotations: operations.map((op) => op.rotation),
+    });
+    return { ...frame, conventional, operations };
   } catch {
     return { conventional: P, setting: null, divisions: null, origin: null, operations };
   }

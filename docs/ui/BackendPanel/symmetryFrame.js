@@ -715,6 +715,76 @@ export function cellFrame(P, {
 }
 
 /**
+ * Of the conventional frames moyo's could have been, the one whose axes line
+ * up best with the cell on screen: x_conv = R P x, R a proper rotation of the
+ * group in the conventional frame. (R, r) is an operation of the group, so
+ * the turned frame describes the same group in the same setting with the
+ * same symbol, its origin moved by r, which neither a glide letter nor a
+ * direction sees; but moyo may hand back any of them, and the letters a cell
+ * reads in its conventional cell (and the symbol's directions) follow the one
+ * it picked - a √2×√2×1 cell of Pm-3n listed a glide along its own c, a cube
+ * edge, as an a. Best: the most cell axes parallel (either way) to the
+ * conventional axis of the same index, then the largest sum of |cos| between
+ * the two, then of cos (pointing the same way, so a glide along the cell's c
+ * reads +½c); moyo's own frame unless another is better by more than rounding,
+ * and when no turn lines up any axis (a primitive cell of a centred cubic
+ * lattice, a cell in rhombohedral axes, the (111) cell of a cubic crystal:
+ * no conventional axis lies along any of their axes), whatever their cosines.
+ * Only rotations of the group itself, never a swap of axes that is no
+ * symmetry of it (Pa-3's a and b), and only proper ones, so the frame keeps
+ * its hand.
+ * @param {number[] | null} P x_conv = P x, row-major
+ * @param {object} cell
+ * @param {number[][]} cell.lattice the cell's rows a, b, c (Cartesian)
+ * @param {number[][] | null} [cell.rotations] the group's rotations in the
+ *   conventional frame, row-major (moyo's standard cell's operations)
+ * @param {number[][]} [cell.cellRotations] the cell's own, row-major: seen
+ *   through P (P W P^-1), the rotations to try when `rotations` is not known
+ *   (a supercell may keep only some of the group's)
+ * @returns {number[] | null} R P, or P itself when no turn lines up better
+ */
+export function alignedConventional(P, { lattice, rotations = null, cellRotations = [] }) {
+  if (!P || P.length !== 9 || !P.every(Number.isFinite) || !lattice?.length) return P;
+  const Pinverse = inverse3(P);
+  if (!Pinverse.every(Number.isFinite)) return P;
+  const candidates = rotations ?? cellRotations.map((W) => mul3(P, mul3(W, Pinverse)));
+  // Conventional axis i in the cell's axes: column i of (R P)^-1 = P^-1 R^-1;
+  // parallel to cell axis i when it has no other component (exactly, whatever
+  // the metric), its cosine with it from the cell's rows.
+  const score = (Rinverse) => {
+    const M = mul3(Pinverse, Rinverse);
+    let parallel = 0;
+    let sum = 0;
+    let signed = 0;
+    for (let i = 0; i < 3; i += 1) {
+      const column = [M[i], M[3 + i], M[6 + i]];
+      if (column.every((v, j) => j === i || Math.abs(v) < 1e-9)) parallel += 1;
+      const axis = [0, 1, 2].map((k) => column[0] * lattice[0][k] + column[1] * lattice[1][k] + column[2] * lattice[2][k]);
+      const cell = lattice[i];
+      const cos = (axis[0] * cell[0] + axis[1] * cell[1] + axis[2] * cell[2]) / (Math.hypot(...axis) * Math.hypot(...cell));
+      sum += Math.abs(cos);
+      signed += cos;
+    }
+    return { parallel, sum, signed };
+  };
+  let best = { R: null, ...score(IDENTITY) };
+  const seen = new Set([IDENTITY.join(',')]);
+  for (const rotation of candidates) {
+    if (!isIntegral(rotation)) continue;
+    const R = rounded(rotation);
+    const key = R.join(',');
+    if (seen.has(key) || Math.abs(det3(R) - 1) > 1e-6) continue;
+    seen.add(key);
+    const s = score(inverse3(R));
+    // A turn that lines up no axis at all is no better than moyo's.
+    const better = s.parallel > best.parallel || (s.parallel === best.parallel && s.parallel > 0
+      && (s.sum > best.sum + 1e-6 || (s.sum > best.sum - 1e-6 && s.signed > best.signed + 1e-6)));
+    if (better) best = { R, ...s };
+  }
+  return best.R ? mul3(best.R, P) : P;
+}
+
+/**
  * Whether W is a 3-fold rotation about [111] or a sign variant of it - x, y, z
  * permuted cyclically, with signs - as in rhombohedral axes.
  * @param {number[]} W row-major

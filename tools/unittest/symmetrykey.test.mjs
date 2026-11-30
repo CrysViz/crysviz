@@ -2,7 +2,9 @@
 // mean (render/symmetrySymbols.js, meaningContextOf) and what the cell is
 // (ui/BackendPanel/symmetryFrame.js, describeCell), for cells in
 // rhombohedral axes and their supercells; which cells are drawn in without
-// the "which cell" question (isConventionalCellOfGroup).
+// the "which cell" question (isConventionalCellOfGroup); and which of the
+// equivalent conventional frames a cell reads its letters in
+// (alignedConventional).
 //
 // Structures are generated from the International Tables' reference settings
 // (symmetry_basics.json) with two general sites, recelled as a user could load
@@ -11,7 +13,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
-  trueCellOperations, cellFrame, describeCell, rhombohedralDivisions, isConventionalCellOfGroup,
+  trueCellOperations, cellFrame, describeCell, rhombohedralDivisions, isConventionalCellOfGroup, alignedConventional,
 } from '../../docs/ui/BackendPanel/symmetryFrame.js';
 import {
   rowMajorOperations, conventionalTransform, letterAxes, symmetryElementsInCell,
@@ -139,25 +141,39 @@ function analyse(s, tolerance = 0.01) {
   };
 }
 
-/** The Symmetry window's conventionalFrameOf and describeCell, on a structure. */
+/**
+ * The Symmetry window's conventionalFrameOf and describeCell, on a structure:
+ * moyo's frame P, and the frame the card uses - turned to line up with the
+ * cell (alignedConventional) unless the cell is read in its own axes.
+ */
 function frameOf(s, tolerance = 0.01) {
   const structure = structureOf(s);
   const result = analyse(s, tolerance);
   const operations = trueCellOperations(result.operations, structure, tolerance);
   const P = conventionalTransform(s.L, result.lattice, result.std_rotation, operations);
-  const frame = cellFrame(P, {
+  const standard = () => {
+    const std = { positions: result.positions, lattice: { basis: result.lattice.flat() }, numbers: result.numbers };
+    return rowMajorOperations(moyo.analyze_cell(JSON.stringify(std), tolerance, 'Standard').operations);
+  };
+  let frame = cellFrame(P, {
     operations,
     lattice: s.L,
     tolerance,
     all: () => rowMajorOperations(result.operations),
     linear: result.std_linear,
     originShift: result.std_origin_shift,
-    standard: () => {
-      const std = { positions: result.positions, lattice: { basis: result.lattice.flat() }, numbers: result.numbers };
-      return rowMajorOperations(moyo.analyze_cell(JSON.stringify(std), tolerance, 'Standard').operations);
-    },
+    standard,
   });
-  return { P, frame, description: describeCell(frame, operations), operations, result };
+  const moyoFrame = frame;
+  if (frame.setting !== 'same' && frame.conventional) {
+    frame = {
+      ...frame,
+      conventional: alignedConventional(frame.conventional, {
+        lattice: s.L, rotations: standard().map((op) => op.rotation), cellRotations: operations.map((op) => op.rotation),
+      }),
+    };
+  }
+  return { P, frame, moyoFrame, description: describeCell(frame, operations), operations, result };
 }
 
 // Hexagonal (obverse) to rhombohedral axes, ITA Table 5.1.3.1: a_r = (2a+b+c)/3, ...
@@ -302,4 +318,103 @@ test('a conventional cell of its group is drawn in without asking; every other c
   assert.equal(isConventionalCellOfGroup(null), false);
   assert.equal(isConventionalCellOfGroup({ conventional: I, setting: 'same', divisions: null, origin: 'elsewhere' }), false);
   assert.equal(isConventionalCellOfGroup({ conventional: D(2, 1, 1), setting: 'same', divisions: [2, 1, 1], origin: null }), false);
+});
+
+// --- which conventional frame a cell reads its letters in ------------------------
+
+/** The elements drawn in a cell, as computeSymmetryElements finds them, with the frame `P`. */
+function elementsIn(s, P, operations, number) {
+  return symmetryElementsInCell(operations, {
+    handedness: Math.sign(det3(s.L.flat())) || 1,
+    conventional: P,
+    hexagonal: number >= 143 && number <= 194,
+    cubic: number >= 195 && number <= 230,
+    lattice: s.L,
+    filtered: true,
+  });
+}
+
+/** The conventional axes' |cos| with the cell's of the same index, for x_conv = P x. */
+function alignment(P, L) {
+  const Pi = inverse3(P);
+  return [0, 1, 2].map((i) => {
+    const axis = [0, 1, 2].map((k) => Pi[i] * L[0][k] + Pi[3 + i] * L[1][k] + Pi[6 + i] * L[2][k]);
+    return Math.abs(axis.reduce((t, v, k) => t + v * L[i][k], 0)) / (Math.hypot(...axis) * Math.hypot(...L[i]));
+  });
+}
+
+test('a cell read in its conventional cell takes the frame lined up with it: Pm-3n √2×√2×1 lists its c glide as c', () => {
+  // a' = a + b, b' = -a + b, c' = c: moyo hands back the cube with its a along c'.
+  const s = recell(generated(223), [1, -1, 0, 1, 1, 0, 0, 0, 1]);
+  const { P, frame, operations, result } = frameOf(s);
+  assert.equal(result.number, 223);
+  assert.equal(letterAxes(frame.conventional, operations).frame, 'conventional');
+  // The conventional c along the cell's c, a and b along its diagonals.
+  assert.deepEqual(alignment(frame.conventional, s.L).map((v) => +v.toFixed(4)), [0.7071, 0.7071, 1]);
+  const glideAlongC = (els) => els.filter((e) => e.family === 'planes' && e.kind === 'glide'
+    && e.glides?.length === 1 && e.glide.join() === '0,0,0.5').map((e) => e.symbol);
+  const turned = glideAlongC(elementsIn(s, frame.conventional, operations, 223));
+  assert.ok(turned.length > 0 && turned.every((x) => x === 'c'), JSON.stringify(turned));
+  // moyo's own frame, for the record, read it as an a (the audit's case), had it not been turned.
+  if (alignment(P, s.L)[2] < 0.5) {
+    const moyos = glideAlongC(elementsIn(s, P, operations, 223));
+    assert.ok(moyos.includes('a'), JSON.stringify(moyos));
+  }
+  // The group, its setting and symbol are the same: the turn is one of its own rotations.
+  const R = mul(frame.conventional, inverse3(P)).map((v) => Math.round(v) + 0);
+  assert.ok(result.operations.length > 0);
+  const std = rowMajorOperations(moyo.analyze_cell(JSON.stringify({
+    positions: result.positions, lattice: { basis: result.lattice.flat() }, numbers: result.numbers,
+  }), 0.01, 'Standard').operations);
+  assert.ok(std.some((op) => op.rotation.every((v, k) => Math.abs(v - R[k]) < 1e-9)), `R = ${R}`);
+  assert.equal(det3(R), 1);
+});
+
+test('the turn leaves cells read in their own axes alone, and never uses a swap that is no symmetry of the group', () => {
+  // Conventional cells of their group, supercells of them, and cells in rhombohedral axes: P is the cell's own
+  // (setting 'same') or moyo's, untouched.
+  for (const [name, s] of [
+    ['Pban', generated(50)], ['P6_3/mmc 2×2×1', recell(generated(194), D(2, 2, 1))],
+    ['Fd-3m', generated(227)], ['R-3c rhombohedral', recell(generated(167), RHOMBOHEDRAL)],
+  ]) {
+    const { frame, moyoFrame } = frameOf(s);
+    assert.deepEqual(frame.conventional, moyoFrame.conventional, name);
+  }
+  // Pa-3 (205): a and b are no symmetry of the group (its glides are a, b, c on x, y, z in turn). A √2×√2×1 cell can
+  // only be turned by the group's own rotations: the 3-folds and the 2-folds, never the 4-fold that swaps a and b.
+  const pa3 = recell(generated(205), [1, -1, 0, 1, 1, 0, 0, 0, 1]);
+  const { P, frame, result } = frameOf(pa3);
+  assert.equal(result.number, 205);
+  const R = mul(frame.conventional, inverse3(P)).map((v) => Math.round(v) + 0);
+  const std = rowMajorOperations(moyo.analyze_cell(JSON.stringify({
+    positions: result.positions, lattice: { basis: result.lattice.flat() }, numbers: result.numbers,
+  }), 0.01, 'Standard').operations);
+  assert.ok(R.every((v, k) => v === I[k]) || std.some((op) => op.rotation.every((v, k) => v === R[k])), `R = ${R}`);
+  assert.ok(alignment(frame.conventional, pa3.L)[2] > 1 - 1e-6, 'its c along the cell\'s c');
+});
+
+test('alignedConventional on its own: the best of the group\'s proper rotations, moyo\'s frame on a tie', () => {
+  const cube = [[4, 0, 0], [0, 4, 0], [0, 0, 4]];
+  const rot = (W) => W;
+  const C3 = [0, 0, 1, 1, 0, 0, 0, 1, 0];
+  const C3i = [0, 1, 0, 0, 0, 1, 1, 0, 0];
+  // A frame turned by a 3-fold, against the cube's own axes: turned back.
+  const turned = mul(C3, I);
+  assert.deepEqual(alignedConventional(turned, { lattice: cube, rotations: [I, C3, C3i].map(rot) }).map((v) => Math.round(v) + 0), I);
+  // Only rotations the group has: without the 3-fold it stays as it is.
+  assert.deepEqual(alignedConventional(turned, { lattice: cube, rotations: [I, D(-1, -1, 1)] }), turned);
+  // No improper rotation, whatever it would line up (-C3^-1 would take every axis to minus a cell axis).
+  assert.deepEqual(alignedConventional(turned, { lattice: cube, rotations: [C3i.map((v) => -v)] }), turned);
+  // Parallel either way counts the same; then the axes pointing the same way win (a 2-fold of the group).
+  assert.deepEqual(alignedConventional(D(-1, -1, 1), { lattice: cube, rotations: [I, D(-1, -1, 1)] }).map((v) => v + 0), I);
+  // A tie keeps moyo's.
+  assert.deepEqual(alignedConventional(I, { lattice: cube, rotations: [D(-1, -1, 1), D(1, -1, -1)] }), I);
+  // No turn lines any axis up (a primitive cell of an F lattice): moyo's, whatever the cosines.
+  const fccPrimitive = [0, 0.5, 0.5, 0.5, 0, 0.5, 0.5, 0.5, 0];
+  const fccRows = [[0, 2, 2], [2, 0, 2], [2, 2, 0]];
+  assert.deepEqual(alignedConventional(fccPrimitive, { lattice: fccRows, rotations: [C3, C3i] }), fccPrimitive);
+  // Without the group's rotations, the cell's own seen through P.
+  assert.deepEqual(alignedConventional(turned, { lattice: cube, rotations: null, cellRotations: [I, C3i, C3] })
+    .map((v) => Math.round(v) + 0), I);
+  assert.equal(alignedConventional(null, { lattice: cube, rotations: [] }), null);
 });

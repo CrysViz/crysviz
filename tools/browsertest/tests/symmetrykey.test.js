@@ -22,6 +22,10 @@
 // is one and offers Make the conventional cell, which adds moyo's symmetrised
 // standard cell. The asymmetric unit, which needs that cell, still asks, in
 // words that do not contradict themselves; a supercell is still asked about.
+//
+// A cell that reads its letters in the conventional cell reads them in the
+// conventional frame lined up best with it: A15 Cr3Si (Pm-3n) as a √2×√2×1
+// cell lists its glide along the c on screen, a cube edge, as a c.
 'use strict';
 const H = require('../harness');
 
@@ -80,6 +84,22 @@ const PNMA_TURNED = (() => {
 })();
 const PNMA_211 = poscar('Pnma 2x1x1', [[11, 0, 0], [0, 3.6, 0], [0, 0, 6.9]], ['Mn', 'P'],
   PNMA_SITES.flatMap(([el, [x, y, z]]) => [[el, [x / 2, y, z]], [el, [(x + 1) / 2, y, z]]]));
+
+// A15 Cr3Si (Pm-3n) as a √2×√2×1 cell: a' = a + b, b' = -a + b, c' = c.
+const A15_ROOT2 = (() => {
+  const sites = [['Si', [0, 0, 0]], ['Si', [0.5, 0.5, 0.5]], ['Cr', [0.25, 0, 0.5]], ['Cr', [0.75, 0, 0.5]],
+    ['Cr', [0.5, 0.25, 0]], ['Cr', [0.5, 0.75, 0]], ['Cr', [0, 0.5, 0.25]], ['Cr', [0, 0.5, 0.75]]];
+  const a = 4.56;
+  const out = [];
+  // x_conv = (x' - y') u + (x' + y') v: x' = (x + y) / 2, y' = (y - x) / 2, z' = z.
+  for (const [el, [x, y, z]] of sites) {
+    for (const [i, j] of [[0, 0], [1, 0], [0, 1], [1, 1]]) {
+      const p = [((x + i) + (y + j)) / 2, ((y + j) - (x + i)) / 2, z].map((v) => ((v % 1) + 1) % 1);
+      if (!out.some(([e, q]) => e === el && q.every((v, k) => Math.abs(v - p[k]) < 1e-6))) out.push([el, p]);
+    }
+  }
+  return poscar('Cr3Si sqrt2 x sqrt2 x 1', [[a, a, 0], [-a, a, 0], [0, 0, a]], ['Cr', 'Si'], out);
+})();
 
 // Mg, P6_3/mmc, its conventional cell: b glides read in the orthohexagonal cell.
 const MG = poscar('Mg', hex(3.209, 5.211), ['Mg'], [['Mg', [1 / 3, 2 / 3, 0.25]], ['Mg', [2 / 3, 1 / 3, 0.75]]]);
@@ -393,6 +413,28 @@ function checkSubscripts(label, seen) {
     String(question));
   if (question !== null) await H.clickById(page, 'symCellCancel');
   await page.waitForTimeout(300);
+
+  // --- E: letters read in the conventional frame lined up with the cell --------
+  await load(page, A15_ROOT2, 'Cr3Si_root2');
+  await openSymmetry(page);
+  const a15Asked = await showElements(page, 'symCellHere');
+  const a15 = await page.evaluate(async () => {
+    const render = await import('./render/index.js');
+    const model = render.symmetryElementsModel();
+    const glides = model.elements.filter((e) => e.family === 'planes' && e.kind === 'glide');
+    const along = (g) => g.join() === '0,0,0.5' || g.join() === '0,0,-0.5';
+    return {
+      hm: model.info.hm,
+      cell: model.info.cell,
+      alongC: [...new Set(glides.filter((e) => (e.glides ?? [e.glide]).length === 1 && along(e.glide)).map((e) => e.symbol))],
+      planes: [...new Set(glides.map((e) => `${e.symbol} ⊥ [${e.direction.join('')}] (${e.glide.join(',')})`))],
+    };
+  });
+  H.check('Cr3Si (Pm-3n) as a √2×√2×1 cell: asked, drawn in it, letters of the conventional cell',
+    a15Asked && a15.hm === 'Pm-3n' && a15.cell?.letters === 'conventional', JSON.stringify({ a15Asked, cell: a15.cell }));
+  H.check('...its glides along the c on screen, a cube edge, are c glides',
+    a15.alongC.length > 0 && a15.alongC.every((x) => x === 'c'), JSON.stringify({ alongC: a15.alongC, planes: a15.planes }));
+  await hide(page);
 
   // --- C: screw subscripts upright looking down the axis --------------------
   if (!(await H.webglAvailable(page))) {
