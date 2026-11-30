@@ -449,3 +449,97 @@ test('a cell that keeps reflections of one orientation only, its origin a little
     }
   }
 });
+
+// --- an origin off the grid: the cell's faces and edges decided with the tolerance ------------
+
+/** Lattice rows of the cell x_conv = P x of a conventional cell. */
+const cellLattice = (P, conventional) => [0, 1, 2].map((i) => [0, 1, 2].map((k) => P[i] * conventional[0][k]
+  + P[3 + i] * conventional[1][k] + P[6 + i] * conventional[2][k]));
+/** Elements counted by symbol and direction, and the stubs among them: a part inside the cell under 0.01 Å. */
+function shape(els, lattice) {
+  const cart = (v) => toCartesian(lattice, v);
+  const length = (a, b) => Math.hypot(...cart(a.map((x, i) => x - b[i])));
+  const stubs = els.filter((e) => {
+    if (e.segment && length(e.segment[0], e.segment[1]) < 0.01) return true;
+    if (!e.polygon) return false;
+    // the least width of the polygon, in Å
+    const c = e.polygon.map(cart);
+    let width = Infinity;
+    c.forEach((p, i) => {
+      const side = c[(i + 1) % c.length].map((x, k) => x - p[k]);
+      const len = Math.hypot(...side);
+      if (len < 1e-12) return;
+      width = Math.min(width, Math.max(...c.map((q) => {
+        const v = q.map((x, k) => x - p[k]);
+        return Math.hypot(side[1] * v[2] - side[2] * v[1], side[2] * v[0] - side[0] * v[2], side[0] * v[1] - side[1] * v[0]) / len;
+      })));
+    });
+    return width < 0.01;
+  });
+  const counts = {};
+  for (const e of els) counts[`${e.symbol} ${e.direction ?? ''}`] = (counts[`${e.symbol} ${e.direction ?? ''}`] ?? 0) + 1;
+  return { counts: Object.entries(counts).sort().map(([k, n]) => `${k}:${n}`).join(' '), stubs: stubs.map((e) => e.text) };
+}
+
+test('an origin moved by tenths, then relaxed: the exact twin\'s elements, no sliver along an edge, no stub at a corner', () => {
+  // Off the grid, the origin stays where the noisy structure has it, so the
+  // elements are only known to within the noise. A plane through a cell edge
+  // in the exact twin (2x - y = -1 of P6_3/mmc moved by (0.1, 0.2, 0.3))
+  // left a sliver inside the cell, or none; a 3-fold of a primitive F cell
+  // passing a corner a stub 2e-4 of the cell long. Within the tolerance of
+  // an edge or a face is on it; thinner or shorter than it inside the cell
+  // only touches the cell.
+  const FP = [0, 0.5, 0.5, 0.5, 0, 0.5, 0.5, 0.5, 0];
+  const rand = rng(29);
+  for (const [number, P] of [[192, I], [193, I], [194, I], [167, I], [219, FP], [225, FP], [227, FP]]) {
+    const lattice = cellLattice(P, latticeFor(number));
+    const options = { conventional: P === I ? null : P, hexagonal: number >= 143 && number <= 194, cubic: number >= 195, lattice,
+      filtered: true, tolerance: 0.01 };
+    const ops = cellOps(tableGroup(number), P);
+    const s = [0.1, 0.2, 0.3];
+    const exact = shape(symmetryElementsInCell(moved(ops, s), options), lattice);
+    assert.deepEqual(exact.stubs, [], `${number} exact`);
+    for (let k = 0; k < 6; k += 1) {
+      // The origin off by up to 3e-4 Å along each axis, as a relaxed structure's is.
+      const noise = lattice.map((r) => (rand() - 0.5) * 6e-4 / Math.hypot(...r));
+      const noisy = shape(symmetryElementsInCell(moved(ops, s.map((v, i) => v + noise[i])), options), lattice);
+      assert.equal(noisy.counts, exact.counts, `${number} ${P} off by ${noise}`);
+      assert.deepEqual(noisy.stubs, [], `${number} ${P} off by ${noise}`);
+    }
+  }
+});
+
+test('an element a hair outside a face is on it: drawn on both faces, as the exact one is', () => {
+  // Pmmm with its origin at x = -0.0015 (0.008 Å: too far to be put on the
+  // grid, and y and z are off it anyway): the mirrors x = 0 and x = 1, the
+  // 2-folds along [010] and [001] on both faces, the centres on them - as
+  // with the origin at x = 0 (the mirror between stays where it is).
+  const ops = tableGroup(47);
+  const lattice = latticeFor(47);
+  const options = { lattice, filtered: true, tolerance: 0.01 };
+  const at = (x) => symmetryElementsInCell(moved(ops, [x, 0.137, 0.211]), options);
+  const counts = (els) => shape(els, lattice).counts;
+  assert.equal(counts(at(-0.0015)), counts(at(0)));
+  assert.equal(counts(at(0.0013)), counts(at(0)));
+  const mirrors = (els) => els.filter((e) => e.symbol === 'm' && e.direction.join() === '1,0,0').map((e) => e.locus).sort();
+  assert.deepEqual(mirrors(at(-0.0015)), ['x=0', 'x=0.4985', 'x=1']);
+  assert.deepEqual(mirrors(at(0.0013)), ['x=0', 'x=0.5013', 'x=1']);
+});
+
+test('exact operations: the same elements with the tolerance as without, every setting', () => {
+  for (const { setting, number, ops } of SETTINGS) {
+    const lattice = latticeFor(number, setting);
+    const options = cardOptions(number, lattice);
+    assert.deepEqual(symmetryElementsInCell(ops, options), symmetryElementsInCell(ops, { ...options, tolerance: null }), setting);
+  }
+});
+
+test('a large tolerance never takes two grid positions for one: Fd-3m\'s d glides at ⅛ of a 4 Å cell stay there', () => {
+  // ⅛ of 4 Å is 0.5 Å: within a tolerance of 0.6 Å of the face, but the face
+  // only reaches a quarter of the grid's step (1/96 of the cell) for that.
+  const ops = tableGroup(227);
+  const lattice = cell(4, 4, 4, 90, 90, 90);
+  const options = { cubic: true, hexagonal: false, lattice, filtered: true };
+  const texts = (els) => els.map((e) => e.text).sort();
+  assert.deepEqual(texts(symmetryElementsInCell(ops, { ...options, tolerance: 0.6 })), texts(symmetryElementsInCell(ops, options)));
+});

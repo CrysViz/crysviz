@@ -158,14 +158,18 @@ function inverse3(m) {
   ];
 }
 
-/** [min, max] of c . x over the unit cube. */
-function cubeRange(c) {
+/** [min, max] of c . x over the unit cube, its faces moved out by `widen` (per axis, fractional). */
+function cubeRange(c, widen = null) {
   let lo = 0;
   let hi = 0;
-  for (const v of c) {
+  c.forEach((v, i) => {
     if (v < 0) lo += v;
     else hi += v;
-  }
+    if (widen) {
+      lo -= Math.abs(v) * widen[i];
+      hi += Math.abs(v) * widen[i];
+    }
+  });
   return [lo, hi];
 }
 
@@ -628,13 +632,35 @@ function originEquations(ops) {
  * @returns {SeitzOperation[]}
  */
 export function idealOperations(operations, lattice, tolerance) {
+  return idealise(operations, lattice, tolerance).operations;
+}
+
+/**
+ * idealOperations, with what the element finder needs to know besides.
+ * @typedef {object} Idealised
+ * @property {SeitzOperation[]} operations
+ * @property {number} grid the grid positions are on, per cell edge: 24 times
+ *   what the pure translations divide it into (24 when that is not known)
+ * @property {number} moved Å, the most an operation's translation changed
+ *   (modulo the lattice); 0 when they came back as they are
+ */
+
+/**
+ * @param {SeitzOperation[]} operations
+ * @param {number[][]} lattice
+ * @param {number} tolerance
+ * @returns {Idealised}
+ */
+function idealise(operations, lattice, tolerance) {
   const list = operations ?? [];
-  if (!list.length || lattice?.length !== 3 || !(tolerance > 0)) return list;
+  /** @type {Idealised} */
+  const unchanged = { operations: list, grid: 24, moved: 0 };
+  if (!list.length || lattice?.length !== 3 || !(tolerance > 0)) return unchanged;
   const lengths = lattice.map((r) => norm3(r));
-  if (!lengths.every((l) => Number.isFinite(l) && l > 0)) return list;
+  if (!lengths.every((l) => Number.isFinite(l) && l > 0)) return unchanged;
   const integral = ({ rotation, translation }) => rotation?.length === 9 && translation?.length === 3
     && rotation.every((v) => nearlyInteger(v, 1e-6)) && translation.every(Number.isFinite);
-  if (!list.every(integral)) return list;
+  if (!list.every(integral)) return unchanged;
   // What depends on the rotation alone, once per rotation (a supercell has
   // hundreds of operations per rotation).
   /** @type {Map<string, RotationParts>} */
@@ -658,23 +684,26 @@ export function idealOperations(operations, lattice, tolerance) {
     if (W.some((v, k) => v !== IDENTITY[k])) continue;
     for (let i = 0; i < 3; i += 1) {
       const q = denominatorWithin(w[i], reach[i], MAX_CELL_DIVISION);
-      if (!q) return list;
+      if (!q) return unchanged;
       divisions = lcm(divisions, q);
     }
   }
-  if (divisions > MAX_CELL_DIVISION) return list;
+  if (divisions > MAX_CELL_DIVISION) return unchanged;
+  const natural = 24 * divisions;
+  /** @type {Idealised} */
+  const asGiven = { operations: list, grid: natural, moved: 0 };
 
   /** @type {Map<RotationParts, {w: number[], info: RotationParts}>} */
   const firstOf = new Map();
   for (const op of ops) if (!firstOf.has(op.info)) firstOf.set(op.info, op);
   const { A, b } = originEquations([...firstOf.values()]);
   const det = Math.round(det3(A));
-  if (!det) return list;
+  if (!det) return asGiven;
   const adjugate = adjugate3(A);
   let extra = 1;
   for (const v of adjugate) extra = lcm(extra, Math.abs(det) / gcd(v, det));
   const grid = 24 * divisions * extra;
-  if (grid > MAX_GRID) return list;
+  if (grid > MAX_GRID) return asGiven;
   const origin = apply3(adjugate, b).map((v) => v / det);
 
   /** @type {({IminusW: number[], rest: number[]} | null)[]} */
@@ -689,21 +718,25 @@ export function idealOperations(operations, lattice, tolerance) {
     const remainder = sub3(w, apply3(IminusW, origin));
     const rest = remainder.map((v) => Math.round(v * grid) / grid);
     const off = sub3(remainder, rest);
-    if (off.some((v) => Math.abs(v) > 0.25 / grid) || cartesian(off) > tolerance) return list;
+    if (off.some((v) => Math.abs(v) > 0.25 / grid) || cartesian(off) > tolerance) return asGiven;
     parts.push({ IminusW, rest });
   }
 
   const kept = [...byRotation.values()].filter((info) => info.type !== null).map((info) => info.IminusW);
-  const shift = idealOrigin(kept, origin, 24 * divisions, lattice, tolerance);
+  const shift = idealOrigin(kept, origin, natural, lattice, tolerance);
   const exact = shift.grid ? lcm(grid, shift.grid) : 0;
-  return list.map((op, n) => {
+  let moved = 0;
+  const ideal = list.map((op, n) => {
     if (!parts[n]) return op;
     const { IminusW, rest } = parts[n];
-    const translation = add3(rest, apply3(IminusW, shift.point));
+    let translation = add3(rest, apply3(IminusW, shift.point));
     // A rational origin makes every translation a grid point: written as the
     // nearest double to it, as an exact operation's is.
-    return { ...op, translation: exact && exact <= MAX_GRID * 64 ? translation.map((v) => Math.round(v * exact) / exact + 0) : translation };
+    if (exact && exact <= MAX_GRID * 64) translation = translation.map((v) => Math.round(v * exact) / exact + 0);
+    moved = Math.max(moved, cartesian(sub3(translation, op.translation).map((v) => v - Math.round(v))));
+    return { ...op, translation };
   });
+  return { operations: ideal, grid: natural, moved };
 }
 
 /**
@@ -969,41 +1002,124 @@ function analyseRotation(W, handedness) {
 // Clipping to the cell [0,1]^3
 // ---------------------------------------------------------------------------
 
-function pointInCell(p) {
-  return p.every((c) => c >= -EPS && c <= 1 + EPS);
+/**
+ * Where the cell's faces are for an element near them, when the operations
+ * came with the symmetry search's tolerance (symmetryElementsInCell's
+ * `tolerance`): an element within it of a face or an edge is on it - drawn
+ * there, on every face and edge it touches, as an exact one is - and a plane
+ * or an axis whose part inside the cell is thinner or shorter than it only
+ * touches the cell and is not drawn. A relaxed structure whose origin is off
+ * the grid (moved on purpose) has elements exact relative to each other, but
+ * where they are is only known to within the noise: decided at float
+ * rounding, a plane through a cell edge came and went with it (a sliver
+ * inside the cell, or none), an axis passing a corner left a stub, and the
+ * exact structure and its relaxed twin showed different elements. Never more
+ * than a quarter of the grid's step across a face, so two grid positions (a d
+ * glide's eighths in a small cell at a large tolerance) are never taken for
+ * one. Without a tolerance (null) all of this is decided at EPS.
+ * @typedef {object} Bounds
+ * @property {number} reach Å: within this of a face is on it, thinner than this only touches
+ * @property {number[]} face per axis, fractional: within this of x_i = 0 or 1 is on that face (at least EPS)
+ * @property {(h: number[]) => number} perAngstrom how much h . x changes per Å across the planes h . x = const
+ * @property {(v: number[]) => number[]} cartesian a fractional vector in Å
+ */
+
+/**
+ * @param {number[][]} lattice rows a, b, c (Å)
+ * @param {number} tolerance Å
+ * @param {number} grid the grid positions are on, per cell edge (idealise)
+ * @returns {Bounds | null} null for a cell that is no cell (flat, or not finite)
+ */
+function cellBounds(lattice, tolerance, grid) {
+  const flat = lattice.flat();
+  const det = det3(flat);
+  if (!(Math.abs(det) > 0) || !Number.isFinite(det) || !(tolerance > 0)) return null;
+  const inverse = inverse3(flat);
+  const perAngstrom = (h) => norm3(apply3(inverse, h));
+  const across = [[1, 0, 0], [0, 1, 0], [0, 0, 1]].map(perAngstrom);
+  const reach = Math.min(tolerance, ...across.map((n) => 1 / (4 * grid * n)));
+  return {
+    reach,
+    face: across.map((n) => Math.max(EPS, reach * n)),
+    perAngstrom,
+    cartesian: (v) => [0, 1, 2].map((k) => v[0] * lattice[0][k] + v[1] * lattice[1][k] + v[2] * lattice[2][k]),
+  };
 }
 
-// Into [0,1] exactly. Everything passed here was accepted with the boundary
-// widened by EPS, so this only tidies float noise at the faces.
-function snap(p) {
-  return p.map((c) => {
-    if (c < EPS) return 0;
-    if (c > 1 - EPS) return 1;
+/** How near a face x_i = 0 or 1 is on it: EPS, or the tolerance's reach. */
+function faceReach(bounds, i) {
+  return bounds ? bounds.face[i] : EPS;
+}
+
+function pointInCell(p, bounds = null) {
+  return p.every((c, i) => c >= -faceReach(bounds, i) && c <= 1 + faceReach(bounds, i));
+}
+
+// Onto a face exactly when on it. Everything passed here was accepted with
+// the boundary widened as much, so without a tolerance this only tidies float
+// noise at the faces.
+function snap(p, bounds = null) {
+  return p.map((c, i) => {
+    if (c < faceReach(bounds, i)) return 0;
+    if (c > 1 - faceReach(bounds, i)) return 1;
     return c;
   });
 }
 
+/**
+ * A line's point with each coordinate the line runs along a face in (u_i =
+ * 0) moved onto that face when it is within the tolerance of it, as `snap`
+ * puts a point there; one already there but for float rounding is left as
+ * it is, as without a tolerance.
+ */
+function lineOnFaces(p, u, bounds) {
+  if (!bounds) return p;
+  return p.map((c, i) => {
+    if (u[i] !== 0) return c;
+    if (Math.abs(c) <= bounds.face[i] && Math.abs(c) > EPS) return 0;
+    if (Math.abs(c - 1) <= bounds.face[i] && Math.abs(c - 1) > EPS) return 1;
+    return c;
+  });
+}
+
+/**
+ * h . x = d moved onto a corner of the cell it passes within the tolerance
+ * of (through an edge: both its corners), as lineOnFaces does for a line.
+ */
+function planeOnCorners(h, d, bounds) {
+  if (!bounds) return d;
+  const k = Math.round(d);
+  const off = Math.abs(d - k);
+  if (off <= EPS * norm3(h) || off > bounds.reach * bounds.perAngstrom(h)) return d;
+  return CORNERS.some((c) => dot3(h, c) === k) ? k : d;
+}
+
 /** The part of the line p + s u inside the cell, or null if it misses or only touches it. */
-function clipLine(p, u) {
-  // The ends are the exact face crossings: widening the faces by EPS there
-  // and snapping afterwards would move one coordinate of an end and not the
-  // others, nudging it off the line. EPS only decides whether a line lying in
-  // a face counts as inside.
+function clipLine(p, u, bounds = null) {
+  // The ends are the exact face crossings: widening the faces there and
+  // snapping afterwards would move one coordinate of an end and not the
+  // others, nudging it off the line. The boundary's reach only decides
+  // whether a line lying along a face counts as inside, and puts it there.
   let lo = -Infinity;
   let hi = Infinity;
+  const q = [...p];
   for (let i = 0; i < 3; i += 1) {
     if (u[i] === 0) {
-      if (p[i] < -EPS || p[i] > 1 + EPS) return null;
+      const near = faceReach(bounds, i);
+      if (p[i] < -near || p[i] > 1 + near) return null;
+      if (bounds) q[i] = p[i] < near ? 0 : (p[i] > 1 - near ? 1 : p[i]);
       continue;
     }
-    const a = -p[i] / u[i];
-    const b = (1 - p[i]) / u[i];
+    const a = -q[i] / u[i];
+    const b = (1 - q[i]) / u[i];
     lo = Math.max(lo, Math.min(a, b));
     hi = Math.min(hi, Math.max(a, b));
   }
-  const reach = Math.max(...u.map(Math.abs));
-  if (!(hi - lo > MIN_SEGMENT / reach)) return null;
-  return [snap(add3(p, scale3(u, lo))), snap(add3(p, scale3(u, hi)))];
+  const widest = Math.max(...u.map(Math.abs));
+  if (!(hi - lo > MIN_SEGMENT / widest)) return null;
+  // Shorter than the tolerance inside the cell: it passes an edge or a corner.
+  if (bounds && !((hi - lo) * norm3(bounds.cartesian(u)) > bounds.reach)) return null;
+  return [snap(add3(q, scale3(u, lo))), snap(add3(q, scale3(u, hi)))];
 }
 
 const CORNERS = [
@@ -1016,22 +1132,25 @@ const EDGES = [
 ];
 
 /** The polygon where the plane h . x = d cuts the cell, ordered around itself, or null. */
-function clipPlane(h, d) {
+function clipPlane(h, d, bounds = null) {
   /** @type {number[][]} */
   const points = [];
   const push = (p) => {
     if (!points.some((q) => Math.abs(q[0] - p[0]) < EPS && Math.abs(q[1] - p[1]) < EPS
       && Math.abs(q[2] - p[2]) < EPS)) points.push(snap(p));
   };
+  // A corner within EPS of the plane is on it, or within the tolerance's
+  // reach, in the same (fractional, normalised) measure.
   const scale = norm3(h);
+  const near = bounds ? Math.max(EPS, (bounds.reach * bounds.perAngstrom(h)) / scale) : EPS;
   for (const [ia, ib] of EDGES) {
     const a = CORNERS[ia];
     const b = CORNERS[ib];
     const fa = (dot3(h, a) - d) / scale;
     const fb = (dot3(h, b) - d) / scale;
-    if (Math.abs(fa) < EPS) push(a);
-    if (Math.abs(fb) < EPS) push(b);
-    if ((fa < -EPS && fb > EPS) || (fa > EPS && fb < -EPS)) {
+    if (Math.abs(fa) < near) push(a);
+    if (Math.abs(fb) < near) push(b);
+    if ((fa < -near && fb > near) || (fa > near && fb < -near)) {
       push(add3(a, scale3(sub3(b, a), fa / (fa - fb))));
     }
   }
@@ -1054,7 +1173,21 @@ function clipPlane(h, d) {
   for (let i = 1; i + 1 < points.length; i += 1) {
     area += norm3(cross3(sub3(points[i], points[0]), sub3(points[i + 1], points[0]))) / 2;
   }
-  return area > MIN_AREA ? points : null;
+  if (!(area > MIN_AREA)) return null;
+  // Thinner than the tolerance: it passes an edge or a corner.
+  return !bounds || polygonWidth(points.map(bounds.cartesian)) > bounds.reach ? points : null;
+}
+
+/** The least width of a convex polygon (in order): over its sides, the farthest vertex from that side's line. */
+function polygonWidth(points) {
+  let width = Infinity;
+  points.forEach((p, i) => {
+    const side = sub3(points[(i + 1) % points.length], p);
+    const length = norm3(side);
+    if (length < 1e-12) return;
+    width = Math.min(width, Math.max(...points.map((q) => norm3(cross3(side, sub3(q, p))) / length)));
+  });
+  return Number.isFinite(width) ? width : 0;
 }
 
 // ---------------------------------------------------------------------------
@@ -1822,7 +1955,10 @@ function lineAnchor(direction, point) {
  *   are made exact first (idealOperations), so a relaxed or rounded
  *   structure gets the elements of the ideal one - every copy on a cell
  *   face on both faces, no position read as 1 instead of 0, no sliver of a
- *   plane along an edge. Without it the operations are taken as they are.
+ *   plane along an edge. Where its origin is off the grid (moved on
+ *   purpose), what is on a face or an edge and what only touches the cell
+ *   is decided with the tolerance too (Bounds). Without it the operations
+ *   are taken as they are, and all of that decided to float rounding.
  * @returns {SymmetryElement[]}
  */
 export function symmetryElementsInCell(operations, {
@@ -1830,7 +1966,10 @@ export function symmetryElementsInCell(operations, {
   tolerance = null,
 } = {}) {
   const kept = lattice && !filtered ? isometryOperations(operations, lattice) : operations;
-  const usable = lattice && tolerance ? idealOperations(kept, lattice, tolerance) : kept;
+  const ideal = lattice && tolerance ? idealise(kept, lattice, tolerance) : null;
+  const usable = ideal ? ideal.operations : kept;
+  // Near a face, or thin inside the cell: decided with the tolerance (Bounds).
+  const bounds = ideal ? cellBounds(lattice, tolerance, ideal.grid) : null;
   const centrings = centringVectors(usable);
   /** @type {Map<string, any>} */
   const byRotation = new Map();
@@ -1863,23 +2002,23 @@ export function symmetryElementsInCell(operations, {
     // equation with x running over the cell, so they are tight rather than a
     // guessed box (see analyseRotation for each kind).
     for (const w0 of translations) {
-      for (const t of translationsReachingCell(info, w0)) {
+      for (const t of translationsReachingCell(info, w0, bounds)) {
         const w = add3(w0, t);
         const intrinsic = scale3(apply3(info.S, w), 1 / info.order);
         const located = sub3(w, intrinsic);
         if (info.kind === 'point') {
-          collectPoint(found, info, apply3(info.inverse, located));
+          collectPoint(found, info, apply3(info.inverse, located), bounds);
         } else if (info.kind === 'line') {
-          collectLine(found, info, located, intrinsic, centrings, periods);
+          collectLine(found, info, located, intrinsic, centrings, periods, bounds);
         } else {
-          collectPlane(found, info, located, intrinsic, letters);
+          collectPlane(found, info, located, intrinsic, letters, bounds);
         }
       }
     }
   }
 
   mergeCentresIntoBar3(found);
-  const elements = [...found.values()].map(finishElement);
+  const elements = [...found.values()].map((raw) => finishElement(raw, bounds));
   elements.sort(compareElements);
   return elements;
 }
@@ -1895,12 +2034,14 @@ export function symmetryElementsInCell(operations, {
  *   plane  only h . t moves the plane: t = m e with h . e = 1, and
  *          h . x = (h . w0 + m) / 2 bounds m.
  */
-function translationsReachingCell(info, w0) {
+function translationsReachingCell(info, w0, bounds) {
+  // Elements within the tolerance outside a face are on it (Bounds).
+  const widen = bounds?.face ?? null;
   /** @type {number[][]} */
   const out = [];
   if (info.kind === 'point') {
     const ranges = [0, 1, 2].map((i) => {
-      const [lo, hi] = cubeRange(row(info.IminusW, i));
+      const [lo, hi] = cubeRange(row(info.IminusW, i), widen);
       return integersIn(lo - w0[i], hi - w0[i]);
     });
     for (const a of ranges[0]) for (const b of ranges[1]) for (const c of ranges[2]) out.push([a, b, c]);
@@ -1910,7 +2051,7 @@ function translationsReachingCell(info, w0) {
     const u = info.direction;
     for (let r = 0; r < Math.abs(u[info.i0]); r += 1) {
       const ranges = info.free.map((j, n) => {
-        const [lo, hi] = cubeRange(info.tRows[n]);
+        const [lo, hi] = cubeRange(info.tRows[n], widen);
         const offset = -w0[j] + (w0[info.i0] + r) * u[j] / u[info.i0];
         return integersIn(lo + offset, hi + offset);
       });
@@ -1926,7 +2067,7 @@ function translationsReachingCell(info, w0) {
     }
     return out;
   }
-  const [lo, hi] = cubeRange(info.h);
+  const [lo, hi] = cubeRange(info.h, widen);
   const hw = dot3(info.h, w0);
   for (const m of integersIn(2 * lo - hw, 2 * hi - hw)) out.push(scale3(info.step, m));
   return out;
@@ -2016,16 +2157,16 @@ function rememberGrazingBar3(found, info, point, pointKey) {
   else entry.ops.add(operationToXyz(info.W, apply3(info.IminusW, point)));
 }
 
-function collectPoint(found, info, rawPoint) {
-  if (!pointInCell(rawPoint)) return;
-  const point = snap(rawPoint);
+function collectPoint(found, info, rawPoint, bounds) {
+  if (!pointInCell(rawPoint, bounds)) return;
+  const point = snap(rawPoint, bounds);
   const isInversion = info.type === -1;
   // A rotoinversion is its point AND its axis. One whose axis only grazes the
   // cell at that point (a -3 at a corner along a diagonal that leaves at once)
   // belongs to the neighbouring cell's picture, and drawing it would stack
   // four -3 symbols on every corner of a cubic cell.
   const pointKey = point.map(keyNum).join(',');
-  if (!isInversion && !clipLine(point, info.direction)) {
+  if (!isInversion && !clipLine(point, info.direction, bounds)) {
     // Its -1 is still there and still in the cell, and it is still this -3's
     // centre: mergeCentresIntoBar3 needs to know, or the cell would show a
     // stray "-1" that a shifted origin (moving the point inside) does not.
@@ -2064,11 +2205,14 @@ function collectPoint(found, info, rawPoint) {
   });
 }
 
-function collectLine(found, info, located, intrinsic, centrings, periods) {
+function collectLine(found, info, given, intrinsic, centrings, periods, bounds) {
   const u = info.direction;
   const [i, j] = [info.lineRows.i, info.lineRows.j];
-  const raw = apply3(info.inverse, [located[i], located[j], 0]);
-  const segment = clipLine(raw, u);
+  const off = apply3(info.inverse, [given[i], given[j], 0]);
+  // Along a face within the tolerance: on it, and the operation with it.
+  const raw = lineOnFaces(off, u, bounds);
+  const located = raw.some((c, k) => c !== off[k]) ? apply3(info.IminusW, raw) : given;
+  const segment = clipLine(raw, u, bounds);
   if (!segment) return;
 
   const anchor = lineAnchor(u, raw);
@@ -2134,10 +2278,14 @@ function lineClassAnchor(u, anchor, i0) {
  * screen, or the conventional cell), and the conventional letter as well.
  * @param {{own: LetterContext, frame: any, shown: any, symbol?: LetterContext | null}} letters
  */
-function collectPlane(found, info, located, intrinsic, letters) {
+function collectPlane(found, info, given, intrinsic, letters, bounds) {
   const h = info.h;
-  const d = located[info.planeRow] * info.planeScale;
-  const polygon = clipPlane(h, d);
+  const off = given[info.planeRow] * info.planeScale;
+  // Through a corner or an edge within the tolerance: through it, and the
+  // operation with it (step e, h . e = 1, moves h . x by its multiple).
+  const d = planeOnCorners(h, off, bounds);
+  const located = d === off ? given : add3(given, scale3(apply3(info.IminusW, info.step), d - off));
+  const polygon = clipPlane(h, d, bounds);
   if (!polygon) return;
   const id = `P|${h.join(',')}|${keyNum(d)}`;
   const existing = found.get(id);
@@ -2233,7 +2381,7 @@ function shortestGlide(v, h, frame, withCentrings) {
   return best;
 }
 
-function finishElement(raw) {
+function finishElement(raw, bounds) {
   /** @type {SymmetryElement} */
   const element = {
     id: raw.id,
@@ -2281,7 +2429,7 @@ function finishElement(raw) {
     element.locus = formatPoint(raw.point);
     element.text = `${element.label} ∥ ${formatDirection(raw.direction)} at ${element.locus}`;
     // Its axis through the cell, for drawing the stub the symbol sits on.
-    element.segment = clipLine(raw.point, raw.direction);
+    element.segment = clipLine(raw.point, raw.direction, bounds);
   }
   return element;
 }
