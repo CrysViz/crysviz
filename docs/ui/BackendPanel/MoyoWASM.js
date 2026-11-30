@@ -1139,8 +1139,9 @@ function partElementLine(element) {
 }
 
 /**
- * "Show": The symbol | Everything, the symbol's parts as tiles (a click shows
- * everything along that part's direction), and a line on what is drawn.
+ * What to draw (The symbol | Everything | Checked), the symbol's parts as
+ * tiles (a click shows everything along that part's direction), and a line on
+ * what is drawn.
  */
 function symbolViewHtml(model, on, ticked) {
   // `ticked`: the checked entries (classes); Checked draws them, and the
@@ -1228,8 +1229,8 @@ function symbolViewHtml(model, on, ticked) {
       : 'Nothing is checked, so nothing is drawn: tick single elements below, or pick another view.';
   }
   return `<div class="sym-el-view">
-      <div class="sym-el-view-bar"><span class="sym-el-view-label">Show</span>${seg}</div>
-      ${parts.length ? `<div class="sym-el-symbol" role="group" aria-label="The full symbol, part by part">
+      <div class="sym-el-view-bar">${seg}</div>
+      ${parts.length ? `<div class="sym-el-hm" role="group" aria-label="The full symbol, part by part">
         <span class="sym-el-lattice" title="${escapeHtml(lattices[letter] ?? 'lattice')}">${escapeHtml(letter)}</span>${tiles}
       </div>` : ''}
       ${note ? `<p class="sym-asu-note sym-el-view-note">${note}</p>` : ''}

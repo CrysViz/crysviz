@@ -191,24 +191,18 @@
 
 /* Asymmetric unit ------------------------------------------------------- */
 
-/* Active state for a card's toggle button (the asymmetric-unit wedge). */
-.sym-card .calcButton.sym-btn-active {
-  background: linear-gradient(
-    135deg,
-    rgb(var(--blue-accent-rgb) / 0.75),
-    rgb(var(--blue-accent-rgb))
-  );
-  color: var(--fg-1);
-  box-shadow: 0 0 0 1px rgb(var(--blue-accent-rgb) / 0.45);
-}
-
-/* The Wyckoff button while the editor is on (MoyoWASM.js
-   syncWyckoffButton): the locked look of the Structure window's segmented
-   control (structureInfoPanel.css .wyckoff-locked), also under :hover. */
+/* A card's button while what it switches is on (Hide Asymmetric Unit, Hide
+   Symmetry Elements, Disable Wyckoff Editor - MoyoWASM.js): the theme's
+   accent, as a pressed segment (.sym-el-seg-btn[aria-pressed]) wears it, so it
+   follows every palette and mode. The Wyckoff editor switches the body to
+   .theme-symmetry, whose accent each palette defines, and every one of these
+   buttons follows it there. Also under :hover. */
+.sym-card .calcButton.sym-btn-active,
 .sym-card .calcButton.sym-wyckoff-on {
-  background: linear-gradient(135deg, var(--locked-grad-1), var(--locked-grad-2));
-  color: var(--locked-btn-fg);
-  box-shadow: 0 0 0 1px rgb(var(--blue-accent-rgb) / 0.45);
+  background: var(--accent-color);
+  border-color: var(--accent-fg);
+  color: var(--fg-1);
+  box-shadow: 0 0 0 1px var(--accent-fg);
 }
 
 .sym-asu-block {
@@ -494,9 +488,10 @@
   cursor: pointer;
 }
 
-/* "Show": The symbol | Everything, then the full symbol part by part. Each
-   part is a tile naming the elements it draws; a click draws everything along
-   its direction (pressed), the lattice letter in front of them is no button. */
+/* What to draw: The symbol | Everything | Checked, then the full symbol part
+   by part. Each part is a tile naming the elements it draws; a click draws
+   everything along its direction (pressed), the lattice letter in front of
+   them is no button. */
 .sym-el-view {
   display: flex;
   flex-direction: column;
@@ -505,20 +500,22 @@
   margin: 0 0 var(--sp-2);
 }
 
+/* What to draw (The symbol | Everything | Checked), centred like the symbol
+   under it; the segment's own label names it for screen readers. */
 .sym-el-view-bar {
   display: flex;
+  justify-content: center;
   align-items: center;
   gap: var(--sp-2);
   font-size: var(--fs-sm);
 }
 
-.sym-el-view-label {
-  color: var(--fg-50);
-}
-
-.sym-el-symbol {
+/* The full symbol part by part: the lattice letter and the tiles, centred
+   on their line (wrapped lines too). */
+.sym-el-hm {
   display: flex;
   flex-wrap: wrap;
+  justify-content: center;
   align-items: stretch;
   gap: var(--sp-1);
 }

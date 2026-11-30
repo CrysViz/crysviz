@@ -102,8 +102,6 @@
   /* Wyckoff-locked active tab fill — carries the base near-white --info-tint
      as bold text, so the gradient goes DEEP; the old #6e5f92/#8e7fb0 pair
      topped out around 3:1 under it. */
-  --locked-grad-1: #574a7c;
-  --locked-grad-2: #746595;
   /* Wyckoff/symmetry rings and borders follow the palette's own periwinkle
      instead of the base sky-blue — see the note in fluorite/light.css. */
   --blue-accent-rgb: 157 180 224;
