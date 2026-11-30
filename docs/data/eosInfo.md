@@ -48,11 +48,13 @@ fit); switching it refits the data on show.
 into a new row in the Files window: a trajectory of the fitted structures in volume order (frame k is
 plotted point k), each with its energy and stress, carrying the fit itself: the equation of state,
 the points, both fits with their errors (K₀′ marked fixed for 2nd-order Birch–Murnaghan), and what
-each point was. It asks for a name first. **Download ▸ CrysViz** in the Files window saves the row
-as a .crysviz session with the fit in it (under the key `eos`, in plain JSON).
+each point was, and the reference data shown with it (the P V err points, the "divide by" value,
+the file name and their fit). It asks for a name first. **Download ▸ CrysViz** in the Files window
+saves the row as a .crysviz session with all of that in it (under the key `eos`, in plain JSON).
 
 Opening such a session restores the trajectory and shows its fit in this window straight away, as
-saved; picking another equation of state refits its points. **Show saved EOS** (under From loaded
+saved, with its reference data (the line under Reference data names them); picking another
+equation of state refits its points. **Show saved EOS** (under From loaded
 structures) brings the saved fit back whenever an EOS trajectory is the selected row. Older CrysViz
 versions open the same file as a plain trajectory. A fit of a data file has no structures, so it
 cannot become a trajectory.

@@ -416,6 +416,18 @@
       }
     },
     {
+      "name": "build_eos_trajectory",
+      "tier": "write",
+      "description": "The EOS Fitting window's fit as a new, selected trajectory row, as its Create EOS trajectory button makes it: the fitted structures in volume order (frame k is fitted point k), each with its energy and stress, carrying the fit (equation of state, points, E-V and P-V parameters with errors) and the reference data shown with it, if any. Needs a fit of structures: run_eos's, or the window's fit of loaded structures; a data file's fit has no structures (NO_EOS_FIT). Then export_structure format crysviz saves the row with its fit, and loading that file shows the fit again. Returns the row as select_structure does, plus eos: the fit as run_eos reports it (form, eos, energyVolume, pressureVolume), points, and reference (its point count, or null).",
+      "args": {
+        "type": "object",
+        "properties": {
+          "name": { "type": "string", "minLength": 1, "maxLength": 120, "description": "Row name; default eos_<form>_<source>." }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
       "name": "set_view",
       "tier": "write",
       "description": "Set the camera in one call, in this order: direction (look along a lattice vector a, b, c, a Cartesian axis x, y, z or a lattice direction [u, v, w]), up (which way is up on screen), zoom, then rotate (orbit about a world axis) and recenter (bring the structure to the middle, rotation and zoom kept). Give only what should change: up or zoom alone keep the current direction. For a tilted view give a direction such as [1, 0.2, 0.1]. With cartesian: true, arrays are Cartesian, so get_state's camera direction and up restore a view. Returns the camera as get_state reports it.",
@@ -797,11 +809,11 @@
       "name": "export_structure",
       "wire": "Wire form: the browser writes the text and uploads it to a managed output URL the Python host adds. The MCP tool adds filename (export folder); Viewer.export_structure takes a path.",
       "tier": "file",
-      "description": "Write a structure file. cif and poscar write one frame as the Save window does (cif keeps partial occupancy; poscar groups atoms by element, so the result gives order: file atom k is CrysViz atom order[k], or sameOrder when identical). extxyz writes frames (all of the row by default) with Lattice, species, Cartesian positions (Å), energy and MD step, for ASE, pymatgen or OVITO scripts (e.g. a mean-squared displacement after run_md). structure and frame pick a row and frame other than the one on show, without selecting it.",
+      "description": "Write a structure file. cif and poscar write one frame as the Save window does (cif keeps partial occupancy; poscar groups atoms by element, so the result gives order: file atom k is CrysViz atom order[k], or sameOrder when identical). extxyz writes frames (all of the row by default) with Lattice, species, Cartesian positions (Å), energy and MD step, for ASE, pymatgen or OVITO scripts (e.g. a mean-squared displacement after run_md). crysviz writes a CrysViz session of the row on show, as Download ▸ CrysViz does: every frame with energy and stress, the look, and for a build_eos_trajectory row its EOS fit (the result's eos says so); it reopens with load. structure and frame pick a row and frame other than the one on show, without selecting it (not for crysviz).",
       "args": {
         "type": "object",
         "properties": {
-          "format": { "type": "string", "enum": ["cif", "poscar", "extxyz"] },
+          "format": { "type": "string", "enum": ["cif", "poscar", "extxyz", "crysviz"] },
           "frames": {
             "description": "extxyz: \"all\" (default) or frame indices.",
             "anyOf": [

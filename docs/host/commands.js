@@ -19,6 +19,7 @@ import { clickControl, getControl, listWindows, readWindow, searchControls, setC
 import { apply, exportStructure, find, getBonding, resolveTargets, savedUserSelections, selectionOrigin, userPick, userSelection } from './query.js';
 import * as tools from './structureTools.js';
 import { EOS_FORMS, DEFAULT_EOS_FORM, eosForm } from '../eos/eosMath.js';
+import { eosRecordToFit } from '../eos/eosRecord.js';
 
 export const PIPELINE_IDS = new Set(['depthpeel', 'wboit', 'forward', 'raytrace', 'pathtrace', 'split-atoms', 'sorted-atoms']);
 
@@ -293,7 +294,7 @@ export const ERROR_KINDS = Object.freeze({
   NO_ACTIVE_STRUCTURE: 'outcome', NO_LATTICE: 'outcome', DISORDERED: 'outcome', NO_PHONONS: 'outcome',
   NO_EIGENVECTORS: 'outcome', NO_FIELD: 'outcome', TOO_LARGE: 'outcome', LOAD_CANCELLED: 'outcome',
   NO_MODE: 'outcome', PNG_CAPTURE_IN_PROGRESS: 'outcome', POTENTIAL_TOO_MANY_ATOMS: 'outcome', POTENTIAL_UNAVAILABLE: 'outcome',
-  SYMMETRY_UNAVAILABLE: 'outcome', NOTHING_TO_REVERT: 'outcome',
+  SYMMETRY_UNAVAILABLE: 'outcome', NOTHING_TO_REVERT: 'outcome', NO_EOS_FIT: 'outcome',
   // errors: a wrong call
   INVALID_ARGS: 'error', INVALID_ELEMENT: 'error', INVALID_REQUEST: 'error', UNKNOWN_COMMAND: 'error',
   NOT_A_CONTROL: 'error', NOT_SETTABLE: 'error', CONTROL_NOT_FOUND: 'error', SELECTION_NOT_FOUND: 'error',
@@ -1147,6 +1148,25 @@ export const COMMAND_HANDLERS = Object.freeze({
   build_phonon_frames(args) {
     requireOptionalArgs(args, 'build_phonon_frames');
     return tools.buildPhononFrames(args);
+  },
+
+  async build_eos_trajectory(args) {
+    requireOptionalArgs(args, 'build_eos_trajectory');
+    const name = args?.name;
+    if (name !== undefined && !(typeof name === 'string' && name.trim() && name.length <= 120)) {
+      throw commandError('INVALID_ARGS', 'build_eos_trajectory.name must be a non-empty string of up to 120 characters');
+    }
+    assertNoJob();
+    const panel = await import('../ui/EOSPanel.js');
+    const why = panel.eosTrajectoryUnavailable();
+    if (why) throw commandError('NO_EOS_FIT', why);
+    const container = await panel.createEOSTrajectory(name);
+    const n = container.frameCount ?? container.structures.length;
+    const fit = eosRecordToFit(container.eos, n);
+    return {
+      ...rowEnvelope(container),
+      eos: { ...eosFitSummary(fit), points: n, reference: fit.reference ? fit.reference.points.volumes.length : null },
+    };
   },
 
   // ---- view and display ----------------------------------------------------------------

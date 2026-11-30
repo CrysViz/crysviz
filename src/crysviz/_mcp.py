@@ -31,7 +31,7 @@ from ._viewer import BrowserCommandError, CommandRefused, Viewer, ViewerError, c
 
 # Commands that move files are wrapped by hand (below); the rest map 1:1.
 _FILE_COMMANDS = {"load", "save_image", "export_structure"}
-_EXPORT_EXTENSIONS = {"cif": ".cif", "poscar": ".vasp", "extxyz": ".extxyz"}
+_EXPORT_EXTENSIONS = {"cif": ".cif", "poscar": ".vasp", "extxyz": ".extxyz", "crysviz": ".crysviz"}
 # Largest side of an image returned to the model; a saved-only image may be up to the app's 16384.
 MAX_IMAGE_SIDE = 2048
 MAX_SAVED_SIDE = 16384
@@ -130,8 +130,8 @@ def export_structure_schema(spec: dict[str, Any]) -> dict[str, Any]:
     """The registry's export_structure arguments plus where the file goes (filename)."""
     args = next(c for c in spec["commands"] if c["name"] == "export_structure")["args"]
     return {**args, "properties": {**args["properties"], "filename": {
-        "type": "string", "description": "File name in the export folder; default structure.cif, structure.vasp "
-                                         "or structure.extxyz."}}}
+        "type": "string", "description": "File name in the export folder; default structure.cif, structure.vasp, "
+                                         "structure.extxyz or structure.crysviz."}}}
 
 
 # Renderers that paint their own backdrop, so a transparent background is not possible (yet).
@@ -367,7 +367,7 @@ class CrysVizTools:
     def _export_structure(self, args: dict[str, Any]) -> dict[str, Any]:
         format_name = args.get("format")
         if format_name not in _EXPORT_EXTENSIONS:
-            raise ToolError("format must be cif, poscar or extxyz")
+            raise ToolError("format must be cif, poscar, extxyz or crysviz")
         target = self._export_target(args.get("filename", "structure"), _EXPORT_EXTENSIONS[format_name]).resolve()
         self.export_dir.mkdir(parents=True, exist_ok=True)
         result = self.viewer().export_structure(target, format=format_name, frames=args.get("frames"),

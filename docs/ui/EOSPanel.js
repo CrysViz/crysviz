@@ -44,6 +44,7 @@ const state = {
   referenceRawParsed: null, // {volumes, pressures, errors} verbatim from reference file
   referenceRaw: null, // referenceRawParsed with volumes divided by referenceVolumeDivisor
   referenceVolumeDivisor: 1,
+  referenceName: '', // the reference file's name (or the one an EOS trajectory saved)
   volumes: null, energies: null, pressures: null, // SI, sorted by volume
   pvResult: null,
   evResult: null,
@@ -263,6 +264,17 @@ function canCreateTrajectory() {
   const points = state.framePoints;
   return !!(points?.length && state.volumes?.length === points.length && (state.pvResult || state.evResult)
     && points.every((p) => structureShip.container.includes(p.container)));
+}
+
+/** Why the shown fit cannot become an EOS trajectory, in words, or null
+ *  when it can (the host's build_eos_trajectory asks this first). */
+export function eosTrajectoryUnavailable() {
+  if (canCreateTrajectory()) return null;
+  if (!state.pvResult && !state.evResult) {
+    return 'The EOS Fitting window shows no fit: run run_eos, or fit loaded structures in the window first';
+  }
+  if (!state.framePoints?.length) return 'The EOS fit shown is of a data file, which has no structures to make frames of';
+  return 'A fitted structure is no longer loaded: fit again first';
 }
 
 function updateTrajectoryButton(container) {
@@ -927,6 +939,13 @@ export async function createEOSTrajectory(name) {
     volumes: state.volumes, energies: state.energies, pressures: state.pressures,
     evResult: state.evResult, pvResult: state.pvResult,
     names: state.frameLabels, source: state.sourceLabel,
+    // The reference data shown with the fit (as read, before the divisor).
+    reference: state.referenceRawParsed?.volumes?.length ? {
+      name: state.referenceName,
+      points: state.referenceRawParsed,
+      volumeDivisor: state.referenceVolumeDivisor,
+      fit: state.referenceFit,
+    } : null,
   };
   const frames = [];
   for (const p of points) {
@@ -946,13 +965,14 @@ function promptCreateTrajectory(body) {
   if (!canCreateTrajectory()) return;
   const n = state.volumes.length;
   const label = eosForm((state.evResult ?? state.pvResult).form).label;
+  const withRef = state.referenceRawParsed?.volumes?.length ? ' and the reference data' : '';
   openNamePopup({
-    prompt: `Name of the EOS trajectory (${n} frames, the fitted structures in volume order, with the ${label} fit; Download ▸ CrysViz saves both):`,
+    prompt: `Name of the EOS trajectory (${n} frames, the fitted structures in volume order, with the ${label} fit${withRef}; Download ▸ CrysViz saves it all):`,
     defaultName: defaultTrajectoryName(),
     confirmLabel: 'Create',
   }, (name) => {
     createEOSTrajectory(name).then((container) => {
-      setStatus(builtBody() ?? body, `Created ${container.fileName}: ${n} frames with the ${label} fit. `
+      setStatus(builtBody() ?? body, `Created ${container.fileName}: ${n} frames with the ${label} fit${withRef}. `
         + 'Download ▸ CrysViz in the Files window saves it as a .crysviz session.');
     }).catch((error) => {
       setStatus(builtBody() ?? body, `Error: ${error.message}`);
@@ -990,8 +1010,25 @@ export async function showStoredEOS(container) {
   state.sourceLabel = fit.source;
   setFramePoints(fit.volumes.map((_, step) => ({ container, step })),
     fit.names ?? fit.volumes.map((_, k) => `frame ${k + 1}`));
+  // The reference data saved with it replace the window's; without any,
+  // the window's own reference (if any) stays, refitted in this form.
+  const ref = fit.reference;
+  if (ref) {
+    state.referenceRawParsed = { ...ref.points, hasHeaders: true };
+    state.referenceName = ref.name;
+    state.referenceVolumeDivisor = ref.volumeDivisor;
+    rescaleReference();
+    state.referenceFit = ref.fit;
+    const divisorInput = /** @type {HTMLInputElement|null} */ (body.querySelector('#eosRefVolumeDivisor'));
+    if (divisorInput) divisorInput.value = String(ref.volumeDivisor);
+    updateReferenceInfo(body);
+  }
+  if (state.referenceRawParsed && state.referenceFit?.form !== fit.form) {
+    refitReference(body, { quiet: true }).catch((error) => console.error(error));
+  }
   setDataInfo(body, `${container.fileName}: the EOS saved with this trajectory (${fit.volumes.length} points`
-    + `${fit.source ? `; ${fit.source}` : ''}). Click a plot point to view its structure.`);
+    + `${fit.source ? `; ${fit.source}` : ''}${ref ? `; reference ${ref.name || 'data'}, ${ref.points.volumes.length} points` : ''}). `
+    + 'Click a plot point to view its structure.');
   ensurePlotsWindowOpen();
   updateResultsUI(body);
   setPlotVisible('ev-plot', !!fit.evResult);
@@ -1039,17 +1076,29 @@ async function refitReference(container, { quiet = false } = {}) {
   }
 }
 
+/** The Reference section's line: which reference is loaded, or none. */
+function updateReferenceInfo(container) {
+  const el = container?.querySelector('.eos-ref-info');
+  if (!el) return;
+  const raw = state.referenceRawParsed;
+  el.textContent = raw?.volumes?.length
+    ? `Reference: ${state.referenceName || 'loaded data'} (${raw.volumes.length} point${raw.volumes.length === 1 ? '' : 's'})`
+    : '';
+}
+
 async function handleReferenceFile(container, file) {
   setStatus(container, 'Reading reference file…');
   const text = await file.text();
   const lines = text.trim().split('\n').filter((l) => l.trim() !== '');
   try {
     state.referenceRawParsed = parseReferenceData(lines);
+    state.referenceName = file.name;
   } catch (error) {
     setStatus(container, `Error loading reference: ${error.message}`);
     console.error(error);
     return;
   }
+  updateReferenceInfo(container);
   await refitReference(container);
 }
 
@@ -1058,10 +1107,12 @@ async function resetReference(container) {
   state.referenceRaw = null;
   state.referenceFit = null;
   state.referenceVolumeDivisor = 1;
+  state.referenceName = '';
   const divisorInput = container.querySelector('#eosRefVolumeDivisor');
   if (divisorInput) divisorInput.value = '1';
   const refFileInput = container.querySelector('#eosRefFileInput');
   if (refFileInput) refFileInput.value = '';
+  updateReferenceInfo(container);
   await redraw('pv-plot');
   setStatus(container, 'Reference data cleared.');
 }
@@ -1196,6 +1247,7 @@ export function addEOSPanel(target = 'cvPanelBody-eos') {
       <div class="eos-collapsible-body">
         <div class="eos-drop-zone eos-drop-zone-ref" id="eosRefDropZone">Drop reference file (P V error), or click to select</div>
         <input type="file" id="eosRefFileInput" accept=".txt,.dat,.csv" hidden>
+        <div class="eos-ref-info"></div>
         <div class="eos-ref-divisor-row">
           <label for="eosRefVolumeDivisor">Divide reference volume by</label>
           <input type="number" id="eosRefVolumeDivisor" value="1" min="0.0001" step="any">
@@ -1348,6 +1400,7 @@ export function addEOSPanel(target = 'cvPanelBody-eos') {
 
   const refDivisorInput = container.querySelector('#eosRefVolumeDivisor');
   refDivisorInput.value = String(state.referenceVolumeDivisor);
+  updateReferenceInfo(container);
   let refDivisorDebounce = 0;
   // 'input' (not just 'change') so the scatter moves while typing/spinning,
   // not only after blur/Enter; the (slower) re-fit is debounced.

@@ -463,6 +463,16 @@ async def w7_eos(s: Session):
     fit = eos["fit"]["energyVolume"]
     check(60 < fit["B0GPa"] < 300, f"B0 {fit['B0GPa']}")
     check(40 < fit["V0"] < 52, f"V0 {fit['V0']}")
+    # The scan with its fit as one row, saved as a .crysviz session and loaded back.
+    row = await s.call("build_eos_trajectory", {"name": "w7_eos_cu"})
+    check(row["name"] == "w7_eos_cu" and row["frames"] == 7 and row["eos"]["points"] == 7
+          and abs(row["eos"]["energyVolume"]["V0"] - fit["V0"]) < 1e-6, f"build_eos_trajectory: {row}")
+    saved = await s.call("export_structure", {"format": "crysviz", "filename": "w7_eos_cu"})
+    session = json.loads(Path(saved["path"]).read_text())
+    check(saved["eos"]["points"] == 7 and len(session["frames"]) == 7 and session["eos"]["form"] == "bm3",
+          f"export_structure crysviz: {saved}")
+    await s.call("load", {"path": saved["path"]})
+    check((await s.state(["structures"]))["structure"]["frames"] == 7, "the saved EOS trajectory did not load back")
     # A single-point energy in one call: run_energy waits for itself with waitS; potential picks NEP.
     energy = await s.call("run_energy", {"waitS": 25, "potential": "nep"})
     check(energy["status"] == "done" and energy["result"]["energy"] < 0 and "fmax" in energy["result"]

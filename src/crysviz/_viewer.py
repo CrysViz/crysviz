@@ -1037,15 +1037,17 @@ class Viewer:
     def export_structure(self, path: str | os.PathLike[str], *, format: str, frames: str | Sequence[int] | None = None,
                          structure: str | None = None, frame: int | None = None) -> dict[str, Any]:
         """Write a structure file at ``path``: ``"cif"`` or ``"poscar"`` (one frame, as the Save
-        window does) or ``"extxyz"`` (``frames``: ``"all"``, the default, or frame indices).
-        ``structure`` and ``frame`` pick a row and frame other than the one on show.
+        window does), ``"extxyz"`` (``frames``: ``"all"``, the default, or frame indices) or
+        ``"crysviz"`` (a CrysViz session of the row on show, every frame, with the EOS fit of a
+        ``build_eos_trajectory`` row; reopen it with ``load``).
+        ``structure`` and ``frame`` pick a row and frame other than the one on show (not for crysviz).
 
         Returns the browser's result: ``atomCount`` (atoms in the file), ``frames``,
         ``sameOrder`` and, when a POSCAR reorders atoms, ``order`` (file atom ``k`` is CrysViz
         atom ``order[k]``), plus ``warning`` when POSCAR drops partial occupancy.
         """
-        if format not in {"cif", "poscar", "extxyz"}:
-            raise ValueError("format must be cif, poscar or extxyz")
+        if format not in {"cif", "poscar", "extxyz", "crysviz"}:
+            raise ValueError("format must be cif, poscar, extxyz or crysviz")
         args: dict[str, object] = {"format": format}
         if frames is not None:
             if frames != "all" and (isinstance(frames, (str, bytes)) or not isinstance(frames, Sequence)):

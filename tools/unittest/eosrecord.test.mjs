@@ -71,3 +71,38 @@ test('sanitizeEOSRecord keeps a copy of a usable record, drops the rest', () => 
   assert.notEqual(kept, good);
   assert.equal(sanitizeEOSRecord(good, 4), null);
 });
+
+const reference = {
+  name: 'exp.dat',
+  points: { pressures: [10.5, 5.2, 0.1], volumes: [76, 80, 84], errors: [0.1, 0.2, NaN] },
+  volumeDivisor: 2,
+  fit: { params: [41.9, 98, 4.4], errors: [0.1, 2, 0.3], fitStats: { rms: 0.05, maxRes: 0.08, nPoints: 3 }, failed: 'no-errors', form: 'vinet', fixed: [false, false, false] },
+};
+
+test('the reference data ride along: points as read, the divisor, the file name and its own fit', () => {
+  const r = JSON.parse(JSON.stringify(eosRecordFromFit({ ...fit, reference })));
+  assert.deepEqual(r.reference.points, { pressures: [10.5, 5.2, 0.1], volumes: [76, 80, 84], errors: [0.1, 0.2, null] });
+  assert.equal(r.reference.volumeDivisor, 2);
+  assert.equal(r.reference.name, 'exp.dat');
+  assert.equal(r.reference.form, 'vinet');
+  assert.equal(r.reference.fit.K0, 98);
+  const back = eosRecordToFit(r, 5);
+  assert.deepEqual(back.reference.points.errors, [0.1, 0.2, 0], 'a missing error reads as 0, as the window draws it');
+  assert.equal(back.reference.volumeDivisor, 2);
+  assert.deepEqual(back.reference.fit.params, [41.9, 98, 4.4]);
+  assert.equal(back.reference.fit.form, 'vinet');
+  assert.equal(back.reference.fit.failed, 'no-errors');
+});
+
+test('no reference, or a malformed one, never spoils the record', () => {
+  assert.equal(eosRecordFromFit(fit).reference, undefined);
+  assert.equal(eosRecordToFit(eosRecordFromFit(fit), 5).reference, null);
+  const r = eosRecordFromFit({ ...fit, reference });
+  const broken = { ...r, reference: { ...r.reference, points: { ...r.reference.points, volumes: [76, 'x', 84] } } };
+  const back = eosRecordToFit(broken, 5);
+  assert.ok(back, 'the fit itself still loads');
+  assert.equal(back.reference, null);
+  const noFit = eosRecordToFit({ ...r, reference: { ...r.reference, fit: null, form: null } }, 5);
+  assert.deepEqual(noFit.reference.points.volumes, [76, 80, 84]);
+  assert.equal(noFit.reference.fit, null, 'points without a fit: the window refits them');
+});

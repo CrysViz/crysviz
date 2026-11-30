@@ -10,15 +10,24 @@
 //   - Cancel makes nothing; Create makes one selected row with the five
 //     relaxed frames in volume order, their energies and stresses intact,
 //     and the record (form, points, both fits, K0' fixed, point names)
+//   - reference data loaded in the window (a conventional cell: volumes ×2,
+//     "divide by" 2) go into the record: points as read, divisor, file name,
+//     their own fit; the popup and status say so
 //   - Download ▸ CrysViz saves the record under `eos`; the frames as always
 //   - loading that file restores the row with its record and shows the
 //     saved fit in the EOS window at once (values, "4 (fixed)", plots,
-//     clicks show the loaded row's frames); a form switch refits its points
+//     clicks show the loaded row's frames), the reference data too (cleared
+//     before: back with its divisor, its line and both reference traces);
+//     a form switch refits its points
 //   - "Show saved EOS" appears only on an EOS trajectory row and shows its fit
 //   - a record that does not match its frames is dropped, a session without
 //     one loads as before, and the frames of an EOS trajectory refit from
 //     Selected trajectory to the same EOS
 //   - deleting a fitted row disables the button
+//   - the host commands (MCP / Python): build_eos_trajectory refuses without
+//     a fit or for a data file's fit (NO_EOS_FIT, an outcome) and a bad name,
+//     else makes the row and reports the fit; export_structure crysviz writes
+//     the session with its eos, and refuses frame/frames
 // Needs SciPy in Pyodide from jsdelivr; offline, point CRYSVIZ_PYODIDE_DIR at
 // an unpacked Pyodide 0.25.0 (harness.js).
 'use strict';
@@ -92,6 +101,7 @@ const NAMES = { 36: 'relax_a', 38: 'relax_b', 40: 'relax_c', 42: 'relax_d', 44: 
       ev: { V0: num('eos-ev-V0'), K0: num('eos-ev-K0'), E0: num('eos-ev-E0'), K0PText: document.getElementById('eos-ev-K0Prime')?.textContent ?? '', n: num('eos-ev-points') },
       pv: { V0: num('eos-pv-V0'), K0: num('eos-pv-K0'), K0PText: document.getElementById('eos-pv-K0Prime')?.textContent ?? '' },
       evX: dataTrace?.x ?? null, evText: dataTrace?.text ?? null,
+      refTraces: (document.getElementById('pv-plot')?.data ?? []).map((t) => t.name),
       selectedRow: fileBrowser.selectedRow?.querySelector('.name-inner')?.textContent ?? null,
       rows: [...document.querySelectorAll('#objectTable tbody tr .name-inner')].map((e) => e.textContent),
     };
@@ -120,6 +130,13 @@ const NAMES = { 36: 'relax_a', 38: 'relax_b', 40: 'relax_c', 42: 'relax_d', 44: 
     selectStructure(i, step ?? structureShip.container[i].structures.length - 1);
   }, { name, step });
 
+  const host = (command, args) => page.evaluate(({ command, args }) => window.crysvizHost.dispatch({ command, args }), { command, args });
+  const noFit = await host('build_eos_trajectory', {});
+  // NO_EOS_FIT is an outcome (the situation refused the call): applied false, with the reason.
+  H.check('host build_eos_trajectory with no fit: not applied, NO_EOS_FIT saying what to do',
+    noFit.ok && noFit.result.applied === false && noFit.result.code === 'NO_EOS_FIT'
+      && /run run_eos, or fit loaded structures/.test(noFit.result.reason), JSON.stringify(noFit));
+
   // ---- 1. a data-file fit cannot become a trajectory ----------------------------
   await H.setSelect(page, 'eosForm', 'bm2');
   await page.evaluate(({ text }) => {
@@ -135,6 +152,9 @@ const NAMES = { 36: 'relax_a', 38: 'relax_b', 40: 'relax_c', 42: 'relax_d', 44: 
     await H.finish(browser);
     return;
   }
+  const fileNoFit = await host('build_eos_trajectory', { name: 'x' });
+  H.check('host build_eos_trajectory on a data file\'s fit: not applied, NO_EOS_FIT (no structures)',
+    fileNoFit.result?.applied === false && fileNoFit.result.code === 'NO_EOS_FIT' && /data file/.test(fileNoFit.result.reason), JSON.stringify(fileNoFit));
   H.check('a data-file fit: Create EOS trajectory is disabled and says why',
     fileFit.createDisabled === true && /data file has no structures/.test(fileFit.createTitle), JSON.stringify(fileFit));
 
@@ -154,10 +174,30 @@ const NAMES = { 36: 'relax_a', 38: 'relax_b', 40: 'relax_c', 42: 'relax_d', 44: 
       buttons: [...overlay.querySelectorAll('button')].map((b) => b.textContent),
     } : null;
   });
+  // Reference data of a conventional cell (two formula units: volumes ×2),
+  // shown with "divide by" 2.
+  await page.evaluate(({ text }) => {
+    const input = document.getElementById('eosRefFileInput');
+    const dt = new DataTransfer();
+    dt.items.add(new File([text], 'ref.dat'));
+    input.files = dt.files;
+    input.dispatchEvent(new Event('change'));
+  }, { text: ['# P V err', ...[37, 39, 41, 43].map((V) => `${bmP(V).toFixed(8)} ${2 * V} 0.1`)].join('\n') });
+  await settled((r) => /Reference data loaded/.test(r.status));
+  await page.evaluate(() => {
+    const el = document.getElementById('eosRefVolumeDivisor');
+    el.value = '2';
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await page.waitForTimeout(400);
+  const refState = await settled((r) => /Reference data loaded/.test(r.status) && r.refTraces.includes('Reference Fit'));
+  const refInfo = await page.evaluate(() => document.querySelector('#cvPanelBody-eos .eos-ref-info').textContent);
+  H.check('the reference line names the file and its points', refInfo === 'Reference: ref.dat (4 points)', refInfo);
+
   await H.clickById(page, 'eosCreateTrajBtn');
   const pop = await popup();
   H.check('the button opens the name popup: what is made, a default name, Cancel and Create',
-    pop && pop.value === 'eos_bm2_5_structures' && /5 frames/.test(pop.prompt) && /Birch–Murnaghan \(2nd order\)/.test(pop.prompt)
+    pop && pop.value === 'eos_bm2_5_structures' && /5 frames/.test(pop.prompt) && /Birch–Murnaghan \(2nd order\) fit and the reference data/.test(pop.prompt)
       && JSON.stringify(pop.buttons) === '["Cancel","Create"]', JSON.stringify(pop));
   const rowsBefore = (await read()).rows.length;
   await page.evaluate(() => [...document.querySelectorAll('.combine-name-popup-overlay button')].find((b) => b.textContent === 'Cancel').click());
@@ -174,7 +214,7 @@ const NAMES = { 36: 'relax_a', 38: 'relax_b', 40: 'relax_c', 42: 'relax_d', 44: 
   const created = await settled((r) => r.rows.includes('eos_test') && /^Created eos_test/.test(r.status));
   H.check('Enter in the popup creates the row eos_test, selected, and the status says how to save it',
     created.selectedRow === 'eos_test' && created.rows.length === rowsBefore + 1
-      && /^Created eos_test: 5 frames with the Birch–Murnaghan \(2nd order\) fit\. Download ▸ CrysViz/.test(created.status), JSON.stringify(created));
+      && /^Created eos_test: 5 frames with the Birch–Murnaghan \(2nd order\) fit and the reference data\. Download ▸ CrysViz/.test(created.status), JSON.stringify(created));
 
   const made = await page.evaluate(async () => {
     const { structureShip, fileBrowser } = await import('./state/store.js');
@@ -195,6 +235,11 @@ const NAMES = { 36: 'relax_a', 38: 'relax_b', 40: 'relax_c', 42: 'relax_d', 44: 
       && rec.energyVolume.K0Prime === 4 && JSON.stringify(rec.energyVolume.fixed) === '["K0Prime"]'
       && JSON.stringify(rec.pressureVolume.fixed) === '["K0Prime"]' && rec.points.names[0] === 'relax_a · frame 2'
       && rec.source === '5 checked structures, each at its last frame', JSON.stringify(rec));
+  const rr = rec?.reference;
+  H.check('the record keeps the reference data: as read, the divisor, the file name and its BM2 fit',
+    rr?.name === 'ref.dat' && rr.volumeDivisor === 2 && JSON.stringify(rr.points.volumes) === '[74,78,82,86]'
+      && rr.points.errors.every((e) => e === 0.1) && rr.form === 'bm2' && near(rr.fit.V0, V0, 1e-3) && near(rr.fit.K0, K0, 0.05)
+      && JSON.stringify(rr.fit.fixed) === '["K0Prime"]', JSON.stringify({ rr, refState: refState.refTraces }));
 
   // ---- 3. Download ▸ CrysViz saves it -----------------------------------------------
   const download = page.waitForEvent('download', { timeout: 15000 });
@@ -207,7 +252,28 @@ const NAMES = { 36: 'relax_a', 38: 'relax_b', 40: 'relax_c', 42: 'relax_d', 44: 
       && saved.eos?.form === 'bm2' && JSON.stringify(saved.eos) === JSON.stringify(rec)
       && saved.frames.every((f, i) => near(f.energy, bmE(VOLUMES[i]), 1e-6)), file.suggestedFilename());
 
+  // ---- 3b. the same through the host commands (MCP / Python) ----------------------------
+  const badName = await host('build_eos_trajectory', { name: '' });
+  H.check('host build_eos_trajectory refuses an empty name', badName.error?.code === 'INVALID_ARGS', JSON.stringify(badName.error));
+  const built = await host('build_eos_trajectory', { name: 'eos_mcp' });
+  const b = built.result;
+  H.check('host build_eos_trajectory makes the selected row and reports the fit, points and reference',
+    built.ok && b.name === 'eos_mcp' && b.frames === 5 && b.activeFrame !== null && b.eos.eos === 'bm2'
+      && b.eos.form === 'Birch–Murnaghan (2nd order)' && near(b.eos.energyVolume.V0, V0, 1e-3) && near(b.eos.energyVolume.B0GPa, K0, 0.01)
+      && b.eos.energyVolume.B0PrimeFixed === true && b.eos.points === 5 && b.eos.reference === 4
+      && (await read()).selectedRow === 'eos_mcp', JSON.stringify(built));
+  const exported = await host('export_structure', { format: 'crysviz' });
+  const session = exported.ok ? JSON.parse(exported.result.text) : null;
+  H.check('host export_structure crysviz writes the session of the row on show with its eos',
+    exported.ok && exported.result.frames === 5 && exported.result.eos?.points === 5 && exported.result.eos.reference === true
+      && session?.format === 'crysviz' && session.frames.length === 5 && session.eos.form === 'bm2'
+      && session.eos.reference.name === 'ref.dat', JSON.stringify({ ...exported.result, text: undefined }));
+  const withFrame = await host('export_structure', { format: 'crysviz', frame: 0 });
+  H.check('host export_structure crysviz refuses frame (it writes every frame)', withFrame.error?.code === 'INVALID_ARGS', JSON.stringify(withFrame.error));
+
   // ---- 4. loading the session shows the saved fit ------------------------------------
+  await H.clickById(page, 'eosRefResetBtn');
+  await settled((r) => /Reference data cleared/.test(r.status));
   await H.clickById(page, 'eosResetFitBtn');
   await page.waitForTimeout(500);
   await page.evaluate(async ({ text }) => (await import('./core/crystal-viewer.js')).loadStructure(text, 'eos_test.crysviz'), { text });
@@ -217,6 +283,16 @@ const NAMES = { 36: 'relax_a', 38: 'relax_b', 40: 'relax_c', 42: 'relax_d', 44: 
       && loaded.pv.K0PText === '4 (fixed)' && near(loaded.ev.V0, rec.energyVolume.V0, 1e-5) && near(loaded.ev.K0, rec.energyVolume.K0, 1e-4)
       && /2nd order/.test(loaded.evTitle) && JSON.stringify(loaded.evText) === JSON.stringify(rec.points.names)
       && /5 checked structures, each at its last frame/.test(loaded.info), JSON.stringify(loaded));
+  const refBack = await page.evaluate(() => ({
+    info: document.querySelector('#cvPanelBody-eos .eos-ref-info').textContent,
+    divisor: document.getElementById('eosRefVolumeDivisor').value,
+    traces: (document.getElementById('pv-plot')?.data ?? []).map((t) => t.name),
+    refX: (document.getElementById('pv-plot')?.data ?? []).find((t) => t.name === 'Reference')?.x ?? null,
+  }));
+  H.check('the saved reference data come back: its line, divisor 2, the points (÷2) and the reference fit drawn',
+    refBack.info === 'Reference: ref.dat (4 points)' && refBack.divisor === '2' && refBack.traces.includes('Reference')
+      && refBack.traces.includes('Reference Fit') && JSON.stringify(refBack.refX) === '[37,39,41,43]'
+      && /reference ref\.dat, 4 points/.test(loaded.info), JSON.stringify(refBack));
   const loadedRow = loaded.selectedRow;
   const clicked = await page.evaluate(async () => {
     document.getElementById('ev-plot').emit?.('plotly_click', { points: [{ customdata: 2 }] });

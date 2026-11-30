@@ -1,6 +1,7 @@
 // The EOS record an "EOS trajectory" carries (EOS window ▸ Create EOS
 // trajectory): the points that were fitted, both fits with their errors,
-// the equation of state, and what each point was. It rides on the
+// the equation of state, what each point was, and the reference data
+// (an experiment's P V err points) shown with it, if any. It rides on the
 // trajectory's container (`container.eos`) and is saved in a .crysviz session
 // as the optional top-level `eos` key — readable JSON, named parameters,
 // units spelt out. Sessions without it load as before, and older CrysViz
@@ -16,6 +17,7 @@ const EV_KEYS = ['E0', 'V0', 'K0', 'K0Prime'];
 const PV_KEYS = ['V0', 'K0', 'K0Prime'];
 
 const finiteOrNull = (x) => (Number.isFinite(x) ? x : null);
+const finiteArray = (a, n) => Array.isArray(a) && a.length === n && a.every(Number.isFinite);
 
 /** One fit (fitEOS's result shape) as named numbers. */
 function namedFit(result, keys) {
@@ -50,13 +52,36 @@ function fitFromNamed(named, keys, form) {
   };
 }
 
+/** The reference block of a record: the points as read from the file (P in
+ *  GPa, V in Å³ before the divisor, error in GPa), the divisor the window
+ *  applies to the volumes (primitive/conventional cell), the file name and
+ *  the reference P–V fit (in its own form). null without points. */
+function referenceBlock(reference) {
+  const pts = reference?.points;
+  const n = pts?.volumes?.length;
+  if (!Number.isInteger(n) || n < 1) return null;
+  return {
+    ...(reference.name ? { name: String(reference.name) } : {}),
+    points: {
+      pressures: [...pts.pressures],
+      volumes: [...pts.volumes],
+      errors: pts.errors.map((e) => finiteOrNull(e)),
+    },
+    volumeDivisor: Number.isFinite(reference.volumeDivisor) && reference.volumeDivisor > 0 ? reference.volumeDivisor : 1,
+    form: EOS_FORMS[reference.fit?.form] ? reference.fit.form : null,
+    fit: namedFit(reference.fit, PV_KEYS),
+  };
+}
+
 /**
  * The record of a fit whose points are frames.
  * @param {{form: string, volumes: number[], energies: number[] | null,
  *          pressures: number[] | null, evResult: any, pvResult: any,
- *          names?: string[] | null, source?: string, createdAt?: string}} fit
+ *          names?: string[] | null, source?: string, createdAt?: string,
+ *          reference?: {name?: string, points: {pressures: number[], volumes: number[], errors: number[]},
+ *                       volumeDivisor?: number, fit?: any} | null}} fit
  */
-export function eosRecordFromFit({ form, volumes, energies, pressures, evResult, pvResult, names = null, source = '', createdAt = new Date().toISOString() }) {
+export function eosRecordFromFit({ form, volumes, energies, pressures, evResult, pvResult, names = null, source = '', createdAt = new Date().toISOString(), reference = null }) {
   const id = EOS_FORMS[form] ? form : (evResult?.form ?? pvResult?.form ?? 'bm3');
   return {
     version: EOS_RECORD_VERSION,
@@ -71,12 +96,30 @@ export function eosRecordFromFit({ form, volumes, energies, pressures, evResult,
     },
     energyVolume: namedFit(evResult, EV_KEYS),
     pressureVolume: namedFit(pvResult, PV_KEYS),
+    ...(referenceBlock(reference) ? { reference: referenceBlock(reference) } : {}),
     ...(source ? { source: String(source) } : {}),
     createdAt,
   };
 }
 
-const finiteArray = (a, n) => Array.isArray(a) && a.length === n && a.every(Number.isFinite);
+/** The reference data a record carries, checked: { name, points
+ *  {pressures, volumes, errors}, volumeDivisor, fit (fitEOS shape, or null
+ *  when absent or malformed) }, or null. A malformed reference never
+ *  invalidates the rest of the record. */
+function referenceFromRecord(ref) {
+  const pts = ref?.points;
+  const n = pts?.volumes?.length;
+  if (!Number.isInteger(n) || n < 1 || !finiteArray(pts.volumes, n) || !finiteArray(pts.pressures, n)) return null;
+  if (!Array.isArray(pts.errors) || pts.errors.length !== n || !pts.errors.every((e) => e === null || Number.isFinite(e))) return null;
+  const form = EOS_FORMS[ref.form] ? ref.form : null;
+  return {
+    name: typeof ref.name === 'string' ? ref.name : '',
+    points: { pressures: [...pts.pressures], volumes: [...pts.volumes], errors: pts.errors.map((e) => e ?? 0) },
+    volumeDivisor: Number.isFinite(ref.volumeDivisor) && ref.volumeDivisor > 0 ? ref.volumeDivisor : 1,
+    fit: form ? fitFromNamed(ref.fit, PV_KEYS, form) : null,
+  };
+}
+
 
 /**
  * The fit a record holds, checked against the trajectory it rides on
@@ -105,6 +148,7 @@ export function eosRecordToFit(record, frameCount) {
   return {
     form, volumes: [...points.volumes], energies: energies && [...energies], pressures: pressures && [...pressures],
     evResult, pvResult, names, source: typeof record.source === 'string' ? record.source : '',
+    reference: referenceFromRecord(record.reference),
   };
 }
 
