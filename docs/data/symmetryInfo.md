@@ -28,7 +28,11 @@ in three families:
   face diagonal for `n` and a quarter of it for `d`; for a diagonal plane such as x,x,z, `n` and
   `d` only for half or a quarter of the body diagonal, (a+b+c)/2 — the (a+b)/2 glide there is a
   `g`, as in P4bm. A plane carrying two glides at once is `e`: a/2 and b/2 (Cmce), or c/2 and
-  (a+b)/2 on the diagonal planes of an I cell (I4/mcm, Im-3m).
+  (a+b)/2 on the diagonal planes of an I cell (I4/mcm, Im-3m); its tooltip gives both glides. In
+  hexagonal and trigonal groups a plane containing the 3-fold axis is lettered as in the C-centred
+  orthohexagonal cell, as the tables' extended symbols are: `b` for a plane normal to an a axis,
+  `a` for one containing an a axis, `n` when half of c is added, `c` for c/2 alone — so every plane
+  of a set of equivalent planes carries the same letter (P31m `a`, P3m1 `b`, R-3c `n`).
 - **Rotation & screw axes** — lines through the cell, with the usual symbol where each axis leaves
   the cell, facing along it: a lens for 2, a triangle for 3, a square for 4, a hexagon for 6. A
   screw axis nₘ has barbs turning in its screw sense — n/gcd(n, m) of them, so 4₁ has
@@ -36,9 +40,10 @@ in three families:
   Look down an axis to see its symbol as the tables draw it.
 - **Inversion centres & rotoinversions** — a ball at every centre of symmetry (`-1`), and an open
   triangle, square or hexagon at the point of each `-3`, `-4`, `-6` axis. A `-3` point is always a
-  centre too; it is listed and drawn once, as the `-3`. Where the `-3` axis only touches the cell
-  at its point (a corner of garnet's or diamond's cell), the ball alone is drawn there, counted
-  with that `-3`.
+  centre too; it is listed and drawn once, as the `-3` — except where a `-6` sits on the same point
+  (a 6/m site), which is listed and drawn as its `-6` and its centre `-1`. Where the `-3` axis only
+  touches the cell at its point (a corner of garnet's or diamond's cell), the ball alone is drawn
+  there, counted with that `-3`.
 
 **What is drawn first: the symbol.** A cell holds far more elements than can be read at once (a
 cubic one, hundreds), so showing them starts with **The symbol**: one element for each
@@ -62,9 +67,11 @@ International Tables draw for the group: axes as their symbols, planes as lines 
 mirror, dashed for a glide). Click the part again, or **The symbol**, to go back.
 
 **Everything** draws every element in the cell. Elements are shown on every face and edge of the
-cell they meet (an axis on a cell edge is drawn on all four edges). A busy cell (a cubic group has
-over a hundred axes) leaves its screw axes, general glides and `-4` points out of Everything, and
-the card says which (tick them in the key to add them); the symbol and direction views draw them.
+cell they meet (an axis on a cell edge is drawn on all four edges). A busy cell — a family with
+more than 60 elements in the cell, as in most cubic groups and some others such as F222, I4/mmm,
+R-3m or P6/mmm — starts Everything without its screw axes and `-4` points (and, in a supercell
+holding that many planes, its general glides `g`); the card names them, a tick in the key brings
+them back, and the symbol and direction views always draw them.
 
 **Graphical symbols of symmetry elements** (open the first time; it stays as you leave it) — the
 International Tables' term — is also where you choose what is drawn. It says where the symbols come
@@ -110,18 +117,27 @@ which of these it is (for example "a 2×2×1 supercell of the conventional cell"
 
 - **Draw in this cell** (elements only) draws the group's elements in the cell on screen, with no
   new structure: a supercell gets every copy of each element in it. Positions and directions in the
-  list are in that cell's axes, and the glide letters are still those of the conventional cell
-  (the card says so; when the relation to the conventional cell cannot be worked out, the letters
-  are read in the cell's own axes and may differ from the tables). The symbol's parts are taken to
-  the same cell: a rhombohedral cell's 3-fold axis is its [111], a cell with its axes in another
-  order shows each part on the axis it is along there.
+  list are in that cell's axes. A cell that is the conventional one in another setting (its axes in
+  another order or direction, another origin or cell choice — Pbnm for Pnma, say) reads the glide
+  letters in its own axes too, so a line reads `b ⊥ [100]` there; a supercell or a primitive cell of
+  a centred lattice keeps the conventional cell's letters. The card says which (when the relation
+  to the conventional cell cannot be worked out, the letters are read in the cell's own axes and may
+  differ from the tables). The symbol's parts are taken to the same cell: a rhombohedral cell's
+  3-fold axis is its [111], a cell with its axes in another order shows each part on the axis it is
+  along there. A cell whose lattice cannot hold all of the crystal's symmetry — a supercell with
+  unequal multiples along equivalent axes, such as a 2×1×1 cell of a tetragonal crystal — cannot
+  show the elements of the rotations it lacks: the card says how many of the group's rotations fit
+  it, names the parts of the symbol it lacks (the 4₂ of [001]), marks them, and offers **Make the
+  conventional cell**, which draws them all.
 - **Make the conventional cell (new row)** symmetrises it — the same transformation as
   **Conv. Cell**, added as a new `sym_conv_` structure in the Files list — and draws on that. The
   asymmetric unit is only defined in the conventional cell, so this is its only way.
 - **Cancel** draws nothing (the button stays **Show Symmetry Elements**).
 
 The answer is remembered for that structure for the session (Cancel is not); a structure that
-already is its conventional cell is never asked about.
+already is its conventional cell is never asked about. A cell given with left-handed axes is
+named by the crystal's own group, as its elements are: a P3₁21 crystal stays P3₁21, not its
+mirror image P3₂21.
 
 **When the structure changes.** The elements belong to the structure, tolerance and atoms they were
 found for. Switching structure or changing the cell removes them (the Wyckoff editor's
