@@ -221,7 +221,7 @@ async function toggle(page, id, { answer = 'symCellConventional' } = {}) {
   await page.waitForTimeout(1500); // a symmetrise rebuilds the panel
 }
 
-/** "Show": 'symbol' (The symbol), 'all' (Everything) or 'checked' (Checked). */
+/** The view: 'symbol' (Representatives), 'all' (Everything) or 'checked' (Checked). */
 async function showView(page, kind) {
   await page.evaluate((kind) => document.querySelector(`#symElResult [data-view="${kind}"]`).click(), kind);
   await page.waitForTimeout(300);
@@ -476,10 +476,12 @@ async function elementsFitAtoms(page) {
     JSON.stringify({ byFamily: p.byFamily, ticks: p.familyTicks, keys: p.keys }));
   // The start: the symbol, in full P 2/m 2/m 2/m - with only the planes
   // ticked, its three mirrors, the ones through the middle of the cell.
-  H.check('it starts at the symbol: P 2/m 2/m 2/m as three parts, "The symbol" pressed',
+  H.check('it starts at Representatives: P 2/m 2/m 2/m as three parts, its button pressed',
     p.view.kind === 'symbol' && p.full === 'P 2/m 2/m 2/m' && p.tiles.join(' ') === '2/m 2/m 2/m'
       && p.viewPressed.join() === 'symbol' && /in full is P 2\/m 2\/m 2\/m/.test(p.text),
     JSON.stringify({ view: p.view, full: p.full, tiles: p.tiles, pressed: p.viewPressed }));
+  const label = await page.evaluate(() => document.querySelector('#symElResult [data-view="symbol"]')?.textContent.trim());
+  H.check('...the view is named Representatives', label === 'Representatives', label);
   const symbolPlanes = await page.evaluate(async () => {
     const render = await import('./render/index.js');
     const model = render.symmetryElementsModel();
@@ -566,7 +568,7 @@ async function elementsFitAtoms(page) {
   await showView(page, 'symbol');
   const sym = await state(page);
   const partOk = sym.parts.length === 3 && sym.parts.every((part) => part.ids.length === 2);
-  H.check('The symbol: one element per part - its 2-fold axis and its mirror - six in all, nothing else',
+  H.check('Representatives: one element per part - its 2-fold axis and its mirror - six in all, nothing else',
     sym.view.kind === 'symbol' && partOk && sym.drawn === 6
       && sym.drawnIds.join() === sym.parts.flatMap((part) => part.ids).sort().join()
       && sym.byFamily.planes === 3 && sym.byFamily.axes === 3 && !sym.byFamily.inversion,
@@ -615,7 +617,7 @@ async function elementsFitAtoms(page) {
   if (SHOTS) await shot(page, 'pmmm_ybco_down_001', { zoom: 1 });
   await clickPart(page, zPart);
   const backToSymbol = await state(page);
-  H.check('the same part again goes back to the symbol', backToSymbol.view.kind === 'symbol'
+  H.check('the same part again goes back to Representatives', backToSymbol.view.kind === 'symbol'
     && backToSymbol.drawn === 6 && backToSymbol.pressedTile.length === 0, JSON.stringify(backToSymbol.view));
   await showView(page, 'all');
   const everything = await state(page);
@@ -984,6 +986,28 @@ async function elementsFitAtoms(page) {
   H.check('Fm-3m: one line per symbol and orientation, far fewer than the positions on them',
     cuDefault.lines > 10 && cuDefault.lines * 3 < cuDefault.positions && cuDefault.posIds === cuDefault.total,
     `${cuDefault.lines} lines, ${cuDefault.positions} positions, ${cuDefault.posIds} of ${cuDefault.total} elements`);
+  // The positions sit in a column beside their line and wrap there; the
+  // group counts positions both ways (listed, drawn), the copies in its tooltip.
+  const cuLayout = await page.evaluate(() => {
+    const box = document.getElementById('symElResult');
+    const picks = box.querySelector('details.sym-el-picks');
+    picks.open = true;
+    const items = [...picks.querySelectorAll('.sym-el-item')];
+    const beside = items.every((li) => {
+      const row = li.querySelector('.sym-el-row').getBoundingClientRect();
+      return [...li.querySelectorAll('.sym-el-pos')].every((b) => b.getBoundingClientRect().left >= row.right - 1);
+    });
+    const counts = [...picks.querySelectorAll('.sym-el-group-title .sym-el-count')].map((c) => {
+      const m = c.textContent.match(/^(\d+) listed · (\d+) drawn$/);
+      return { listed: Number(m?.[1]), drawn: Number(m?.[2]), title: c.title };
+    });
+    picks.open = false;
+    return { beside, counts, wrapped: items.some((li) => li.querySelector('.sym-el-positions').getBoundingClientRect().height > 30) };
+  });
+  H.check('...positions sit beside their line, wrapping there; counts compare positions with positions',
+    cuLayout.beside && cuLayout.wrapped && cuLayout.counts.length === 3
+      && cuLayout.counts.every((c) => c.drawn <= c.listed && /positions listed are drawn/.test(c.title)),
+    JSON.stringify(cuLayout));
   // Hovering a symbol in the key lights every drawn element of it, and nothing
   // for a kind the busy cell leaves out.
   const keyHover = await page.evaluate(async () => {
@@ -1076,7 +1100,7 @@ async function elementsFitAtoms(page) {
   const fromAll = await hoverTile(1);
   const ok = (h) => h.overlayExact && h.dimmed && h.unchanged && h.after === 0;
   const none = (h) => h.preview.length === 0 && !h.dimmed && h.unchanged && h.after === 0;
-  H.check('hovering 2₁/n [100] in The symbol previews exactly what clicking it draws (everything along [100])',
+  H.check('hovering 2₁/n [100] in Representatives previews exactly what clicking it draws (everything along [100])',
     fromSymbol.preview.join() === along100.join() && along100.length > 2 && ok(fromSymbol),
     `${fromSymbol.preview.length} previewed vs ${along100.length} drawn on click; ${JSON.stringify({ ...fromSymbol, preview: undefined })}`);
   H.check('...the pressed part previews nothing: what it draws is on screen', none(onPressed),
@@ -1588,11 +1612,11 @@ async function elementsFitAtoms(page) {
   await showView(page, 'symbol');
   const noNSymbol = await state(page);
   const nSymbol = await nDrawn();
-  H.check('...and in The symbol: 2₁/n draws just its 2₁, five elements in all, the key row still off',
+  H.check('...and in Representatives: 2₁/n draws just its 2₁, five elements in all, the key row still off',
     nSymbol === 0 && noNSymbol.drawn === 5 && noNSymbol.keysOff.includes('n'), JSON.stringify({ nSymbol, drawn: noNSymbol.drawn }));
   await keyTick(page, 'n');
   // Hovering a symbol in the key (or focusing its tick) lights just the drawn
-  // elements of it: in The symbol, its mirrors there, not every mirror in the cell.
+  // elements of it: in Representatives, its mirrors there, not every mirror in the cell.
   const keyRowHover = await page.evaluate(async () => {
     const render = await import('./render/index.js');
     const els = render.symmetryElementsModel().elements;

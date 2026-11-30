@@ -420,16 +420,21 @@
 
 /* "Pick single elements": a line per symbol and orientation - its tick, the
    line itself (hover to find, click to keep lit), then its positions as
-   toggles, which wrap under the line when they do not fit beside it. */
+   toggles in a column of their own beside it, wrapping there, so a long run
+   of positions stays next to its line instead of dropping under the tick. */
 .sym-el-item {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 2px var(--sp-1);
+  display: grid;
+  grid-template-columns: auto fit-content(55%) minmax(0, 1fr);
+  align-items: start;
+  column-gap: var(--sp-1);
+  padding: 1px 0;
+}
+
+.sym-el-item .sym-el-pick {
+  margin-top: 4px;
 }
 
 .sym-el-item .sym-el-row {
-  flex: 0 1 auto;
   min-width: 0;
   width: auto;
 }
@@ -440,9 +445,10 @@
 
 .sym-el-positions {
   display: flex;
-  flex: 1 1 auto;
   flex-wrap: wrap;
+  align-items: center;
   gap: 2px;
+  padding-top: 2px;
 }
 
 /* One position: pressed = checked (drawn by Checked). */

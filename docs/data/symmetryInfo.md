@@ -47,8 +47,8 @@ in three families:
   touches the cell at its point (a corner of garnet's or diamond's cell), the ball alone is drawn
   there, counted with that `-3`.
 
-**What is drawn first: the symbol.** A cell holds far more elements than can be read at once (a
-cubic one, hundreds), so showing them starts with **The symbol**: one element for each
+**What is drawn first: Representatives.** A cell holds far more elements than can be read at once (a
+cubic one, hundreds), so showing them starts with **Representatives**: one element for each
 part of the space group's *full* Hermann–Mauguin symbol, the copy nearest the cell centre. The
 full symbol writes, for each symmetry direction of the crystal system, the axis along it and the
 plane across it — Pm-3m in full is P 4/m -3 2/m, rutile's P4₂/mnm is P 4₂/m 2₁/n 2/m, Pmmm is
@@ -66,14 +66,14 @@ the axes along it and the planes that contain it, every copy in the cell (the pl
 the other axes and the inversion centres are left out, and the card says how many). **View down**
 then turns the camera to look straight down that direction, keeping the zoom — the picture the
 International Tables draw for the group: axes as their symbols, planes as lines (solid for a
-mirror, dashed for a glide). Click the part again, or **The symbol**, to go back.
+mirror, dashed for a glide). Click the part again, or **Representatives**, to go back.
 
 **Everything** draws every element in the cell. Elements are shown on every face and edge of the
 cell they meet (an axis on a cell edge is drawn on all four edges). A busy cell — a family with
 more than 60 elements in the cell, as in most cubic groups and some others such as F222, I4/mmm,
 R-3m or P6/mmm — starts Everything without its screw axes and `-4` points (and, in a supercell
 holding that many planes, its general glides `g`); the card names them, a tick in the key brings
-them back, and the symbol and direction views always draw them.
+them back, and the Representatives and direction views always draw them.
 
 **Graphical symbols of symmetry elements** (open the first time; it stays as you leave it) — the
 International Tables' term — is also where you choose what is drawn. It says where the symbols come
@@ -94,7 +94,7 @@ each position in the cell as a small button. Hover a line or a position to pick 
 view (the rest fade), click a line to keep it picked; a position's tooltip gives the element in
 full, its copies in the cell (an element on a cell face is drawn on both faces), a glide's vector
 and the symmetry operations it carries. Lines and positions that are not drawn are greyed. Tick a
-line (all its positions) or click single positions to check them: in the symbol and direction views
+line (all its positions) or click single positions to check them: in the Representatives and direction views
 a checked element is drawn too — every copy of it in the cell — so checking is how you add to the
 picture, and the third view, **Checked**, draws only the checked elements. **Clear** unchecks them
 all. The key's ticks still apply on top. Checks carry over to a new tolerance where the same
@@ -146,7 +146,7 @@ found for. Switching structure or changing the cell removes them (the Wyckoff ed
 symmetry-preserving strain is followed), and a new tolerance recomputes them, keeping the view (a
 direction one if the new symbol has that direction), the symbols you ticked on or off in the key and
 the elements you checked — also when the new tolerance means a new group. A new structure starts
-at the symbol again. When atoms are moved, deleted, added, hidden or shown while the cell stays the same (the
+at Representatives again. When atoms are moved, deleted, added, hidden or shown while the cell stays the same (the
 Modify Structure window, Hide mode, a trajectory frame with a fixed cell, an MD or relaxation step),
 the symmetry found may no longer be true, so the elements and the asymmetric unit are **hidden** — in
 the 3D view, the legend and every export — and each card says "The atoms changed since the symmetry

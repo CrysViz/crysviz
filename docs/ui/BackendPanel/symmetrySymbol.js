@@ -1,7 +1,7 @@
 // symmetrySymbol.js
 //
 // The symmetry elements a space-group symbol names: what the Symmetry card's
-// "The symbol" view draws first, and the directions its "along a direction"
+// Representatives view (one element per part of the symbol) draws first, and the directions its "along a direction"
 // views draw everything along.
 //
 // The full Hermann-Mauguin symbol writes, for each symmetry direction of the

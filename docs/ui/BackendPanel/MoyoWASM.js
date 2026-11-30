@@ -1280,7 +1280,7 @@ function symbolViewHtml(model, on, ticked) {
     const lacks = part.missing.length
       ? `\nNot in this cell: ${part.missing.map((sym) => symbolMeaning(sym)?.label ?? subscriptScrews(sym)).join(', ')}.` : '';
     // Hovering lights every copy of what the part names; only the drawn ones
-    // show, so The symbol lights its one of each and Everything all of them.
+    // show, so Representatives lights its one of each and Everything all of them.
     const ids = escapeHtml(part.copies.join(' '));
     if (!part.direction || !part.along.length) {
       // P-1's centre: no direction to look along.
@@ -1288,7 +1288,7 @@ function symbolViewHtml(model, on, ticked) {
         + `<span class="sym-el-part-text">${label}</span><span class="sym-el-part-dir">centre</span></span>`;
     }
     const title = `${subscriptScrews(part.text)}: ${lines.join(', ')}.${lacks}\n${pressed
-      ? 'Click to go back to the symbol.' : `Click to draw everything along ${formatDirection(part.direction)}.`}`;
+      ? 'Click to go back to the representatives.' : `Click to draw everything along ${formatDirection(part.direction)}.`}`;
     return `<button type="button" class="sym-el-part${lacks ? ' is-partial' : ''}" data-part="${k}" data-ids="${ids}" aria-pressed="${pressed}"
         title="${escapeHtml(title)}"><span class="sym-el-part-text">${label}</span><span
         class="sym-el-part-dir">${where}</span></button>`;
@@ -1297,7 +1297,7 @@ function symbolViewHtml(model, on, ticked) {
   const seg = `<div class="sym-el-seg" role="group" aria-label="What to draw">
       <button type="button" class="sym-el-seg-btn" data-view="symbol" aria-pressed="${now.kind === 'symbol'}"${
   symbol?.ids?.length ? '' : ' disabled'}
-        title="One element for each part of the full symbol, the copy nearest the cell centre">The symbol</button>
+        title="Representatives: one element for each part of the full symbol, the copy nearest the cell centre">Representatives</button>
       <button type="button" class="sym-el-seg-btn" data-view="all" aria-pressed="${now.kind === 'all'}"
         title="Every element in the cell">Everything</button>
       <button type="button" class="sym-el-seg-btn" data-view="checked" aria-pressed="${now.kind === 'checked'}"${
@@ -1465,7 +1465,10 @@ function picksHtml(model, checked, ticked, pinnedKey) {
       if (!lines.has(key)) lines.set(key, { e, orientation, classes: [] });
       lines.get(key)?.classes.push(c);
     }
-    const drawn = members.filter((e) => isSymmetryElementDrawn(e)).length;
+    // Counted alike: positions listed, positions with something drawn; the
+    // copies (an element on a face, edge or corner is drawn at each) apart.
+    const copies = members.filter((e) => isSymmetryElementDrawn(e)).length;
+    const drawn = classes.filter((c) => c.ids.some((id) => isSymmetryElementDrawn(byId.get(id)))).length;
     const items = [...lines.entries()].map(([key, { e, orientation, classes: on }]) => {
       const { label, values } = factorPositions(on.map((c) => c.representative.locus));
       const isDrawn = (c) => c.ids.some((id) => isSymmetryElementDrawn(byId.get(id)));
@@ -1500,8 +1503,9 @@ function picksHtml(model, checked, ticked, pinnedKey) {
     }).join('');
     return `<div class="sym-el-group" data-family="${family}">
         <div class="sym-el-group-title"><span>${escapeHtml(SYM_EL_FAMILY_TITLES[family])}</span>
-          <span class="sym-el-count" title="${escapeHtml(`${classes.length} listed: one per position, up to the cell's own translations; ${
-  drawn} drawn: every copy on screen (an element on a cell face is drawn on each face)`)}">${classes.length} listed · ${drawn} drawn</span></div>
+          <span class="sym-el-count" title="${escapeHtml(`${drawn} of the ${classes.length} positions listed are drawn${
+  copies > drawn ? `, as ${copies} copies: an element on a face, edge or corner of the cell is drawn at each` : ''}.`)}">${
+  classes.length} listed · ${drawn} drawn</span></div>
         <ul class="sym-el-list">${items}</ul>
       </div>`;
   }).join('');
