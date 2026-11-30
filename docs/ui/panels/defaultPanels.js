@@ -225,6 +225,9 @@ function buildFeaturesBody(body) {
   polyLine.appendChild(createPolyhedraSearchRow());
   group.appendChild(polyLine);
 
+  // Fast | Auto | Advanced polyhedra search, with what runs now underneath.
+  group.appendChild(createPolyhedraSearchRow());
+
   const completePolyhedra = detachStaticRow('completePolyhedraToggle');
   if (completePolyhedra) group.appendChild(completePolyhedra);
 
