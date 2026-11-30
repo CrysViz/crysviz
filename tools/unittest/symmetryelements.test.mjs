@@ -1413,6 +1413,8 @@ test('glides read in another frame are their shortest vector; a supercell\'s fra
   assert.equal(formatFraction(0.5), '½');
   assert.equal(formatFraction(3 / 8), '⅜');
   assert.equal(formatFraction(0.1371), '0.1371', 'no fraction made up for an arbitrary decimal');
+  assert.equal(formatFraction(0.55), '0.55', 'an exact short decimal stays one');
+  assert.equal(formatFraction(1 / 16), '1/16');
   assert.equal(formatFraction(1 / 3 + 5e-5), '⅓', 'the tables\' own denominators through some noise');
   assert.notEqual(formatFraction(1 / 9 + 5e-5), '1/9', 'the others only when nearly exact');
   const S = [3, 0, 0, 0, 3, 0, 0, 0, 1];

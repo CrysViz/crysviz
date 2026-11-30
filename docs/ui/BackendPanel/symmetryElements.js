@@ -227,15 +227,16 @@ const VULGAR = {
 
 /** The denominators of a cell's coordinates: a group's own, and those an n×n×n supercell divides them into. */
 const CRYSTALLOGRAPHIC_DENOMINATORS = new Set([1, 2, 3, 4, 6, 8, 12, 24]);
-const DENOMINATORS = [...Array.from({ length: 24 }, (_, i) => i + 1), 36, 48, 72];
+const DENOMINATORS = [...Array.from({ length: 24 }, (_, i) => i + 1).filter((n) => ![5, 10, 20].includes(n)), 36, 48, 72];
 
 /**
  * A coordinate as a fraction - ½, ¼, 1/12 - when it is one with a small
  * denominator, else a short decimal. The tables' own denominators (2, 3, 4,
  * 6, 8, 12, 24) are read through the noise a symmetry search leaves on its
- * translations; the others - 1/9 and 1/18 of a 3×1×1 supercell, 1/10 of a
- * 5×1×1 one - only when nearly exact, so an arbitrary decimal is not passed
- * off as one.
+ * translations; the others - 1/9 and 1/18 of a 3×1×1 supercell, 1/16 of a
+ * 2×2×2 one - only when nearly exact, so an arbitrary decimal is not passed
+ * off as one. Fifths, tenths and twentieths are left as the exact decimals
+ * they are (0.1, 0.55: an origin moved by a tenth).
  * @param {number} x
  * @param {{unicode?: boolean}} [options] unicode: vulgar-fraction glyphs (½)
  *   rather than "1/2"
