@@ -5,6 +5,9 @@ structures, typically the same cell at several volumes or pressures, relaxed. Th
 structures you have loaded, a scan computed with a potential, or a P/E/V data file. The fit plots
 open in a separate EOS Fit window in the wide dock on the right of the 3D scene; like any window,
 they can be dragged out to float or into the left bar. The **A** slider beside a plot's buttons sets that plot's font size (60–250 %, remembered for each plot; double-click it for 100 %).
+**V vs P** under the P vs V card turns it into volume against pressure (pressure across, volume
+up; remembered): its difference plots turn with it, the P difference to the right of the plot and
+the reference V difference below it.
 
 ## From loaded structures
 
@@ -72,6 +75,17 @@ it found; flagged points are marked on the plots (open diamonds) and a jump's vo
 
 Up to 150 points the checks run by themselves; with more, **Check for jumps** runs the outlier and
 jump checks. The same checks are in Python: `from crysviz.eos import analyze_eos`.
+
+## Copying the results
+
+The **⧉** beside the P-V Fit and E-V Fit headings copies that fit as text, as the Files window's
+Parameters blocks do: a heading line with the equation of state and the number of points, then
+V₀, K₀, K₀′ (and E₀) with their errors and units, and the RMS error and largest residual — the
+values the table shows. The two-branch view's **⧉** copies both branches' fits, the transition
+pressure and the volume collapse. **Copy all** (under the results) copies everything at once: what
+was fitted, both fits, the reference fit, the two branches when a jump was found, and every point
+as a tab-separated V E P table (with each point's structure), which pastes into a spreadsheet or
+a script. A single value still copies with a click on it.
 
 ## EOS trajectory
 

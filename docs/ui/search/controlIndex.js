@@ -282,6 +282,7 @@ export const CONTROL_INDEX = [
   {"panel":"eosPlots","label":"Export PNG","section":"E vs V","kind":"button"},
   {"panel":"eosPlots","label":"Expand","section":"E vs V","kind":"button"},
   {"panel":"eosPlots","label":"Show Error Plots","section":"P vs V","kind":"toggle","id":"eosErrorPlotsToggleMini"},
+  {"panel":"eosPlots","label":"V vs P","section":"P vs V","kind":"toggle","id":"eosFlipPVToggle"},
   {"panel":"eosPlots","label":"Toggle light/dark","section":"P vs V","kind":"button"},
   {"panel":"eosPlots","label":"Export PNG","section":"P vs V","kind":"button"},
   {"panel":"eosPlots","label":"Expand","section":"P vs V","kind":"button"},

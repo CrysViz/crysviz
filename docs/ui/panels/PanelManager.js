@@ -138,6 +138,9 @@ const panelPrefDefaults = {
   // Font size of each Plotly chart, by plot id (ui/plotFontScale.js); a chart
   // at the default size has no entry.
   plotFontScales: {},
+  // EOS Plots ▸ "V vs P": the P-V card drawn as V(P), pressure across
+  // (ui/EOSPlotsPanel.js).
+  eosPlotFlipPV: false,
   // Files ▸ Structure info: whether the section is unfolded
   // (ui/FileStructureSummary.js).
   fileStructureInfoOpen: false,

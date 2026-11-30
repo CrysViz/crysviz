@@ -280,6 +280,48 @@
   color: rgb(var(--copied-rgb));
 }
 
+/* A result block's heading with its copy button (as Files ▸ Parameters'
+   blocks: the button copies the block as text). */
+.eos-block-head {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  margin-bottom: var(--sp-1);
+}
+
+/* The heading's spacing moves to its row (a block's heading starts its
+   block, as before; the two-branch table's sits under the checks list). */
+.eos-results .eos-block-head > h4 {
+  flex: 1 1 auto;
+  margin: 0;
+}
+
+.eos-checks .eos-block-head {
+  margin-top: var(--sp-3);
+}
+
+/* Same look as the Files window's copy buttons (fileStructureSummary.css). */
+.eos-copy-btn {
+  background: var(--input-bg);
+  color: var(--panel-fg);
+  border: 1px solid var(--panel-border);
+  border-radius: var(--radius-4);
+  padding: 1px var(--sp-2);
+  font-size: var(--fs-sm);
+  cursor: pointer;
+}
+
+.eos-copy-btn:hover {
+  background: var(--wash-2);
+}
+
+/* Copy buttons flash in the ok state once the clipboard has the text. */
+.eos-copy-btn.eos-copied,
+.eos-pane-btn.eos-copied {
+  background: rgb(var(--ok-rgb) / 0.25);
+  color: var(--ok-bright);
+}
+
 .eos-result-table {
   width: 100%;
   border-collapse: collapse;
@@ -343,6 +385,17 @@
 .eos-plot-actions-right {
   display: flex;
   gap: var(--sp-2);
+}
+
+/* The card's mini toggles (Show Error Plots, V vs P), side by side; they
+   wrap under each other when the card is narrow. */
+.eos-plot-toggles {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: var(--sp-3);
+  row-gap: 2px;
+  min-width: 0;
 }
 
 /* Reuses the app's .toggle_switch/.toggle_slider tokens (toggle_styles.css)

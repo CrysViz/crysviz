@@ -25,7 +25,7 @@ import { spaceGroupChanges, cellShapeSteps, SPACEGROUP_TOLERANCES } from '../eos
 import { showPointsInLatticeAnalysis } from './LatticeAnalysisPanel.js';
 import { plotEV, plotPV, clearPlot, onEOSPointClick } from '../eos/eosPlots.js';
 import { runEOSScan } from '../eos/eosCompute.js';
-import { setRedrawHandler, setPlotVisible, getShowErrorPlots } from './EOSPlotsPanel.js';
+import { setRedrawHandler, setPlotVisible, getShowErrorPlots, getFlipPV } from './EOSPlotsPanel.js';
 import { openPanel, closePanel, getPanel } from './panels/PanelManager.js';
 import { ensureActiveCalculator, snapshotCurrentStructure } from './BackendPanel/AtomisticPanels.js';
 import { mountPotentialNotice, potentialLabel, potentialSource } from '../atomistic/potentialNotice.js';
@@ -35,6 +35,7 @@ import { eosRecordFromFit, eosRecordToFit } from '../eos/eosRecord.js';
 import { selectedTrajectoryContainer, checkedStructurePoints, trajectoryPoints } from './filesTablePoints.js';
 import { latticePointSeries } from '../lattice/latticeSeries.js';
 import { eosDatasetFromSeries } from '../eos/eosPoints.js';
+import { fitText, branchesText, allText } from '../eos/eosCopyText.js';
 import { onActiveStructureChange } from '../state/structures.js';
 import { TrajectoryContainer } from '../model/index.js';
 import { fileBrowser, structureShip, general } from '../state/store.js';
@@ -236,6 +237,7 @@ async function redraw(plotId) {
       referenceData: state.referenceRaw,
       referenceFit: state.referenceFit,
       showErrorPlots: getShowErrorPlots(),
+      flip: getFlipPV(),
       ...pointCtx,
     }, isExpanded);
   }
@@ -1294,6 +1296,11 @@ function renderChecks() {
       }
       table.appendChild(tr);
     });
+    const branchHead = document.createElement('div');
+    branchHead.className = 'eos-block-head';
+    branchHead.innerHTML = '<h4>Two branches</h4><button type="button" class="eos-copy-btn" data-eos-copy="branches" '
+      + 'title="Copy both branches\' fits, the transition pressure and the volume collapse">⧉</button>';
+    box.insertBefore(branchHead, actions);
     box.insertBefore(table, actions);
     const note = document.createElement('div');
     note.className = 'eos-fit-stats eos-branch-note';
@@ -1526,18 +1533,54 @@ async function resetReference(container) {
   setStatus(container, 'Reference data cleared.');
 }
 
-/** Click-to-copy on any result value: delegated so it survives the innerHTML
- *  rebuild each time addEOSPanel reruns. */
+/** The text a copy button ([data-eos-copy]) puts on the clipboard: one fit,
+ *  the two branches, or everything (eos/eosCopyText.js). */
+export function eosCopyText(which) {
+  const points = state.volumes?.length ? {
+    volumes: state.volumes, energies: state.energies, pressures: state.pressures,
+    labels: state.frameLabels?.length === state.volumes.length ? state.frameLabels : null,
+  } : null;
+  const reference = state.referenceFit
+    ? { fit: state.referenceFit, name: state.referenceName, nPoints: state.referenceRaw?.volumes?.length ?? null }
+    : null;
+  const transition = state.checks?.transition ?? null;
+  if (which === 'pv') return fitText('pv', state.pvResult);
+  if (which === 'ev') return fitText('ev', state.evResult);
+  if (which === 'branches') return branchesText(transition);
+  if (which === 'all' && (state.pvResult || state.evResult)) {
+    return allText({
+      form: (state.pvResult ?? state.evResult).form, info: dataInfoText,
+      pv: state.pvResult, ev: state.evResult, reference, transition, points,
+    });
+  }
+  return '';
+}
+
+function flashCopied(el) {
+  el.classList.add('eos-copied');
+  setTimeout(() => el.classList.remove('eos-copied'), 900);
+}
+
+/** Click-to-copy on any result value, and the copy buttons of the result
+ *  blocks: delegated so they survive the innerHTML rebuild each time
+ *  addEOSPanel reruns (and the Checks box's re-render). */
 function wireCopyToClipboard(container) {
   container.addEventListener('click', (e) => {
-    const cell = e.target.closest('.eos-copy-value');
-    if (!cell) return;
-    const text = cell.textContent.trim();
+    const target = /** @type {HTMLElement} */ (e.target);
+    const button = /** @type {HTMLElement|null} */ (target.closest('[data-eos-copy]'));
+    const cell = button ? null : target.closest('.eos-copy-value');
+    const text = button ? eosCopyText(button.dataset.eosCopy) : (cell?.textContent.trim() ?? '');
     if (!text) return;
-    navigator.clipboard?.writeText(text).then(() => {
-      cell.classList.add('eos-copied');
-      setTimeout(() => cell.classList.remove('eos-copied'), 900);
-    }).catch((error) => console.error('Copy failed:', error));
+    if (!navigator.clipboard?.writeText) {
+      setStatus(container, 'Clipboard is not available in this browser.');
+      return;
+    }
+    // The button flashes, as in the Files window; the status line keeps
+    // what it says about the fit.
+    navigator.clipboard.writeText(text).then(() => flashCopied(button ?? cell)).catch((error) => {
+      setStatus(container, 'Copy failed.');
+      console.error('Copy failed:', error);
+    });
   });
 }
 
@@ -1686,7 +1729,10 @@ export function addEOSPanel(target = 'cvPanelBody-eos') {
     <div class="eos-results control-group" hidden>
       <div class="eos-checks"></div>
       <div class="eos-pv-results">
-        <h4 id="eos-pv-title">P-V Fit</h4>
+        <div class="eos-block-head">
+          <h4 id="eos-pv-title">P-V Fit</h4>
+          <button type="button" class="eos-copy-btn" data-eos-copy="pv" title="Copy the P-V fit (parameters, errors, residuals)">⧉</button>
+        </div>
         <table class="result-table eos-result-table">
           <tr><th>Parameter</th><th>Value</th></tr>
           <tr><td>V₀</td><td class="eos-copy-value" title="Click to copy" id="eos-pv-V0"></td></tr>
@@ -1701,7 +1747,10 @@ export function addEOSPanel(target = 'cvPanelBody-eos') {
       </div>
 
       <div class="eos-ev-results">
-        <h4 id="eos-ev-title">E-V Fit</h4>
+        <div class="eos-block-head">
+          <h4 id="eos-ev-title">E-V Fit</h4>
+          <button type="button" class="eos-copy-btn" data-eos-copy="ev" title="Copy the E-V fit (parameters, errors, residuals)">⧉</button>
+        </div>
         <table class="result-table eos-result-table">
           <tr><th>Parameter</th><th>Value</th></tr>
           <tr><td>E₀</td><td class="eos-copy-value" title="Click to copy" id="eos-ev-E0"></td></tr>
@@ -1716,6 +1765,7 @@ export function addEOSPanel(target = 'cvPanelBody-eos') {
         </div>
       </div>
       <div class="eos-primary-actions-row">
+        <button type="button" id="eosCopyAllBtn" class="eos-pane-btn" data-eos-copy="all" title="Copy both fits, the reference fit, the two branches of a jump and every point (V, E, P tab-separated) as text">Copy all</button>
         <button type="button" id="eosCreateTrajBtn" class="eos-pane-btn" disabled>Create EOS trajectory…</button>
       </div>
     </div>

@@ -298,12 +298,55 @@ export async function plotEV(plotId, ctx, isExpanded = false) {
   await renderInto(plotId, data, layout);
 }
 
+/** An axis reference with x and y swapped: 'x' -> 'y', 'y2' -> 'x2',
+ *  'y domain' -> 'x domain'; 'paper' and anything else unchanged. */
+function swapAxisRef(ref) {
+  return typeof ref === 'string' ? ref.replace(/^([xy])(\d*)(?= domain$|$)/, (_, a, n) => (a === 'x' ? 'y' : 'x') + n) : ref;
+}
+
+/**
+ * A figure transposed in place: every trace's x and y (and error bars, and
+ * the %{x}/%{y} of its hover) swapped, every axis pair swapped (xaxisN <->
+ * yaxisN, their anchors and matches with them), every shape swapped. The
+ * subplot domains are mirrored about the anti-diagonal ([a, b] -> [1-b,
+ * 1-a]), so the plot at the top left stays there: a row below it becomes a
+ * column to its right, a column to its right a row below it. Titles, legend
+ * and annotations are the caller's (they do not simply transpose).
+ */
+function transposeFigure(data, layout) {
+  const swapHover = (text) => text.replace(/%\{([xy])/g, (_, a) => `%{${a === 'x' ? 'y' : 'x'}`);
+  for (const t of data) {
+    [t.x, t.y] = [t.y, t.x];
+    const { error_x: ex, error_y: ey } = t;
+    delete t.error_x;
+    delete t.error_y;
+    if (ey) t.error_x = ey;
+    if (ex) t.error_y = ex;
+    if (typeof t.hovertemplate === 'string') t.hovertemplate = swapHover(t.hovertemplate);
+  }
+  const axisKeys = Object.keys(layout).filter((k) => /^[xy]axis\d*$/.test(k));
+  const axes = axisKeys.map((k) => [k, layout[k]]);
+  axisKeys.forEach((k) => delete layout[k]);
+  for (const [key, axis] of axes) {
+    const swapped = { ...axis };
+    if (swapped.anchor) swapped.anchor = swapAxisRef(swapped.anchor);
+    if (swapped.matches) swapped.matches = swapAxisRef(swapped.matches);
+    if (Array.isArray(swapped.domain)) swapped.domain = [1 - swapped.domain[1], 1 - swapped.domain[0]];
+    layout[(key[0] === 'x' ? 'y' : 'x') + key.slice(1)] = swapped;
+  }
+  layout.shapes = (layout.shapes ?? []).map((s) => ({
+    ...s, xref: swapAxisRef(s.yref), yref: swapAxisRef(s.xref), x0: s.y0, x1: s.y1, y0: s.x0, y1: s.x1,
+  }));
+}
+
 /**
  * ctx: {
  *   volumes, pressures, pvParams: [V0,K0,K0Prime], evParams: [E0,V0,K0,K0Prime],
  *   referenceData: {volumes,pressures,errors} | null,
  *   referenceFit: {params:[V0,K0,K0Prime]} | null,
  *   showErrorPlots: boolean,
+ *   flip?: boolean (draw V(P): pressure across, volume up — the whole card
+ *     transposed, its difference plots with it),
  *   form?, labels?: string[], currentIndex?: number | null (as plotEV's),
  * }
  * A dataset without pressures (frames with no stress) has pressures and
@@ -361,6 +404,7 @@ export async function plotPV(plotId, ctx, isExpanded = false) {
   // float the legend inside that shared area (it kept overlapping the V-diff
   // scatter/axis title no matter which corner), reserve real space for it in
   // the right margin so it sits fully outside every subplot's domain.
+  // (Flipped too: the V-diff row's long legend would cover the V(P) curve.)
   const legendOutside = showVDiff;
   const legendMarginR = legendOutside ? (isExpanded ? 210 : 80) : 0;
   const legendPos = legendOutside
@@ -537,7 +581,46 @@ export async function plotPV(plotId, ctx, isExpanded = false) {
     }
   }
 
+  if (ctx.flip) flipPV(data, layout, { showPDiff, showVDiff, legendOutside, sizes, isExpanded });
   await renderInto(plotId, data, layout);
+}
+
+/** The P-V card (built as P(V)) turned into V(P): transposed, with the axis
+ *  titles, legend and parameter box placed for the new arrangement — the
+ *  main plot top left (pressure across, volume up), the P difference a
+ *  column to its right sharing its volume axis, the reference V difference
+ *  a row below sharing its pressure axis. */
+function flipPV(data, layout, { showPDiff, showVDiff, legendOutside, sizes, isExpanded }) {
+  transposeFigure(data, layout);
+  const xStandoff = isExpanded ? 15 : 6;
+  for (const [key, axis] of Object.entries(layout)) {
+    if (!/^[xy]axis\d*$/.test(key) || !axis.title) continue;
+    axis.title = axisTitle(axis.title.text, sizes.title, key[0] === 'x' ? xStandoff : undefined);
+  }
+  // Volume up the main plot always; pressure across it unless the V-diff row
+  // below carries that title (as the P-V card's P-diff row carries Volume).
+  layout.yaxis.title = axisTitle('Volume (Å³)', sizes.title);
+  if (showVDiff) delete layout.xaxis.title;
+  else layout.xaxis.title = axisTitle('Pressure (GPa)', sizes.title, xStandoff);
+  if (showPDiff) {
+    // The P-diff column shares the main plot's volume axis: its own ticks
+    // and title would only repeat them between the two plots.
+    delete layout.yaxis2.title;
+    layout.yaxis2.showticklabels = false;
+  }
+  // A V(P) curve falls from the top left to the bottom right, leaving the
+  // top right and the bottom left free: the legend goes top right (unless it
+  // has the right margin to itself), the parameter box bottom left (top
+  // centre, as in P-V, meets the legend once the P-diff column narrows the
+  // plot).
+  const mainX = layout.xaxis.domain ?? [0, 1];
+  const mainY = layout.yaxis.domain ?? [0, 1];
+  const w = mainX[1] - mainX[0];
+  const h = mainY[1] - mainY[0];
+  if (!legendOutside) Object.assign(layout.legend, { x: mainX[1] - 0.02 * w, y: mainY[1], xanchor: 'right', yanchor: 'top' });
+  if (layout.annotations?.[0]) {
+    Object.assign(layout.annotations[0], { x: mainX[0] + 0.03 * w, y: mainY[0] + 0.04 * h, xanchor: 'left', yanchor: 'bottom' });
+  }
 }
 
 export async function exportPlotAsPNG(plotId) {
