@@ -7,6 +7,9 @@
 //     focus goes back to the link
 //   - clicking a card opens that session as a new, selected row; the rows
 //     already there stay; an untouched example does not arm the reload guard
+//   - the polyhedra in the scene are always the selected row's own: the YBCO
+//     example's (Show Polyhedra on) go with the next example (off), and none
+//     are over the start-up structure on going back to it
 //   - the feature search finds "examples" and opens the gallery
 //   - `#example=<id>` opens that example at start-up, instead of the start-up
 //     structure, and leaves the address clean
@@ -51,6 +54,22 @@ async function waitSelected(page, name) {
   }, name, { timeout: 60000, polling: 300 });
   await page.waitForTimeout(800);
 }
+
+/** Every polyhedra group in the scene and whether its table was built for
+ *  the selected structure; Show Polyhedra's state. */
+async function polyhedraState(page) {
+  return page.evaluate(async () => {
+    const { app, general, fileBrowser } = await import('./state/store.js');
+    const groups = [];
+    app.scene.traverse((o) => {
+      const table = o.userData?.polyTable;
+      if (table) groups.push({ n: table.n, own: table.topo?.structure === fileBrowser.selectedStructure });
+    });
+    return { on: general.showPolyhedra, groups };
+  });
+}
+/** None with Show Polyhedra off, else only the selected structure's own. */
+const polyhedraOwnOnly = (p) => (p.on ? p.groups.every((g) => g.own) : p.groups.length === 0);
 
 async function fresh(page, hash) {
   await page.goto('about:blank'); // a real load, not a same-document hash change
@@ -132,7 +151,15 @@ async function fresh(page, hash) {
     });
     H.check(`${entry.id}: the gallery closed; the untouched example is nothing a reload would lose`,
       !state.gallery && state.atStake === false, JSON.stringify(state));
+    const poly = await polyhedraState(page);
+    H.check(`${entry.id}: no polyhedra of an earlier row stay in the scene`, polyhedraOwnOnly(poly), JSON.stringify(poly));
   }
+  // Back to the start-up structure after the examples (YBCO's polyhedra on,
+  // then the others' off): none of their polyhedra over it.
+  await page.evaluate(() => document.querySelector('#objectTable tbody tr .name-cell').click());
+  await waitSelected(page, 'oP28-C3N4');
+  const backPoly = await polyhedraState(page);
+  H.check('back on the start-up structure, no polyhedra of an example remain', polyhedraOwnOnly(backPoly), JSON.stringify(backPoly));
   const si = CATALOG.find((e) => e.id === 'si-vibration');
   if (si) {
     const frames = await page.evaluate(async () => {

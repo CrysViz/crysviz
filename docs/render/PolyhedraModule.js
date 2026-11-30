@@ -1287,6 +1287,13 @@ export function polyhedraTable() {
   return groups.polyhedraGroup?.userData?.polyTable ?? null;
 }
 
+/** Whether the polyhedra group holds anything (faces, edges, cel hull lines):
+ *  core/crystal-viewer.js updateVisualization clears what is left of them
+ *  once the feature is off. */
+export function polyhedraInScene() {
+  return (groups.polyhedraGroup?.children.length ?? 0) > 0;
+}
+
 /** How many polyhedra are drawn (a hull was built), and of those how many
  *  are shown (category visible). */
 export function polyhedraDrawnCount({ shownOnly = false } = {}) {

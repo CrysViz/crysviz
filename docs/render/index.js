@@ -100,7 +100,7 @@ export {
   updatePolyhedra, updatePolyhedraColors, setPolyhedronStyles, groupPolyhedraByCategory, holdPolyhedra, releasePolyhedra,
   resolvePolyhedronStyle, polyhedraElementKeyOf, polyhedronGroupKey, setPolyEdgeWidth, notifyColorsChanged,
   polyhedronFaceColor, applyFocusToPolyhedra, effectivePolyhedraMode,
-  polyhedraTable, polyhedraDrawnCount, polyhedronInfo, polyhedraInfo, polyhedronIndexOfKey,
+  polyhedraTable, polyhedraDrawnCount, polyhedraInScene, polyhedronInfo, polyhedraInfo, polyhedronIndexOfKey,
   polyhedronIndicesOfGroup, setPolyhedraGlow,
 } from './PolyhedraModule.js';
 

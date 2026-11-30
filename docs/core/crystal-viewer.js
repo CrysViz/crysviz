@@ -35,7 +35,7 @@ import {updateBonds,rebuildBonds,disposeBondsMesh} from '../render/index.js'
 import {updateOverlayBonds,rebuildOverlayBonds} from '../render/index.js'
 import { updateLattice,recomputeLatticeDirs} from '../render/index.js'
 import { updateAsymmetricUnit, updateAsuAtomHighlight, updateSymmetryElements } from '../render/index.js'
-import { updatePolyhedra, notifyColorsChanged } from '../render/index.js'
+import { updatePolyhedra, polyhedraInScene, notifyColorsChanged } from '../render/index.js'
 import {rebuildAtoms,updateAtoms,deriveVisibleWrapped} from '../render/index.js';
 import {rebuildOverlayAtoms,updateOverlayAtoms} from '../render/index.js';
 import {updateHydrogenBonds} from '../render/index.js';
@@ -348,8 +348,13 @@ export function updateVisualization(options = {}) {
   // Polyhedra depend on atoms/bonds/lattice, so refresh them whenever the scene
   // re-renders and the feature is on (persists across structure & frame changes).
   // Also run when "Complete Polyhedra" is on (faces hidden) so the completing atoms are
-  // computed and shown.
-  if (reRenderPolyhedra && (general.showPolyhedra || general.completePolyhedra)) updatePolyhedra();
+  // computed and shown. And while polyhedra are still in the scene with the
+  // feature off, so updatePolyhedra clears them: a .crysviz session, share
+  // link or kept view that turns it off (ui/ShareModule.js applyDisplaySettings)
+  // and the Polyhedron Inspector on close set the flag without the toggle's
+  // handler, and the polyhedra of the structure shown before stayed on screen
+  // over this one and every structure after it.
+  if (reRenderPolyhedra && (general.showPolyhedra || general.completePolyhedra || polyhedraInScene())) updatePolyhedra();
   console.timeEnd("uv:updateOther");
   // Broad safety net: every colour edit path (individual atom/bond/polyhedron,
   // element/category bulk edits, force/length colour-mode switches) ends up
