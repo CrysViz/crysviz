@@ -168,14 +168,26 @@ async function longPressAxis(page, axis) {
     H.check(`invalid "${bad}" reverts to 7.5°`, s.pref === 7.5 && s.field === '7.5' && s.stored === 7.5,
       JSON.stringify(s));
   }
-  // Typed key by key, "12" is already the step (live), so "12x" left on
-  // blur goes back to 12, the last valid value, not to the 7.5 at focus.
-  await page.fill('#axisStepInput', '');
-  await page.focus('#axisStepInput');
-  await page.keyboard.type('12x');
-  await page.evaluate(() => document.getElementById('axisStepInput').blur());
+  // Typed key by key, "200" passes through 20 and "12x" through 12 (valid,
+  // applied live); left invalid they go back to the 7.5 at focus, not to
+  // the valid prefix typed on the way.
+  for (const typed of ['200', '12x']) {
+    await page.fill('#axisStepInput', '');
+    await page.focus('#axisStepInput');
+    await page.keyboard.type(typed);
+    await page.evaluate(() => document.getElementById('axisStepInput').blur());
+    s = await stepState(page);
+    H.check(`typed "${typed}" reverts to the 7.5° at focus`, s.pref === 7.5 && s.field === '7.5' && s.stored === 7.5,
+      JSON.stringify(s));
+  }
+  // Enter commits and leaves the field (the reveal can time out, shortcuts
+  // work again); the committed step is what a later Escape returns to.
+  await page.fill('#axisStepInput', '12');
+  await page.press('#axisStepInput', 'Enter');
   s = await stepState(page);
-  H.check('"12x" reverts to the last valid 12°', s.pref === 12 && s.field === '12' && s.stored === 12, JSON.stringify(s));
+  const focusAfterEnter = await page.evaluate(() => document.activeElement?.id || '');
+  H.check('Enter commits 12° and leaves the field', s.pref === 12 && s.field === '12' && focusAfterEnter !== 'axisStepInput',
+    JSON.stringify({ s, focusAfterEnter }));
   // Escape undoes the whole edit, back to the step at focus; and it stays
   // with the field (no document-level Escape handler sees it).
   await page.evaluate(() => {

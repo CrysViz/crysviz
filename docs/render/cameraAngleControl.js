@@ -38,13 +38,23 @@ export function setAxisStepDeg(deg) {
 }
 
 // The arrows' tooltips name the step they turn by ("Rotate about X (+5°)").
+// Their accessible name stays without it: the feature search's index
+// (ui/search/controlHarvest.js) reads aria-label before title, so the
+// generated index keeps "Rotate about X (+)" instead of freezing whatever
+// step was set when it was built.
 function updateStepTitles(axis) {
   const name = axis === 'x' || axis === 'y' || axis === 'z' ? axis.toUpperCase() : axis;
   const amount = `${Math.round(stepDeg * 1000) / 1000}°`;
   const up = document.getElementById(`${axis}Up`);
   const down = document.getElementById(`${axis}Down`);
-  if (up) up.title = `Rotate about ${name} (+${amount})`;
-  if (down) down.title = `Rotate about ${name} (−${amount})`;
+  if (up) {
+    up.setAttribute('aria-label', `Rotate about ${name} (+)`);
+    up.title = `Rotate about ${name} (+${amount})`;
+  }
+  if (down) {
+    down.setAttribute('aria-label', `Rotate about ${name} (−)`);
+    down.title = `Rotate about ${name} (−${amount})`;
+  }
 }
 
 // The step field (.axis-step-field) is shown whenever any arrows are: On

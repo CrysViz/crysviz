@@ -429,6 +429,14 @@
     display: none;
   }
 
+  /* 16px or more: iOS Safari zooms the whole page into a focused input
+     whose text is smaller. */
+  #cameraTools .axis-step-input {
+    width: 100%;
+    height: 24px;
+    font-size: max(16px, var(--fs-sm));
+  }
+
   #cameraTools.camera-axis-steps-on .axis-step-field {
     position: static;
     grid-column: 2;

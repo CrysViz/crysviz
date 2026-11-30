@@ -41,9 +41,11 @@ function setAxisStepDegPref(deg, source = null) {
 /**
  * A step-angle text box. A valid number takes effect while it is typed, so a
  * ▲/▼ click right after typing (no Enter) already turns by it; Enter or
- * leaving the box tidies the text, and anything invalid at that point
- * reverts to the last valid step (what the arrows turn by now). Escape
- * undoes the whole edit, back to the step the box had when focused.
+ * leaving the box tidies the text. Anything invalid at that point goes back
+ * to the step the box had when it was focused, not to a valid prefix typed
+ * on the way ("200" passes through 20, which must not stick). Enter also
+ * leaves the box, so a long-press reveal can time out and the app's
+ * shortcuts work again. Escape undoes the whole edit the same way.
  * Text, not type=number: a number input reads "2,5" as empty in a
  * point-decimal locale and draws spinners the toolbar has no room for.
  * Typing here never reaches the app's shortcuts: KeyboardShortcuts.js
@@ -62,8 +64,12 @@ function createStepInput(id) {
   input.value = String(getAxisStepDeg());
   input.setAttribute('aria-label', 'Step angle (degrees)');
   let atFocus = getAxisStepDeg();
-  // Valid → that step; anything else → the last valid one, re-shown.
-  const commit = () => setAxisStepDegPref(parseAxisStepDeg(input.value) ?? getAxisStepDeg());
+  // Valid → that step; anything else → the step at focus, re-shown. The
+  // committed value is the new starting point for the next Escape.
+  const commit = () => {
+    setAxisStepDegPref(parseAxisStepDeg(input.value) ?? atFocus);
+    atFocus = getAxisStepDeg();
+  };
   input.addEventListener('focus', () => { atFocus = getAxisStepDeg(); });
   input.addEventListener('input', () => {
     const deg = parseAxisStepDeg(input.value);
@@ -73,7 +79,7 @@ function createStepInput(id) {
   input.addEventListener('keydown', (e) => {
     if (e.key === 'Enter') {
       commit();
-      input.select();
+      input.blur();
     } else if (e.key === 'Escape') {
       // This Escape belongs to the field: keep it from the document-level
       // Escape handlers (closing an expanded side-dock item, ...). The ≡
