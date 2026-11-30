@@ -419,6 +419,17 @@ async function cleanUpStore() {
 // ---------------------------------------------------------------------------
 
 
+// A tab without ?experimental keeps nothing, but it writes its whole panel
+// prefs object (with keepStructures as it read it at its start) whenever any
+// setting changes: it follows the other tabs' value, so a stale one can never
+// turn keeping off (deleting what is kept) or on in a tab that keeps.
+if (typeof window !== 'undefined' && !isExperimentalMode()) {
+  window.addEventListener('storage', (event) => {
+    if (event.key !== 'panelPrefs') return;
+    try { syncPanelPref(KEEP_PREF, JSON.parse(event.newValue || '{}')?.[KEEP_PREF] === true); } catch { /* malformed */ }
+  });
+}
+
 /** Whether the user turned keeping on (remembered in this browser). Keeping
  *  is experimental for now: off without ?experimental on the address
  *  (debug/experimentalMode.js), whatever the switch was left at. */

@@ -28,6 +28,7 @@ import { choiceDialog } from './ConfirmModal.js';
 import { getPanelPref } from './panels/PanelManager.js';
 import { exampleSignature } from '../state/exampleSignature.js';
 import { keepStatus, keptCoversEverything, flushKept } from '../state/keepState.js';
+import { isExperimentalMode } from '../debug/experimentalMode.js';
 
 let leaving = false; // set once the user chose to reload: let it through
 let dialogOpen = false;
@@ -67,6 +68,12 @@ function lossText() {
   }
   const n = (structureShip.container || []).filter(structureAtStake).length;
   if (!n) return null;
+  // Keep structures is experimental (?experimental): without the flag there
+  // is no such switch to point to.
+  if (!isExperimentalMode()) {
+    return `${n === 1 ? 'The loaded structure' : `All ${n} loaded structures`} will be lost: CrysViz does not save structures in the browser. `
+      + 'To keep them, download them first (Files ▸ Download ▸ CrysViz keeps everything in one file).';
+  }
   return `${n === 1 ? 'The loaded structure' : `All ${n} loaded structures`} will be lost: CrysViz does not save structures `
     + 'in the browser unless Settings ▸ Storage ▸ Keep structures after reload is on. To keep them, download them first '
     + '(Files ▸ Download ▸ CrysViz keeps everything in one file) or turn that on.';
@@ -126,8 +133,8 @@ export async function confirmAppReload(action) {
     const n = (structureShip.container || []).filter(structureAtStake).length;
     if (n > 0) {
       lost.push(`${n === 1 ? 'the loaded structure' : `all ${n} loaded structures`} `
-        + '(to keep them, download them first: Files ▸ Download ▸ CrysViz keeps everything in one file, '
-        + 'or turn on Settings ▸ Storage ▸ Keep structures after reload)');
+        + '(to keep them, download them first: Files ▸ Download ▸ CrysViz keeps everything in one file'
+        + (isExperimentalMode() ? ', or turn on Settings ▸ Storage ▸ Keep structures after reload)' : ')'));
     }
   }
   lost.push('relaxations, MD runs, scans and benchmarks still running');

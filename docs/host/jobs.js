@@ -62,6 +62,10 @@ export function startJob(kind, run) {
       (error) => { job.error = safeError(error, 'JOB_FAILED'); job.status = 'failed'; })
     .finally(() => {
       job.finishedAt = Date.now();
+      // The run's trajectory (set by runMD/runRelax for Keep structures): the
+      // jobs map is kept for wait_job, and must not keep every trajectory a
+      // run ever made in memory with it.
+      delete job.container;
       job.active = activeNow();
       for (const wake of job.waiters.splice(0)) wake();
       changed();

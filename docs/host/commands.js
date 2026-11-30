@@ -1256,16 +1256,23 @@ export const COMMAND_HANDLERS = Object.freeze({
     // with the save stride that fits. Continue MD grows the trajectory.
     {
       const { checkRunMemory } = await import('../ui/TrajectoryMemoryLimit.js');
+      const { isDiskFrameStore } = await import('../io/diskFrameStore.js');
       const container = structureShip.container[fileBrowser.selectedRowIndex];
       const tip = container?.structures?.[container.structures.length - 1] === structure && !!structure?.velocities;
-      const memory = checkRunMemory({
-        atoms: structure?.atoms?.length ?? 0, steps, saveStride, existingFrames: tip ? container.frameCount : 1,
-      });
-      if (!memory.fits) {
+      // Continuing a trajectory whose frames are on disk (?experimental): the
+      // run goes on there, costing memory a few hundred bytes a frame.
+      const onDisk = tip && isDiskFrameStore(container?.store);
+      const existingFrames = tip ? container.frameCount : 1;
+      const memory = checkRunMemory({ atoms: structure?.atoms?.length ?? 0, steps, saveStride, existingFrames });
+      if (!onDisk && !memory.fits) {
         const gib = (memory.bytes / 2 ** 30).toFixed(1);
+        const already = checkRunMemory({ atoms: structure?.atoms?.length ?? 0, steps: 0, saveStride: 1, existingFrames });
+        const way = memory.fitStride ? `; saveStride ${memory.fitStride} fits`
+          : (!already.fits || already.bytes >= memory.limitGiB * 2 ** 30
+            ? '; the trajectory alone is at the limit: raise it (Settings ▸ Memory) to continue it'
+            : '; fewer steps are needed');
         throw commandError('MEMORY_LIMIT', `Saving every ${saveStride} of ${steps} steps would keep about ${gib} GiB of frames, `
-          + `above the trajectory memory limit of ${memory.limitGiB} GiB (Settings ▸ Memory)`
-          + (memory.fitStride ? `; saveStride ${memory.fitStride} fits` : '; fewer steps are needed'));
+          + `above the trajectory memory limit of ${memory.limitGiB} GiB (Settings ▸ Memory)${way}`);
       }
     }
     const { recommendedTimestepFs } = await import('../atomistic/MD.js');

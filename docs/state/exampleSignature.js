@@ -9,6 +9,7 @@
 // one the user has coloured, measured, edited or tiled.
 
 import { measurements } from './store.js';
+import { SHARED_STYLE_DICTS } from '../model/materializeFrame.js';
 
 function fnv1a(text) {
   let h = 0x811c9dc5;
@@ -35,6 +36,11 @@ function structureParts(container) {
       const p = Array.isArray(a?.position) ? a.position.map(num).join(',') : '';
       parts.push(`${a?.element}|${p}|${a?.color}|${a?.opacity}|${a?.radiusScale}|${a?.hidden ? 1 : 0}`);
     }
+    // The category/material styles and polyhedra settings (model/
+    // materializeFrame.js SHARED_STYLE_DICTS): a restyled bond category is a
+    // change too.
+    parts.push(`D${JSON.stringify(SHARED_STYLE_DICTS.map((k) => s[k] ?? null))}`,
+      `Q${JSON.stringify(s.polyhedraSettings ? [s.polyhedraSettings.useChemicalFilter, s.polyhedraSettings.detectCages] : null)}`);
     parts.push(`F${arrowsKey(s.forces)}`, `S${arrowsKey(s.spins)}`,
       `P${JSON.stringify((s.planes ?? []).map((pl) => pl?.params ?? null))}`,
       `R${JSON.stringify(s.focusRegions ?? null)}`, `X${JSON.stringify(s.supercell ?? null)}`);

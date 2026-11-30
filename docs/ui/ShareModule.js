@@ -2172,8 +2172,9 @@ export async function loadCrysvizFile(content, fileName = 'file.crysviz', { kept
   // Optional embedder-supplied menu links (widget mode only; full app ignores).
   container.menuLinks = validateMenuLinks(state.menuLinks);
   // An EOS trajectory: its fit opens in the EOS window (not in widget mode,
-  // which has no windows).
-  if (container.eos && !document.body.classList.contains('widget-mode')) {
+  // which has no windows, nor for kept rows restored at start-up, which must
+  // not take the window from what was opened: Show saved EOS brings it).
+  if (container.eos && !keptFrames && !document.body.classList.contains('widget-mode')) {
     import('./EOSPanel.js')
       .then((m) => m.showStoredEOS(container))
       .catch((error) => console.error('Could not show the saved EOS:', error));

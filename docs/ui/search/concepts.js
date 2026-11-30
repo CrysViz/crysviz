@@ -355,7 +355,8 @@ export const CONCEPTS = [
   { to: { control: 'resetUiButton' }, phrases: ['reset layout', 'reset windows', 'default layout', 'windows in a mess'] },
   { to: { control: 'clearLocalDataButton' }, phrases: ['clear cache', 'forget settings', 'reset everything', 'factory reset', 'delete stored data'] },
   { to: { control: 'disableLeaveWarningToggle' }, phrases: ['reload warning', 'leave site warning', 'stop asking before reload'] },
-  { to: { control: 'keepStructuresToggle' }, phrases: ['keep structures', 'save structures in browser', 'restore after reload', 'remember loaded files', 'persistent storage', 'opfs', 'reload safe'] },
+  // Keep structures (Settings ▸ Storage) is experimental for now (?experimental):
+  // its switch is not built without the flag, so no search target yet.
   { to: { control: 'disableRaytraceWarningToggle' }, phrases: ['ray tracing warning'] },
   { to: { control: 'collapsePotentialCaveatToggle' }, phrases: [
     'hide mlip warning', 'collapse accuracy warning', 'hide accuracy warning', 'machine learned potential warning',

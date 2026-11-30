@@ -776,7 +776,10 @@ export class TrajectoryContainer extends StructureContainer {
       ? JSON.stringify({ ...live, attached: undefined },
         (_key, value) => (value instanceof Map ? [...value.entries()] : value))
       : '';
-    return { digest: parts.map(([step, e]) => `${step}=${e}`).join(';'), live: liveText, step: this._liveStep };
+    // The trajectory-wide styles (category colours, materials, polyhedra
+    // settings) are not per frame: their state, in full, is part of it.
+    const shared = JSON.stringify(this.sharedStyles() ?? null);
+    return { digest: `${parts.map(([step, e]) => `${step}=${e}`).join(';')}|shared=${shared}`, live: liveText, step: this._liveStep };
   }
 
   /**
