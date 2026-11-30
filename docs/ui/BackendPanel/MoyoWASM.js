@@ -31,7 +31,7 @@ import {
 } from '../../render/index.js';
 import {
   symmetryElementsInCell, rowMajorOperations, groupByLatticeTranslation, formatFraction, conventionalTransform,
-  formatDirection, lettersInOwnAxes,
+  formatDirection, letterAxes,
 } from './symmetryElements.js';
 import { symbolView, cartesianDirection, isAlongDirection, fullSymbol } from './symmetrySymbol.js';
 import { setViewDirection } from '../WindowAndSceneControls.js';
@@ -758,15 +758,17 @@ const ENANTIOMORPH = Object.fromEntries([[76, 78], [91, 95], [92, 96], [144, 145
 
 /**
  * Which axes a cell drawn in ("Draw in this cell") reads its glide letters
- * in: 'own' when it is the conventional cell in another setting (the
- * transformation is unimodular: axes swapped or turned, another origin or
- * cell choice), 'conventional' for a supercell or a primitive cell (letters
- * of the conventional cell), 'cell' when the relation is unknown.
+ * in (letterAxes, symmetryElements.js): 'own' when it is the conventional
+ * cell in another setting (axes swapped or turned, another origin or cell
+ * choice), 'reduced' for a supercell that divides into conventional cells
+ * (their letters, with the axes on screen), 'conventional' otherwise (a
+ * primitive cell, say), 'cell' when the relation is unknown.
  * @param {number[] | null} P x_conv = P x, row-major
+ * @param {Array<{rotation: number[], translation: number[]}>} operations the cell's true ones
  */
-function lettersFrame(P) {
+function lettersFrame(P, operations) {
   if (!P) return 'cell';
-  return lettersInOwnAxes(P) ? 'own' : 'conventional';
+  return letterAxes(P, operations).frame;
 }
 
 /**
@@ -964,9 +966,15 @@ async function computeSymmetryElements(tolerance, setStatus, { families, previou
     + a[2] * (b[0] * c[1] - b[1] * c[0]);
   // Only true symmetry operations of what is on screen (see trueOperations).
   const cellOperations = trueOperations(rowMajorOperations(operations), structure, tolerance);
+  // The group's number decides the hexagonal letter frame (a supercell may
+  // have lost its 3-fold); the lattice keeps glides shortest and drops any
+  // matrix that is no isometry of the cell.
+  const number0 = result.spg_number;
   const elements = symmetryElementsInCell(cellOperations, {
     handedness: Math.sign(det) || 1,
     conventional: here?.conventional ?? null,
+    hexagonal: number0 >= 143 && number0 <= 194,
+    lattice: structure.lattice,
   });
   // Left-handed axes: moyo names the partner of an enantiomorphic group.
   const partner = det < 0 ? ENANTIOMORPH[result.spg_number] : undefined;
@@ -988,7 +996,7 @@ async function computeSymmetryElements(tolerance, setStatus, { families, previou
       // axes the glide letters are read in, and what of the group it cannot hold.
       cell: here ? {
         description: here.description,
-        letters: lettersFrame(here.conventional),
+        letters: lettersFrame(here.conventional, cellOperations),
         partial: missingSymmetry(cellOperations, number, symbol),
       } : null,
     },
@@ -1645,6 +1653,7 @@ function syncSymmetryElementsCard() {
   // the directions, positions and letters are.
   const letters = {
     own: 'so are the glide letters (it is the conventional cell in another setting).',
+    reduced: 'the glide letters are those of the conventional cell, read with this cell\'s axes.',
     conventional: 'the glide letters are those of the conventional cell.',
     cell: 'so are the glide letters, which may differ from the tables.',
   }[info.cell?.letters ?? 'cell'];

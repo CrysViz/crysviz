@@ -129,8 +129,9 @@ which of these it is (for example "a 2×2×1 supercell of the conventional cell"
   new structure: a supercell gets every copy of each element in it. Positions and directions in the
   list are in that cell's axes. A cell that is the conventional one in another setting (its axes in
   another order or direction, another origin or cell choice — Pbnm for Pnma, say) reads the glide
-  letters in its own axes too, so a line reads `b ⊥ [100]` there; a supercell or a primitive cell of
-  a centred lattice keeps the conventional cell's letters. The card says which (when the relation
+  letters in its own axes too, so a line reads `b ⊥ [100]` there; a supercell reads them as the
+  conventional cell would with the axes on screen (a glide along the b on screen is a `b`), and a
+  primitive cell of a centred lattice keeps the conventional cell's letters. The card says which (when the relation
   to the conventional cell cannot be worked out, the letters are read in the cell's own axes and may
   differ from the tables). The symbol's parts are taken to the same cell: a rhombohedral cell's
   3-fold axis is its [111], a cell with its axes in another order shows each part on the axis it is
