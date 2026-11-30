@@ -299,3 +299,22 @@
   box-shadow: 0 0 0 1px rgb(var(--shadow-rgb) / 0.5);
   pointer-events: none;
 }
+
+/* Ray / path tracing is on (ShowroomPanel.js): recording is slow and free
+   recording is off. Amber edge, like the symmetry window's stale note: a
+   caution, not an error. */
+.showroom-warning {
+  margin: 0;
+  padding: var(--sp-2) var(--sp-3);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--line-1);
+  border-left: 3px solid rgb(var(--warn-rgb) / 0.7);
+  background: var(--wash-0);
+  color: var(--fg-85);
+  font-size: var(--fs-sm);
+  line-height: var(--lh-normal);
+}
+
+.showroom-warning[hidden] {
+  display: none;
+}

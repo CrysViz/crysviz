@@ -25,7 +25,8 @@ import { downloadBlob, currentBaseName } from './SavePanel.js';
 import { openCropOverlay } from './CropOverlay.js';
 import { closeMobilePanel, isCompactViewport } from './MobileMenu.js';
 import { isSideDockActive, setSideDockCollapsed, getSideDockLayout } from './panels/SideDock.js';
-import { fileBrowser } from '../state/store.js';
+import { fileBrowser, general } from '../state/store.js';
+import { PIPELINE_CHANGED_EVENT } from '../render/pipeline/index.js';
 import { onActiveStructureChange, getContainerCount } from '../state/structures.js';
 import {
   startTurntablePreview, recordTurntable, startFreeRecording, probeVideoFormat,
@@ -327,6 +328,13 @@ function createShowroomDom() {
   const note = document.createElement('p');
   note.className = 'showroom-note';
   note.id = 'showroomNote';
+  // Ray / path tracing: a warning box, not a note line — recording is slow
+  // and free recording is off (refresh() fills and shows it).
+  const tracerWarning = document.createElement('div');
+  tracerWarning.className = 'showroom-warning';
+  tracerWarning.id = 'showroomTracerWarning';
+  tracerWarning.setAttribute('role', 'status');
+  tracerWarning.hidden = true;
 
   const actions = document.createElement('div');
   actions.className = 'showroom-actions';
@@ -354,11 +362,11 @@ function createShowroomDom() {
   status.id = 'showroomStatus';
   status.setAttribute('role', 'status');
 
-  root.append(modes, fieldset, info, note, actions, progress, status);
+  root.append(modes, fieldset, info, tracerWarning, note, actions, progress, status);
   return {
     root, modeTurn, modeFree, fieldset, turn, axis: axis.select, direction: direction.select,
     slider, seconds, degOut, fps: fps.select, resolution: resolution.select, quality: quality.select, area: area.select,
-    structureOnly, info, note, previewBtn, recordBtn, startBtn, progress, fill, progressText,
+    structureOnly, info, note, tracerWarning, previewBtn, recordBtn, startBtn, progress, fill, progressText,
     cancelBtn, status,
   };
 }
@@ -499,7 +507,9 @@ function refresh() {
   const freeRunning = job?.kind === 'free';
   els.startBtn.textContent = freeRunning ? '■ Stop recording' : '● Start recording';
   els.startBtn.classList.toggle('showroom-recording', freeRunning);
-  els.startBtn.disabled = busy && !freeRunning;
+  const tracer = isTracerPipelineActive();
+  els.startBtn.disabled = (busy && !freeRunning) || (tracer && !freeRunning);
+  els.startBtn.title = tracer && !freeRunning ? freeRecordingOffText() : '';
   els.progress.hidden = job?.kind !== 'turntable';
 
   const { crop, aspect } = plannedArea();
@@ -530,15 +540,18 @@ function refresh() {
     });
   }
 
-  const notes = [];
-  if (turntable && isTracerPipelineActive()) {
-    const samples = tracerSamplesPerFrame();
-    notes.push(`Ray tracing is on: Record traces each of the ${frames} frames to `
-      + `${samples || 'full'} samples, which can take a long time. For a quick video, pick a `
-      + 'raster style in Visual ▸ Rendering first.');
+  els.tracerWarning.hidden = !tracer;
+  if (tracer) {
+    els.tracerWarning.textContent = turntable
+      ? `${tracerName()} is on: Record renders each of the ${frames} frames fully`
+        + `${tracerSamplesPerFrame() ? ` (${tracerSamplesPerFrame()} samples)` : ''}, so it can take a long time, especially `
+        + 'without a dedicated graphics card. Its fine grain also costs sharpness in a video: '
+        + 'choose Quality: High. For a quick video, pick a raster style in Visual ▸ Rendering.'
+      : freeRecordingOffText();
   }
+
+  const notes = [];
   if (!turntable) {
-    if (isTracerPipelineActive()) notes.push('Ray tracing is on: the recording shows the view refining as it does on screen.');
     const limit = recordingLimitSeconds(pickBitrate({ width: size.width, height: size.height, fps, quality, codec: lastProbe.format?.codec ?? 'avc' }));
     notes.push(`Kept in memory until saved: stops by itself at ${Math.round(MAX_RECORDING_BYTES / 1e6)} MB `
       + `(about ${Math.max(1, Math.round(limit / 60))} min at this size; longer while the view is still).`);
@@ -781,6 +794,7 @@ const AUTO_STOP_REASONS = {
   duration: 'it reached the time limit',
   resized: 'the view was resized',
   error: 'the video encoder failed',
+  tracer: 'ray or path tracing was switched on (free recording needs a raster style)',
 };
 
 /** The innermost message of an error and its causes ("Video encoding
@@ -830,6 +844,10 @@ function escapeIsForSomethingElse(e) {
 async function beginFreeRecording() {
   if (job || starting) return;
   if (imageExportRunning()) return;
+  if (isTracerPipelineActive()) {
+    setStatus(freeRecordingOffText());
+    return;
+  }
   stopPreview();
   setStatus('');
   starting = true;
@@ -899,7 +917,7 @@ function foldWindowWhileRecording() {
 }
 
 /** Stop the free recording and download what it holds.
- *  @param {{reason?: 'size'|'duration'|'resized'|'error', error?: Error}} [auto] why it
+ *  @param {{reason?: 'size'|'duration'|'resized'|'error'|'tracer', error?: Error}} [auto] why it
  *    stopped by itself (leads the status line) */
 async function stopFreeRecording({ reason, error } = {}) {
   const j = job;
@@ -1043,9 +1061,27 @@ let structuresWatched = false;
  *  one (stopped / cancelled); a free recording ends — and is saved — when a
  *  NEW structure loads (switching between loaded rows, or trajectory frames,
  *  is part of what one records). */
+/** "Ray tracing" / "Path tracing", for the active tracer. */
+function tracerName() {
+  return general.renderPipeline === 'pathtrace' ? 'Path tracing' : 'Ray tracing';
+}
+
+/** Why free recording is off under a tracer, and what to do instead. */
+function freeRecordingOffText() {
+  return `Free recording is off while ${tracerName().toLowerCase()} is on: the view is grainy `
+    + 'whenever it moves. Pick a raster style in Visual ▸ Rendering, or use Showroom 360°, '
+    + 'which renders every frame fully.';
+}
+
 function watchStructures() {
   if (structuresWatched) return;
   structuresWatched = true;
+  // A switch to ray or path tracing during a free recording ends it (and
+  // saves what was recorded); any switch updates the warning and buttons.
+  window.addEventListener(PIPELINE_CHANGED_EVENT, () => {
+    if (job?.kind === 'free' && isTracerPipelineActive()) void stopFreeRecording({ reason: 'tracer' });
+    refresh();
+  });
   let row = fileBrowser.selectedRow;
   onActiveStructureChange(() => {
     const rowChanged = fileBrowser.selectedRow !== row;

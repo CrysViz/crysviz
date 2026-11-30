@@ -874,6 +874,44 @@ async function downloadOf(page, action, timeout = 120000) {
   }
   await page.evaluate(() => { const c = document.getElementById('showroomStructureOnly'); if (c.checked) c.click(); });
 
+  // --- ray / path tracing: a warning; free recording is off ------------------
+  // Only the render style is switched — nothing waits for a trace to converge,
+  // so this stays cheap without a GPU.
+  const tracerState = () => page.evaluate(() => {
+    const w = document.getElementById('showroomTracerWarning');
+    const start = document.getElementById('showroomStartBtn');
+    return { warning: !w.hidden && w.getClientRects().length > 0, text: w.textContent, startDisabled: start.disabled, startTitle: start.title };
+  });
+  await page.evaluate(async () => { (await import('./state/store.js')).general.rtResolutionScale = 0.3; });
+  await page.click('#showroomModeTurntable');
+  await H.setSelect(page, 'renderPipelineMenu', 'raytrace');
+  await page.waitForTimeout(300);
+  let tr = await tracerState();
+  H.check('ray tracing: the 360° mode shows a warning (slow, Quality: High)',
+    tr.warning && /Ray tracing is on/.test(tr.text) && /Quality: High/.test(tr.text), tr.text.slice(0, 120));
+  await page.click('#showroomModeFree');
+  await page.waitForTimeout(200);
+  tr = await tracerState();
+  H.check('ray tracing: free recording is off, with the reason', tr.warning && tr.startDisabled
+    && /Free recording is off/.test(tr.text) && /Free recording is off/.test(tr.startTitle), JSON.stringify(tr).slice(0, 200));
+  await H.setSelect(page, 'renderPipelineMenu', 'forward');
+  await page.waitForTimeout(300);
+  tr = await tracerState();
+  H.check('back to a raster style: no warning, Start enabled', !tr.warning && !tr.startDisabled, JSON.stringify(tr).slice(0, 160));
+  // Switching to ray tracing during a free recording stops it and saves it.
+  await H.setSelect(page, 'showroomArea', 'view');
+  const switched = await downloadOf(page, async () => {
+    await page.click('#showroomStartBtn');
+    await page.waitForSelector('#showroomRecIndicator', { timeout: 10000 });
+    await page.waitForTimeout(800);
+    await H.setSelect(page, 'renderPipelineMenu', 'raytrace');
+  }, 60000);
+  const switchedStatus = await page.textContent('#showroomStatus');
+  H.check('switching to ray tracing mid-recording stops it, saves the file and says why',
+    switched.size > 0 && /ray or path tracing was switched on/.test(switchedStatus) && !(await page.isVisible('#showroomRecIndicator')),
+    `${switched.size} B · ${switchedStatus.slice(0, 120)}`);
+  await H.setSelect(page, 'renderPipelineMenu', 'forward');
+
   H.check('no page errors', errors.length === 0, errors.slice(0, 3).join(' | '));
   await H.finish(browser);
 })().catch(H.crash);

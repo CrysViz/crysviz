@@ -67,6 +67,9 @@ export function isTracerPipelineActive() {
   return id === 'raytrace' || id === 'pathtrace';
 }
 
+/** Fired on window after setActivePipeline switched the render style. */
+export const PIPELINE_CHANGED_EVENT = 'crysviz:pipeline-changed';
+
 /**
  * Activate a pipeline by id (unknown ids fall back to forward). Disposes the
  * previous pipeline, installs the new one as the transparency-policy delegate,
@@ -94,6 +97,11 @@ export function setActivePipeline(id) {
   // ForwardPipeline so the tracers can reuse it without an import cycle).
   pipeline.reapplyTransparencyToScene();
   requestRender();
+  // Windows whose options depend on the style (the Showroom window: free
+  // recording is off under the tracers) follow the switch at once.
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent(PIPELINE_CHANGED_EVENT, { detail: { id: pipeline.id } }));
+  }
   return pipeline;
 }
 

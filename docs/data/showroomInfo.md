@@ -12,7 +12,7 @@ The structure turns once, all the way round, and the video loops seamlessly: set
 - **▶ Preview** plays the turn in the view at the chosen speed until **■ Stop preview**, which puts the view back where it was. Grabbing the view (drag, wheel) or loading a structure ends the preview where it is.
 - **● Record** renders every frame offline at the chosen size — independent of the screen and of how fast the computer is — then downloads `<structure>_showroom.mp4`. The view is put back exactly afterwards. **Cancel** stops it.
 
-With ray or path tracing on, every frame is traced to full quality, which can take a long time; switch to a raster style in **Visual ▸ Rendering** for a quick video.
+With ray or path tracing on, a warning in this window says so: every frame is traced to full quality, which can take a long time (especially without a dedicated graphics card), and the fine grain of ray tracing costs some sharpness in a video, so choose **Quality: High**. Switch to a raster style in **Visual ▸ Rendering** for a quick video. Free recording is off while ray or path tracing is on, because the view is grainy whenever it moves; switching to a tracer during a free recording stops it and saves what was recorded.
 
 ## Free recording
 
