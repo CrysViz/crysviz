@@ -33,6 +33,7 @@ import {
   symmetryElementsInCell, rowMajorOperations, groupByLatticeTranslation, formatFraction, conventionalTransform,
   formatDirection, letterAxes,
 } from './symmetryElements.js';
+import { trueCellOperations, cellFrame, describeCell } from './symmetryFrame.js';
 import { symbolView, cartesianDirection, isAlongDirection, fullSymbol } from './symmetrySymbol.js';
 import { setViewDirection } from '../WindowAndSceneControls.js';
 import {
@@ -399,7 +400,7 @@ export async function addMoyoPanel(target = "cvPanelBody-symmetry") {
       let symmetrised = false;
       if (!isConventionalCellDisplayed(result, structure, getTol())) {
         if (!asuCellChoice.has(selected)) {
-          const choice = await askAsuCell(result, selected);
+          const choice = await askAsuCell(result, selected, getTol());
           if (fileBrowser.selectedStructure !== selected) {
             setStatus('The structure changed while the question was open — nothing was drawn');
             syncAsuButton();
@@ -582,97 +583,53 @@ const symElCellChoice = new WeakMap();
 const asuCellChoice = new WeakMap();
 
 /**
- * x_conv = P x for the structure moyo just analysed (getConvUnit's result), or
- * null when it cannot be told (conventionalTransform).
+ * The structure moyo just analysed (getConvUnit's result) next to its
+ * conventional cell (cellFrame): x_conv = P x - taken to the cell's own axes
+ * when they already are a conventional cell of the group, or a supercell of
+ * one - or null when it cannot be told (conventionalTransform); with the
+ * cell's true operations (trueCellOperations), worked out once per moyo run
+ * and shared with the elements drawn after.
+ * @returns {import('./symmetryFrame.js').CellFrame & {operations: any[]}}
  */
 function conventionalFrameOf(result, structure, tolerance = defaultSymprec()) {
+  const operations = trueCellOperations(result.operations, structure, tolerance);
+  let P = null;
   try {
-    return conventionalTransform(structure.lattice, result.lattice, result.std_rotation,
-      trueOperations(rowMajorOperations(result.operations ?? []), structure, tolerance));
+    P = conventionalTransform(structure.lattice, result.lattice, result.std_rotation, operations);
+  } catch {
+    P = null;
+  }
+  try {
+    return {
+      ...cellFrame(P, {
+        operations,
+        lattice: structure.lattice,
+        tolerance,
+        all: () => rowMajorOperations(result.operations ?? []),
+        linear: result.std_linear ?? null,
+        originShift: result.std_origin_shift ?? null,
+        standard: () => standardCellOperations(result, tolerance),
+      }),
+      operations,
+    };
+  } catch {
+    return { conventional: P, setting: null, divisions: null, origin: null, operations };
+  }
+}
+
+/**
+ * The group's operations in moyo's standard cell (getConvUnit's), row-major,
+ * from moyo on that cell: the whole group, which a supercell may hold only
+ * part of. Null if moyo fails on it.
+ */
+function standardCellOperations(result, tolerance) {
+  try {
+    const numbers = result.elements.map((el) => PT_INVERTED[el]);
+    const cell = { positions: result.positions, lattice: { basis: result.lattice.flat() }, numbers };
+    return rowMajorOperations(analyze_cell(JSON.stringify(cell), tolerance, 'Standard').operations ?? []);
   } catch {
     return null;
   }
-}
-
-/**
- * The operations that really are symmetry operations of the structure. For a
- * supercell that breaks the lattice's symmetry (a 3×1×1 cell of a cubic
- * crystal, say) moyo reports rounded matrices that are none: singular ones,
- * det ±2 ones, unimodular ones that are no isometry of the cell. None of them
- * may draw an element, count as a rotation or decide a letter. Kept: W with
- * det ±1 and Wᵀ G W = G (G the cell's metric, within the tolerance), mapping
- * every atom moyo saw (the visible ones) onto an atom of its species.
- * @param {Array<{rotation: number[], translation: number[]}>} operations row-major, fractional, the cell's
- * @param {any} structure
- * @param {number} tolerance moyo's, in Å
- */
-function trueOperations(operations, structure, tolerance) {
-  const L = structure.lattice;
-  const G = [0, 1, 2].map((i) => [0, 1, 2].map((j) => L[i][0] * L[j][0] + L[i][1] * L[j][1] + L[i][2] * L[j][2]));
-  const longest = Math.sqrt(Math.max(G[0][0], G[1][1], G[2][2]));
-  const metricTol = 4 * tolerance * longest + 1e-6;
-  const atomTol = 2 * tolerance + 1e-6;
-  const atoms = (structure.atoms ?? []).map((atom, i) => ({ atom, species: structure.elements?.[i] }))
-    .filter(({ atom }) => !atom.hidden && atom.position?.every(Number.isFinite));
-  const cartesian = (f) => [0, 1, 2].map((k) => f[0] * L[0][k] + f[1] * L[1][k] + f[2] * L[2][k]);
-  return operations.filter(({ rotation: W, translation: w }) => {
-    const det = W[0] * (W[4] * W[8] - W[5] * W[7]) - W[1] * (W[3] * W[8] - W[5] * W[6])
-      + W[2] * (W[3] * W[7] - W[4] * W[6]);
-    if (Math.abs(Math.abs(det) - 1) > 1e-6) return false;
-    for (let i = 0; i < 3; i += 1) {
-      for (let j = 0; j < 3; j += 1) {
-        let g = 0;
-        for (let k = 0; k < 3; k += 1) for (let l = 0; l < 3; l += 1) g += W[3 * k + i] * G[k][l] * W[3 * l + j];
-        if (Math.abs(g - G[i][j]) > metricTol) return false;
-      }
-    }
-    return atoms.every(({ atom, species }) => {
-      const x = atom.position;
-      const y = [0, 1, 2].map((r) => W[3 * r] * x[0] + W[3 * r + 1] * x[1] + W[3 * r + 2] * x[2] + w[r]);
-      return atoms.some((other) => {
-        if (other.species !== species) return false;
-        const d = y.map((v, k) => v - other.atom.position[k]).map((v) => v - Math.round(v));
-        return Math.hypot(...cartesian(d)) <= atomTol;
-      });
-    });
-  });
-}
-
-/**
- * What the cell on screen is, next to its conventional cell, as a phrase that
- * follows "This structure is": "a 2×2×1 supercell of the conventional cell",
- * "a primitive cell of the centred lattice", ...
- * @param {number[] | null} P x_conv = P x (conventionalFrameOf)
- * @param {any[]} operations the cell's own (moyo's)
- */
-function describeCell(P, operations) {
-  if (!P) return 'not in the conventional setting';
-  const det = Math.abs(P[0] * (P[4] * P[8] - P[5] * P[7]) - P[1] * (P[3] * P[8] - P[5] * P[6])
-    + P[2] * (P[3] * P[7] - P[4] * P[6]));
-  // Column i is where this cell's axis i lands in the conventional cell.
-  const columns = [0, 1, 2].map((i) => [P[i], P[3 + i], P[6 + i]]);
-  const whole = P.every((v) => Math.abs(v - Math.round(v)) < 1e-6);
-  const axisAligned = whole && columns.every((c) => c.filter((v) => Math.abs(v) > 1e-6).length === 1);
-  const ratio = (x) => (Math.abs(x - Math.round(x)) < 1e-3 ? String(Math.round(x)) : x.toFixed(2));
-  if (axisAligned && det > 1.5) {
-    return `a ${columns.map((c) => Math.round(Math.max(...c.map(Math.abs)))).join('×')} supercell of the conventional cell`;
-  }
-  if (det > 1.01) return `a supercell, ${ratio(det)} times the conventional cell`;
-  if (det < 0.99) {
-    const translations = (operations ?? []).some((op) => op.rotation.every((v, k) => v === [1, 0, 0, 0, 1, 0, 0, 0, 1][k])
-      && op.translation.some((t) => Math.abs(t - Math.round(t)) > 1e-6));
-    return translations
-      ? `a cell 1/${ratio(1 / det)} the size of the conventional one`
-      : 'a primitive cell of the centred lattice';
-  }
-  // Moyo may take the conventional frame turned by a symmetry of the crystal
-  // (a cubic cell's axes cycled): then only the origin differs.
-  const isSymmetry = (operations ?? []).some((op) => op.rotation.every((v, k) => Math.abs(v - P[k]) < 1e-6));
-  if (axisAligned && (P.every((v, k) => v === [1, 0, 0, 0, 1, 0, 0, 0, 1][k]) || isSymmetry)) {
-    return 'the conventional cell with its origin elsewhere';
-  }
-  if (axisAligned) return 'the conventional cell with its axes in another order or direction';
-  return 'not in the conventional setting';
 }
 
 /** Ask where to draw the symmetry elements. Resolves 'here', 'conventional' or null (Cancel). */
@@ -696,8 +653,9 @@ function askSymmetryElementsCell(description) {
 }
 
 /** Ask whether to make the conventional cell for the asymmetric unit. Resolves 'conventional' or null. */
-function askAsuCell(result, structure) {
-  const description = describeCell(conventionalFrameOf(result, structure), rowMajorOperations(result.operations ?? []));
+function askAsuCell(result, structure, tolerance) {
+  const frame = conventionalFrameOf(result, structure, tolerance);
+  const description = describeCell(frame, frame.operations);
   return choiceDialog(
     `This structure is ${description}. The asymmetric unit is only defined in the conventional cell, `
       + 'which would be added to the Files list as a new structure.',
@@ -927,11 +885,11 @@ async function computeSymmetryElements(tolerance, setStatus, { families, previou
   let structure = selected;
   let operations = result.operations;
   let symmetrised = false;
-  /** @type {{description: string, conventional: number[] | null} | null} */
+  /** @type {{description: string, conventional: number[] | null, setting: string | null} | null} */
   let here = null;
   if (!isConventionalCellDisplayed(result, structure, tolerance)) {
     const frame = conventionalFrameOf(result, selected, tolerance);
-    const description = describeCell(frame, trueOperations(rowMajorOperations(result.operations ?? []), selected, tolerance));
+    const description = describeCell(frame, frame.operations);
     let choice = symElCellChoice.get(selected);
     if (!choice) {
       choice = await askSymmetryElementsCell(description);
@@ -946,7 +904,7 @@ async function computeSymmetryElements(tolerance, setStatus, { families, previou
       symElCellChoice.set(selected, choice);
     }
     if (choice === 'here') {
-      here = { description, conventional: frame };
+      here = { description, conventional: frame.conventional, setting: frame.setting };
     } else {
       newContainerFromSymmetrisation('conv', result.positions, result.lattice, result.elements);
       // Row selection sets this synchronously (see the asymmetric unit above).
@@ -964,8 +922,9 @@ async function computeSymmetryElements(tolerance, setStatus, { families, previou
   const [a, b, c] = structure.lattice;
   const det = a[0] * (b[1] * c[2] - b[2] * c[1]) - a[1] * (b[0] * c[2] - b[2] * c[0])
     + a[2] * (b[0] * c[1] - b[1] * c[0]);
-  // Only true symmetry operations of what is on screen (see trueOperations).
-  const cellOperations = trueOperations(rowMajorOperations(operations), structure, tolerance);
+  // Only true symmetry operations of what is on screen (see trueOperations):
+  // for the cell asked about, the ones its frame was worked out with.
+  const cellOperations = trueCellOperations(operations, structure, tolerance);
   // The group's number decides the hexagonal letter frame (a supercell may
   // have lost its 3-fold, a cell of a cubic crystal may keep just one); the
   // lattice keeps glides shortest. cellOperations already passed
@@ -1001,6 +960,7 @@ async function computeSymmetryElements(tolerance, setStatus, { families, previou
       cell: here ? {
         description: here.description,
         letters: lettersFrame(here.conventional, cellOperations),
+        setting: here.setting,
         partial: missingSymmetry(cellOperations, number, symbol),
       } : null,
     },
@@ -1656,7 +1616,9 @@ function syncSymmetryElementsCard() {
   // Drawn in the cell on screen: its axes are not the tables', so say whose
   // the directions, positions and letters are.
   const letters = {
-    own: 'so are the glide letters (it is the conventional cell in another setting).',
+    own: info.cell?.setting === 'same'
+      ? 'so are the glide letters (it is a conventional cell of the group).'
+      : 'so are the glide letters (it is the conventional cell in another setting).',
     reduced: 'the glide letters are those of the conventional cell, read with this cell\'s axes.',
     conventional: 'the glide letters are those of the conventional cell.',
     cell: 'so are the glide letters, which may differ from the tables.',
@@ -1974,8 +1936,11 @@ export function callMoyo(calcType="getSymmetryInfo", tolerance=defaultSymprec(),
       // `operations` are the input cell's own, for isConventionalCellDisplayed;
       // `std_rotation` takes its Cartesian frame to the conventional cell's
       // (conventionalTransform, for drawing in the input cell).
+      // `std_linear` and `std_origin_shift` place moyo's standard cell
+      // (x_std = (std_linear)^-T (x - std_origin_shift)): cellFrame.
       return {...info, lattice:lattice3x3, positions:result.std_cell.positions, elements:convElements,
-        operations:result.operations, std_rotation:result.std_rotation_matrix};
+        operations:result.operations, std_rotation:result.std_rotation_matrix,
+        std_linear:result.std_linear, std_origin_shift:result.std_origin_shift};
   }
   else {
       console.warn("Unknown calculation type!");

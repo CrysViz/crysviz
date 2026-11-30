@@ -123,7 +123,11 @@ drawn it is gone. Drag it off the view to remove it (the option switches off wit
 that is the cell the tables' glide letters and axis directions refer to. If the structure on screen
 is not in it — a supercell, a primitive cell of a centred lattice, or the conventional cell with its
 axes in another order or its origin elsewhere — the window asks before doing anything, and says
-which of these it is (for example "a 2×2×1 supercell of the conventional cell"):
+which of these it is (for example "a 2×2×1 supercell of the conventional cell"). A cell that already
+is a conventional cell of its group, with the same symbol in its own axes, is called one, even when
+the standard cell would have other axes (a and b swapped in Pban, another of the monoclinic cells
+that keep P2₁/c) or would be turned; its supercells are named by their multiples, "a 2×2×3
+supercell":
 
 - **Draw in this cell** (elements only) draws the group's elements in the cell on screen, with no
   new structure: a supercell gets every copy of each element in it. Positions and directions in the
