@@ -28,6 +28,7 @@
 import { loadPlotly } from '../utils/plotlyLoader.js';
 import { expandSplitItem, closeExpandedSplitItem } from './panels/SideDock.js';
 import { exportHistogramPNG } from './AnalysisPanels/histogramPlotly.js';
+import { withPlotFontScale } from './plotFontScale.js';
 
 // Default id for the chart div — there is only ever one trajectory plot
 // instance (see plotTheme below), so a fixed id is safe and is what lets
@@ -719,7 +720,7 @@ export function createTrajectoryPlot(hostEl, options = {}) {
     const plotted = plottedSeries();
     layoutSig = sigOf(plotted);
     arrangement = chooseArrangement(plotted);
-    inFlight = Plotly.react(plotDiv, buildTraces(plotted), buildLayout(plotted), config);
+    inFlight = Plotly.react(plotDiv, buildTraces(plotted), withPlotFontScale(plotId, buildLayout(plotted), config), config);
     try {
       await inFlight;
     } catch (error) {

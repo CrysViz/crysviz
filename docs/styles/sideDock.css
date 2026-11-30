@@ -272,6 +272,32 @@ body.panel-hidden #viewArea.split-dock-bottom .split-handle {
   background: var(--wash-2);
 }
 
+/* The font-size slider at the start of a plot card's button row
+   (ui/plotFontScale.js): a small "A" and a short range. Also in the
+   Trajectory plot's toolbar. */
+.plot-font-scale {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  margin-right: auto;
+  color: var(--muted-fg);
+  font-size: var(--fs-sm);
+  cursor: pointer;
+}
+
+.plot-font-scale .plot-font-scale-icon {
+  font-weight: var(--fw-medium);
+  line-height: 1;
+}
+
+/* Two classes: the global input[type="range"] rule is 100% wide. */
+.plot-font-scale input[type="range"] {
+  width: 72px;
+  min-width: 48px;
+  margin: 0;
+  flex: 0 1 72px;
+}
+
 /* The Export, Expand and light/dark icons are SVG masks in the text colour,
    not emoji: a web view without an emoji font (the Python app's Qt window)
    shows those as empty boxes. */

@@ -9,6 +9,7 @@
 import { loadPlotly } from '../../utils/plotlyLoader.js';
 import { downloadBlob } from '../SavePanel.js';
 import { HISTOGRAM_COLORS, paletteColor } from './histogramColors.js';
+import { withPlotFontScale } from '../plotFontScale.js';
 
 export { HISTOGRAM_COLORS };
 
@@ -203,7 +204,8 @@ export async function renderGroupedHistogram(plotId, {
     shapes: bins ? binEdgeShapes(bins, plotEl.clientWidth - margin.l - margin.r - 60, edgeColor) : [],
   };
 
-  await Plotly.react(plotId, data, layout, { responsive: true, displayModeBar: false });
+  const config = { responsive: true, displayModeBar: false };
+  await Plotly.react(plotId, data, withPlotFontScale(plotId, layout, config), config);
   fitBinEdges(Plotly, plotEl);
   // A frame later the card may have been collapsed, or the whole card list
   // rebuilt, so this has to re-check that the div is still there and still

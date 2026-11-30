@@ -7,6 +7,7 @@
 
 import { loadPlotly } from '../utils/plotlyLoader.js';
 import { getPlotTheme } from '../eos/eosPlots.js';
+import { withPlotFontScale } from '../ui/plotFontScale.js';
 
 export { togglePlotTheme, getPlotTheme, exportPlotAsPNG, resizePlot, clearPlot } from '../eos/eosPlots.js';
 
@@ -108,7 +109,8 @@ async function renderInto(plotId, data, layout) {
   // The plots window may close while Plotly is loading; newPlot throws when
   // its target is gone, so treat that as a cancelled draw.
   if (!document.getElementById(plotId)) return;
-  await Plotly.newPlot(plotId, data, layout, { responsive: true, displayModeBar: false });
+  const config = { responsive: true, displayModeBar: false };
+  await Plotly.newPlot(plotId, data, withPlotFontScale(plotId, layout, config), config);
   renderGeneration.set(plotId, (renderGeneration.get(plotId) || 0) + 1);
   wireClick(plotId);
   requestAnimationFrame(() => {

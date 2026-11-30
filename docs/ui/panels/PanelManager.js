@@ -135,6 +135,9 @@ const panelPrefDefaults = {
   // Lattice Plots ▸ card heights the user dragged, px by plot id
   // (ui/LatticePlotsPanel.js); empty = every card flex-shares the stack.
   latticePlotHeights: {},
+  // Font size of each Plotly chart, by plot id (ui/plotFontScale.js); a chart
+  // at the default size has no entry.
+  plotFontScales: {},
   // Files ▸ Structure info: whether the section is unfolded
   // (ui/FileStructureSummary.js).
   fileStructureInfoOpen: false,
