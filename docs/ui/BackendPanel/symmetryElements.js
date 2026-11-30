@@ -805,17 +805,18 @@ function classifyGlide(g, h, context) {
 function hexagonalGlide(g, h, { trigonal, centrings }) {
   if (!trigonal || Math.abs(dot3(h, trigonal.axis)) > 1e-9) return null;
   const inCoset = (v) => Math.abs(dot3(h, v)) < 1e-5 && inLattice(sub3(v, g), centrings);
-  const c = tidy(scale3(trigonal.axis, axisPeriod(trigonal.axis, centrings) / 2));
+  const c = scale3(trigonal.axis, axisPeriod(trigonal.axis, centrings));
   const along = primitiveDirection(cross3(h, trigonal.k));
-  const u = tidy(scale3(along, axisPeriod(along, centrings) / 2));
-  const full = scale3(u, 2);
-  const acrossAxis = inLattice(scale3(sub3(full, apply3(trigonal.W, full)), 1 / 3), centrings);
-  const hasC = inCoset(c);
-  const hasU = inCoset(u);
-  if (hasC && hasU) return { letter: 'e', vector: c, glides: [c, u] };
-  if (hasC) return { letter: 'c', vector: c, glides: [c] };
-  if (hasU) return { letter: acrossAxis ? 'b' : 'a', vector: u, glides: [u] };
-  const diagonal = tidy(add3(u, c));
+  const u = scale3(along, axisPeriod(along, centrings));
+  const acrossAxis = inLattice(scale3(sub3(u, apply3(trigonal.W, u)), 1 / 3), centrings);
+  const halfC = tidy(scale3(c, 0.5));
+  const halfU = tidy(scale3(u, 0.5));
+  const hasC = inCoset(halfC);
+  const hasU = inCoset(halfU);
+  if (hasC && hasU) return { letter: 'e', vector: halfC, glides: [halfC, halfU] };
+  if (hasC) return { letter: 'c', vector: halfC, glides: [halfC] };
+  if (hasU) return { letter: acrossAxis ? 'b' : 'a', vector: halfU, glides: [halfU] };
+  const diagonal = tidy(add3(halfU, halfC));
   if (inCoset(diagonal)) return { letter: 'n', vector: diagonal, glides: [diagonal] };
   return null;
 }
