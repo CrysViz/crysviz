@@ -33,7 +33,9 @@ import * as THREE from '../external/three/three.module.js';
 import { getPanelPref, setPanelPref } from './panels/PanelManager.js';
 import { makeColorBarDraggable } from './ColorBarDrag.js';
 import { wireLongPress } from '../utils/index.js';
-import { currentContrastColor } from './ColorBarWidget.js';
+import {
+  buildLegendMenu, createLegendResizeFrame, legendScaleOf, trackContrastColor, wireLegendResize,
+} from './LegendWidgetControls.js';
 import { createStyledMaterial } from '../render/MaterialStyles.js';
 import { getAtomVisSettings } from '../defaults/color_texture_defaults.js';
 import { wedgeDataForAtom } from '../render/WedgeAtoms.js';
@@ -236,12 +238,10 @@ const customText = new Map();
 /** Remembered scale and place, so putting the legend away and bringing it back
  *  keeps the user's figure layout for the session. The box's own size isn't
  *  remembered because it isn't chosen — it is whatever the rows need at the
- *  current scale (see wireResize). The anchor is ColorBarDrag's own
+ *  current scale (see wireLegendResize). The anchor is ColorBarDrag's own
  *  #view-relative one, not page pixels — see floatAtAnchor. */
 let legendScale = null;
 let lastAnchor = null;
-
-const clampScale = (scale) => Math.min(MAX_SCALE, Math.max(MIN_SCALE, scale));
 
 /** contenteditable wiring: Enter commits, blur saves; clearing the text (or
  *  retyping the default) drops the override. */
@@ -275,11 +275,6 @@ function wireEditable(el, key, field, defaultText) {
   });
 }
 
-function currentScale(body) {
-  const v = parseFloat(getComputedStyle(body).getPropertyValue('--legend-scale'));
-  return Number.isFinite(v) && v > 0 ? v : 1;
-}
-
 function renderRows(list) {
   list.innerHTML = '';
   const structure = fileBrowser.selectedStructure;
@@ -292,7 +287,7 @@ function renderRows(list) {
     return;
   }
   const body = list.closest('.comp-legend-body');
-  const scale = body ? currentScale(/** @type {HTMLElement} */ (body)) : 1;
+  const scale = body ? legendScaleOf(/** @type {HTMLElement} */ (body)) : 1;
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
   const px = Math.min(RENDER_PX, Math.max(8, Math.round(SWATCH_PX * scale * dpr)));
   for (const entry of entries) {
@@ -326,25 +321,14 @@ function renderRows(list) {
 }
 
 // The wrapper's `color` is the same contrast-safe colour the floating colour
-// bars paint their ticks, frame and handle in (ColorBarWidget's
-// currentContrastColor, tracking the live scene background — theme switch,
-// colour-picker drag, auto day/night, none of which broadcast a change event,
-// hence the poll). The resize frame and handle are currentColor, so they read
-// against the scene wherever the legend is parked; the row text only takes it
-// in transparent mode (styles/structureInfoPanel.css) — with the surface on,
-// the box supplies its own contrast and --fg-1 is already right. That matters
-// beyond the screen: the PNG export copies each label's computed colour, so
-// this is what keeps the labels visible in a light-background figure.
-let contrastRafId = null;
-function tickContrast(wrapper) {
-  wrapper.style.color = currentContrastColor() || '';
-  contrastRafId = requestAnimationFrame(() => tickContrast(wrapper));
-}
-
-function stopContrastSync() {
-  if (contrastRafId != null) cancelAnimationFrame(contrastRafId);
-  contrastRafId = null;
-}
+// bars paint their ticks, frame and handle in (LegendWidgetControls.js
+// trackContrastColor). The resize frame and handle are currentColor, so they
+// read against the scene wherever the legend is parked; the row text only
+// takes it in transparent mode (styles/structureInfoPanel.css) — with the
+// surface on, the box supplies its own contrast and --fg-1 is already right.
+// That matters beyond the screen: the PNG export copies each label's computed
+// colour, so this is what keeps the labels visible in a light-background
+// figure.
 
 /** Strip (or restore) the legend's own surface, leaving only swatches and
  *  text over the scene. */
@@ -355,24 +339,8 @@ function applyTransparent(on) {
 
 /** The dropdown is opened by long press on the legend. */
 function buildControls(onLockChange = () => {}) {
-  const menuWrap = document.createElement('div');
-  menuWrap.className = 'cv-colorbar-menu-host';
-  const menu = document.createElement('div');
-  menu.className = 'cv-colorbar-menu';
-
-  const item = (text, onSelect) => {
-    const button = document.createElement('button');
-    button.type = 'button';
-    button.className = 'cv-colorbar-menu-item';
-    button.textContent = text;
-    button.addEventListener('click', (event) => {
-      event.stopPropagation();
-      menu.classList.remove('cv-colorbar-menu-open');
-      onSelect();
-    });
-    menu.appendChild(button);
-    return button;
-  };
+  const controls = buildLegendMenu({ beforeOpen: () => syncLock() });
+  const { item } = controls;
 
   item('Transparent background', () => applyTransparent(!getPanelPref('legendTransparent')));
   item('Reset text edits', () => {
@@ -402,111 +370,7 @@ function buildControls(onLockChange = () => {}) {
       .forEach((el) => { /** @type {HTMLElement} */ (el).contentEditable = editable; });
   }
 
-  menuWrap.addEventListener('pointerdown', (event) => event.stopPropagation());
-  const onDocumentPointerDown = (event) => {
-    if (!menu.classList.contains('cv-colorbar-menu-open')) return;
-    if (!menuWrap.contains(/** @type {Node} */ (event.target))) menu.classList.remove('cv-colorbar-menu-open');
-  };
-  const onDocumentClick = (event) => {
-    if (!menu.classList.contains('cv-colorbar-menu-open')) return;
-    if (!menuWrap.contains(/** @type {Node} */ (event.target))) menu.classList.remove('cv-colorbar-menu-open');
-  };
-  const onEscape = (event) => { if (event.key === 'Escape') menu.classList.remove('cv-colorbar-menu-open'); };
-  document.addEventListener('pointerdown', onDocumentPointerDown);
-  document.addEventListener('click', onDocumentClick);
-  document.addEventListener('keydown', onEscape);
-
-  menuWrap.append(menu);
-  return {
-    menuWrap,
-    menu,
-    openAt(x, y) {
-      syncLock();
-      menu.classList.add('cv-colorbar-menu-open');
-      const view = document.getElementById('view')?.getBoundingClientRect();
-      const rect = menu.getBoundingClientRect();
-      const left = view ? Math.min(Math.max(x, view.left + 4), view.right - rect.width - 4) : x;
-      const top = view ? Math.min(Math.max(y, view.top + 4), view.bottom - rect.height - 4) : y;
-      menuWrap.style.left = `${left}px`;
-      menuWrap.style.top = `${top}px`;
-    },
-    dispose: () => {
-      document.removeEventListener('pointerdown', onDocumentPointerDown);
-      document.removeEventListener('click', onDocumentClick);
-      document.removeEventListener('keydown', onEscape);
-    },
-    syncLock,
-  };
-}
-
-/** Resize, mirroring ColorBarWidget's handle: one axis, like the bar's own
- *  length drag. What the drag actually sets is --legend-scale — the box itself
- *  is never sized, it is always exactly what the rows need. Sizing the BOX
- *  instead (the obvious reading of a resize handle) left a legend of two short
- *  symbols sitting in a wide empty rectangle, and could be dragged smaller
- *  than its own text, which only cropped it.
- *
- *  The anchor is deliberately NOT re-derived mid-drag: with the legend parked
- *  nearer #view's right edge the anchor is a right-edge offset, and re-deriving
- *  from it holds that edge still, so the box grew leftwards out from under the
- *  cursor. The wrapper's inline left/top already pin its top-left corner, so
- *  growing does the expected thing; the anchor is re-taken on release, from
- *  wherever it ended up. */
-function wireResize(handle, body, drag, redrawRows, isLocked) {
-  let activeAbort = null;
-  handle.addEventListener('pointerdown', (e) => {
-    if (e.pointerType === 'mouse' && e.button !== 0) return;
-    if (isLocked()) return;
-    e.preventDefault();
-    e.stopPropagation(); // never let this reach the wrapper's drag handles
-    try { handle.setPointerCapture(e.pointerId); } catch { /* synthetic events cannot capture */ }
-    const startX = e.clientX;
-    const startScale = currentScale(body);
-    const startW = body.offsetWidth || 1;
-    let raf = 0;
-    let finished = false;
-
-    const onMove = (mv) => {
-      if (isLocked()) {
-        abort(mv.pointerId);
-        return;
-      }
-      // Proportional to the box's own width, so the far edge tracks the
-      // cursor however large the legend already is.
-      const scale = clampScale(startScale * ((startW + mv.clientX - startX) / startW));
-      body.style.setProperty('--legend-scale', String(scale));
-      legendScale = scale;
-      // The swatches are canvases: they have to be repainted at the new size
-      // or they upscale into mush. One per frame, not one per pointermove.
-      cancelAnimationFrame(raf);
-      raf = requestAnimationFrame(redrawRows);
-    };
-    const cleanup = () => {
-      if (finished) return;
-      finished = true;
-      handle.removeEventListener('pointermove', onMove);
-      handle.removeEventListener('pointerup', onUp);
-      handle.removeEventListener('pointercancel', onUp);
-      cancelAnimationFrame(raf);
-      try { handle.releasePointerCapture(e.pointerId); } catch { /* already released */ }
-      if (activeAbort === abort) activeAbort = null;
-    };
-    const onUp = () => {
-      cleanup();
-      redrawRows();
-      drag.recaptureAnchor();
-    };
-    const abort = (pointerId) => {
-      if (pointerId !== undefined && pointerId !== e.pointerId) return;
-      if (finished) return;
-      cleanup();
-    };
-    handle.addEventListener('pointermove', onMove);
-    handle.addEventListener('pointerup', onUp);
-    handle.addEventListener('pointercancel', onUp);
-    activeAbort = abort;
-  });
-  return { abortPointer: (pointerId) => activeAbort?.(pointerId) };
+  return { ...controls, syncLock };
 }
 
 /** Build the legend and float it over the scene. */
@@ -526,12 +390,7 @@ function openCompositionLegend() {
 
   // The frame shows what the handle is about to resize around the box rather
   // than around a gradient strip and its tick labels.
-  const resizeFrame = document.createElement('div');
-  resizeFrame.className = 'cv-colorbar-resize-frame';
-  const resizeHandle = document.createElement('div');
-  resizeHandle.className = 'cv-colorbar-resize-handle cv-colorbar-resize-handle-se';
-  resizeHandle.title = 'Drag to resize';
-  resizeFrame.appendChild(resizeHandle);
+  const { frame: resizeFrame, handle: resizeHandle } = createLegendResizeFrame();
 
   wrapper.append(menuWrap, body, resizeFrame);
   // makeColorBarDraggable reads wrapper.parentElement as the place to put the
@@ -560,7 +419,19 @@ function openCompositionLegend() {
     if (list.contains(document.activeElement)) return;
     renderRows(list);
   };
-  const resizeController = wireResize(resizeHandle, body, drag, refresh, () => general.compositionLegendLocked);
+  // The swatches are canvases: they are repainted at the new size (once a
+  // frame) or they would upscale into mush.
+  const resizeController = wireLegendResize(resizeHandle, body, {
+    min: MIN_SCALE,
+    max: MAX_SCALE,
+    onScale: (scale) => { legendScale = scale; },
+    onFrame: refresh,
+    onEnd: () => {
+      refresh();
+      drag.recaptureAnchor();
+    },
+    isLocked: () => general.compositionLegendLocked,
+  });
   abortInteractions = () => {
     drag.abortAll?.();
     resizeController.abortPointer();
@@ -575,6 +446,7 @@ function openCompositionLegend() {
   document.addEventListener('crysviz:colors-changed', refresh);
   document.addEventListener('crysviz:atoms-changed', refresh);
 
+  let stopContrastSync = () => {};
   widget = {
     wrapper,
     body,
@@ -597,7 +469,7 @@ function openCompositionLegend() {
   syncLock();
 
   if (getPanelPref('legendTransparent')) applyTransparent(true);
-  tickContrast(wrapper);
+  stopContrastSync = trackContrastColor(wrapper);
   renderRows(list);
 
   // Back where it was last, or a first-time spot clear of the scene's own

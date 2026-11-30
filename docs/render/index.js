@@ -84,8 +84,10 @@ export {
   isAsymmetricUnitVisible, asymmetricUnitNeedsCellBox, latticesMatch,
   refreshAsuAppearance, setAsuAtomHighlight, isAsuAtomHighlightOn,
   asuAtomsInside, updateAsuAtomHighlight, refreshAsymmetricUnitIfStale, asymmetricUnitShift,
-  ASU_DROPPED_EVENT,
+  isAsymmetricUnitStale, ASU_DROPPED_EVENT,
 } from './AsymmetricUnitModule.js';
+
+export { symmetryInputs, symmetryInputsChanged, SYMMETRY_STALE_EVENT } from './symmetryInputs.js';
 
 export {
   showSymmetryElements, hideSymmetryElements, setSymmetryElementFamily, symmetryElementFamilies,
@@ -95,7 +97,7 @@ export {
   drawnSymmetryElements, symmetryElementsDrawStats, symmetryElementsVectorParts,
   setSymmetryElementsChecked, checkedSymmetryElements, setSymmetryShowOnlyChecked,
   isSymmetryShowOnlyChecked, isSymmetryElementDrawn, drawnSymmetrySymbols, symmetryTintColor,
-  SYMMETRY_ELEMENTS_EVENT, SYMMETRY_SYMBOLS_DRAWN_EVENT, SYMMETRY_ELEMENT_FAMILIES,
+  isSymmetryElementsStale, SYMMETRY_ELEMENTS_EVENT, SYMMETRY_SYMBOLS_DRAWN_EVENT, SYMMETRY_ELEMENT_FAMILIES,
 } from './SymmetryElementsModule.js';
 
 export {

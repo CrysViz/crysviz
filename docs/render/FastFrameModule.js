@@ -391,7 +391,10 @@ export function applyFrameFast(structure) {
   updateGroundPlane();
 
   // Same reason: which atoms fall inside the asymmetric-unit wedge changes as
-  // they move. The wedge itself only changes if the cell does.
+  // they move. The wedge and the symmetry elements go once the cell changes,
+  // and are not drawn on a frame whose atoms are not the ones their symmetry
+  // was found for (render/symmetryInputs.js: a comparison that stops at the
+  // first moved atom, reading the frame's position column - no moyo here).
   refreshAsymmetricUnitIfStale();
   refreshSymmetryElementsIfStale();
   updateAsuAtomHighlight();

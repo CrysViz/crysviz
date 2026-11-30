@@ -10,6 +10,14 @@
 // composite their frames through drawExportOverlays. Dragging it off the
 // scene puts it away and switches the option off.
 //
+// And like that legend it resizes from its corner handle - the drag scales
+// everything in it, text, glyphs and gaps, through --legend-scale
+// (ui/LegendWidgetControls.js) - and a long press opens its menu: transparent
+// background, reset size, reset position, lock, close. Size and place are
+// kept for the session, through a structure switch or the option going off
+// and on; the transparent background is remembered. The exports draw it from
+// its boxes on screen, so at the size and place it has there.
+//
 // It lists only what is drawn: a family switched off, a chip off or "Show
 // only checked" takes symbols off it (SYMMETRY_SYMBOLS_DRAWN_EVENT), and
 // with nothing drawn there is no legend. The glyphs and words come from
@@ -18,6 +26,10 @@
 
 import { makeColorBarDraggable } from './ColorBarDrag.js';
 import { getPanelPref, setPanelPref } from './panels/PanelManager.js';
+import { wireLongPress } from '../utils/index.js';
+import {
+  buildLegendMenu, createLegendResizeFrame, trackContrastColor, wireLegendResize,
+} from './LegendWidgetControls.js';
 import {
   drawnSymmetrySymbols, symmetryElementsModel, symmetryTintColor, SYMMETRY_SYMBOLS_DRAWN_EVENT,
 } from '../render/SymmetryElementsModule.js';
@@ -28,6 +40,12 @@ import { computeContentScreenBox } from '../render/ImageExportModule.js';
 
 const FLOATING_ID = 'symmetryLegendFloating';
 const PREF = 'symmetryLegendInExports';
+const TRANSPARENT_PREF = 'symmetryLegendTransparent';
+
+/** The legend's --legend-scale when it first opens, and its bounds. */
+const DEFAULT_SCALE = 1;
+const MIN_SCALE = 0.6;
+const MAX_SCALE = 4;
 
 /** Fired when the widget switches the option itself (dragged off the scene). */
 export const SYMMETRY_LEGEND_EVENT = 'crysviz:symmetry-legend-changed';
@@ -41,6 +59,18 @@ let widget = null;
 
 /** Where it was put, so switching it off and on (or a structure switch) keeps the place. */
 let lastAnchor = null;
+
+/** Its scale, kept the same way (null: DEFAULT_SCALE). */
+/** @type {number | null} */
+let legendScale = null;
+
+/** Locked from its menu: no drag, no resize. For the session. */
+let legendLocked = false;
+
+/** The scale it is drawn at (its resize handle), for the tests. */
+export function symmetryLegendScale() {
+  return legendScale ?? DEFAULT_SCALE;
+}
 
 /** What the last export drew, for the tests. */
 let lastExport = { rows: 0, symbols: /** @type {string[]} */ ([]) };
@@ -99,38 +129,105 @@ function fill(symbols) {
   }).join('');
 }
 
+/** Strip (or restore) the legend's own surface: glyphs and text over the scene. */
+function applyTransparent(on) {
+  setPanelPref(TRANSPARENT_PREF, !!on);
+  widget?.wrapper.classList.toggle('symel-legend-transparent', !!on);
+}
+
+/** Its first place: against the right or left edge of #view, clear of what is there. */
+function placeFresh(drag, wrapper) {
+  // Float first (so it has its real size), then move it somewhere free.
+  drag.floatAt(window.innerWidth, window.innerHeight);
+  const [left, top] = freePlace(wrapper);
+  drag.floatAt(left, top);
+}
+
 function openLegend(symbols) {
   const wrapper = document.createElement('div');
   wrapper.className = 'symel-legend-widget';
   const body = document.createElement('div');
   body.className = 'symel-legend-body';
-  body.title = 'Drag to place it in the picture; drag it off the scene to remove it';
+  body.title = 'Drag to place it in the picture, its corner to resize it; long-press for options. '
+    + 'Drag it off the scene to remove it';
+  body.style.setProperty('--legend-scale', String(legendScale ?? DEFAULT_SCALE));
   const title = document.createElement('div');
   title.className = 'symel-legend-title';
   const list = document.createElement('div');
   list.className = 'symel-legend-list';
   body.append(title, list);
-  wrapper.append(body);
+
+  let abortInteractions = () => {};
+  const menu = buildLegendMenu({ beforeOpen: () => syncLock() });
+  const { frame: resizeFrame, handle: resizeHandle } = createLegendResizeFrame();
+  wrapper.append(menu.menuWrap, body, resizeFrame);
   // ColorBarDrag puts the widget back into its parent on a drop outside the
   // scene; an own detached host, since that drop means "put it away".
   const host = document.createElement('div');
   host.appendChild(wrapper);
 
+  const putAway = () => {
+    closeLegend();
+    setPanelPref(PREF, false);
+    document.dispatchEvent(new CustomEvent(SYMMETRY_LEGEND_EVENT));
+  };
   const drag = makeColorBarDraggable(wrapper, FLOATING_ID, {
     gripParent: null,
     extraHandles: [body],
+    isLocked: () => legendLocked,
     onFloatChange: (floating) => {
       if (!floating) {
-        closeLegend();
-        setPanelPref(PREF, false);
-        document.dispatchEvent(new CustomEvent(SYMMETRY_LEGEND_EVENT));
+        putAway();
         return;
       }
       // beginFloating() pins the measured width; the legend shrink-wraps
-      // its rows instead, which change with every chip.
+      // its rows instead, which change with every chip and every resize.
       wrapper.style.width = '';
     },
   });
+
+  menu.item('Transparent background', () => applyTransparent(!getPanelPref(TRANSPARENT_PREF)));
+  menu.item('Reset size', () => {
+    legendScale = DEFAULT_SCALE;
+    body.style.setProperty('--legend-scale', String(DEFAULT_SCALE));
+    drag.recaptureAnchor();
+  });
+  menu.item('Reset position', () => {
+    lastAnchor = null;
+    placeFresh(drag, wrapper);
+  });
+  const lockItem = menu.item('Lock', () => {
+    legendLocked = !legendLocked;
+    abortInteractions();
+    syncLock();
+  });
+  menu.item('Close', putAway);
+  function syncLock() {
+    lockItem.textContent = legendLocked ? 'Unlock' : 'Lock';
+    lockItem.classList.toggle('cv-colorbar-menu-item-active', legendLocked);
+    wrapper.classList.toggle('cv-colorbar-locked', legendLocked);
+  }
+
+  const resize = wireLegendResize(resizeHandle, body, {
+    min: MIN_SCALE,
+    max: MAX_SCALE,
+    onScale: (scale) => { legendScale = scale; },
+    onEnd: () => drag.recaptureAnchor(),
+    isLocked: () => legendLocked,
+  });
+  abortInteractions = () => {
+    drag.abortAll?.();
+    resize.abortPointer();
+  };
+  const disposeLongPress = wireLongPress(wrapper, ({ clientX, clientY }) => menu.openAt(clientX, clientY), {
+    ignoreSelector: '.cv-colorbar-resize-handle',
+    onFire: ({ pointerId }) => {
+      drag.abortPointer(pointerId);
+      resize.abortPointer(pointerId);
+    },
+  });
+  // Transparent, the text reads against the scene: the colour bars' contrast colour.
+  const stopContrast = trackContrastColor(wrapper);
 
   widget = {
     wrapper,
@@ -139,20 +236,19 @@ function openLegend(symbols) {
     list,
     drag,
     destroy() {
+      stopContrast();
+      disposeLongPress();
+      menu.dispose();
       drag.destroy();
       wrapper.remove();
       host.remove();
     },
   };
+  syncLock();
+  if (getPanelPref(TRANSPARENT_PREF)) applyTransparent(true);
   fill(symbols);
-  if (lastAnchor) {
-    drag.floatAtAnchor(lastAnchor);
-  } else {
-    // Float first (so it has its real size), then move it somewhere free.
-    drag.floatAt(window.innerWidth, window.innerHeight);
-    const [left, top] = freePlace(wrapper);
-    drag.floatAt(left, top);
-  }
+  if (lastAnchor) drag.floatAtAnchor(lastAnchor);
+  else placeFresh(drag, wrapper);
 }
 
 function closeLegend() {

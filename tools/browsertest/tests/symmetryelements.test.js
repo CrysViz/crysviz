@@ -18,6 +18,17 @@
 // same in their tooltips, "Show only checked" draws just the ticked entries,
 // and the legend option puts a legend on the scene that PNG and SVG exports
 // draw (and only then).
+//
+// A structure that is not its conventional cell is not symmetrised behind the
+// user's back: a 2x2x1 supercell asks, and Draw in this cell draws the group's
+// elements through the supercell (every operation still maps the structure on
+// screen onto itself, the glide letters still the conventional cell's), Make
+// the conventional cell adds the sym_conv_ row as before, Cancel draws nothing.
+// And the elements and the wedge belong to the atoms they were found for: a
+// moved, hidden or deleted atom hides both (scene, legend, PNG and SVG) with a
+// note and Recompute in the cards; the atoms back exactly brings them back,
+// also on a fixed-cell trajectory, frame by frame, cheaply and without the
+// note blinking; a changed cell still drops them.
 'use strict';
 const path = require('path');
 const fs = require('fs');
@@ -68,6 +79,30 @@ Direct
 0.195 0.805 0.5
 `;
 
+// Rutile as a 2x2x1 supercell: not its conventional cell, so the user is asked.
+const RUTILE_221 = (() => {
+  const sites = RUTILE.trim().split('\n').slice(8).map((line) => line.trim().split(/\s+/).map(Number));
+  const ti = [];
+  const o = [];
+  for (const i of [0, 1]) {
+    for (const j of [0, 1]) {
+      sites.forEach((p, k) => (k < 2 ? ti : o).push([(p[0] + i) / 2, (p[1] + j) / 2, p[2]]));
+    }
+  }
+  return ['TiO2 rutile 2x2x1', '1.0', '9.188 0 0', '0 9.188 0', '0 0 2.959', 'Ti O', `${ti.length} ${o.length}`,
+    'Direct', ...[...ti, ...o].map((p) => p.map((v) => v.toFixed(6)).join(' ')), ''].join('\n');
+})();
+
+// SrTiO3 as a fixed-cell trajectory: frame 0 as loaded, frame 1 with Ti moved
+// along c, frame 2 exactly frame 0 again (extended XYZ, Cartesian).
+const SRTIO3_TRAJ = (() => {
+  const a = 3.905;
+  const frame = (tiZ) => ['5', `Lattice="${a} 0 0 0 ${a} 0 0 0 ${a}" Properties=species:S:1:pos:R:3`,
+    'Sr 0 0 0', `Ti ${a / 2} ${a / 2} ${(tiZ * a).toFixed(6)}`, `O ${a / 2} ${a / 2} 0`, `O ${a / 2} 0 ${a / 2}`,
+    `O 0 ${a / 2} ${a / 2}`].join('\n');
+  return [frame(0.5), frame(0.55), frame(0.5), frame(0.56)].join('\n') + '\n';
+})();
+
 // fcc Cu written as its body-centred tetragonal cell, c a little longer than
 // a√2: I4/mmm at a tight tolerance (and already its conventional cell), Fm-3m
 // at a loose one - whose conventional cell is the 4-atom cube, so the
@@ -117,9 +152,33 @@ async function load(page, text, name) {
   await page.waitForTimeout(2000);
 }
 
-async function toggle(page, id) {
+/** The open "which cell?" question, or null. */
+async function cellDialog(page) {
+  return page.evaluate(() => {
+    const modal = document.getElementById('confirmModal');
+    if (!modal || modal.hidden) return null;
+    return {
+      title: document.getElementById('confirmModalTitle')?.textContent ?? '',
+      message: document.getElementById('confirmModalMessage')?.textContent ?? '',
+      choices: [...document.querySelectorAll('#confirmModalActions button')].map((b) => b.id),
+    };
+  });
+}
+
+/**
+ * Click a family's switch. A structure that is not its conventional cell
+ * asks first; `answer` is the button to press then (by default today's
+ * behaviour before the question existed: make the conventional cell).
+ */
+async function toggle(page, id, { answer = 'symCellConventional' } = {}) {
   await H.clickById(page, id);
+  await page.waitForTimeout(300);
+  if (answer && await cellDialog(page)) await H.clickById(page, answer);
   await page.waitForTimeout(1500); // a symmetrise rebuilds the panel
+}
+
+async function rowCount(page) {
+  return page.evaluate(() => document.querySelectorAll('#objectTable tbody tr').length);
 }
 
 async function view(page, dir) {
@@ -630,6 +689,7 @@ async function elementsFitAtoms(page) {
       hm: render.symmetryElementsModel().info.hm,
       open: !!details?.open,
       summary: details?.querySelector('summary')?.textContent.trim(),
+      intro: details?.querySelector('.sym-el-key-intro')?.textContent.replace(/\s+/g, ' ') ?? '',
       listed: rows.map((r) => r.dataset.symbol),
       expected: symbols.sortSymbols(new Set(els.map((e) => e.symbol))),
       glyphs: rows.every((r) => {
@@ -647,7 +707,8 @@ async function elementsFitAtoms(page) {
   });
   H.check('rutile is P4_2/mnm with all three families drawn', key.hm === 'P4_2/mnm', key.hm);
   H.check('the key is open the first time and lists exactly the group\'s symbols, in key order',
-    key.open && key.summary === 'What the symbols mean' && key.listed.join(' ') === key.expected.join(' ')
+    key.open && key.summary === 'Graphical symbols of symmetry elements'
+      && /International Tables \(Vol\. A, 2\.1\.2\)/.test(key.intro) && key.listed.join(' ') === key.expected.join(' ')
       && key.listed.includes('4_2') && key.listed.includes('-4'), `${key.listed.join(' ')} vs ${key.expected.join(' ')}`);
   H.check('...each with its glyph in its own tint, and one plain line',
     key.glyphs && key.screwLine === '4₂ fourfold screw axis: turn 90° and move ½ along the axis (two barbs)',
@@ -848,6 +909,124 @@ async function elementsFitAtoms(page) {
   H.check('"Show all" brings every drawn symbol back onto the legend',
     legendAll.rows.length > 2 && legendAll.rows.join(' ') === legendAll.drawn.join(' '), legendAll.rows.join(' '));
   if (SHOTS) await shot(page, 'p42mnm_rutile_legend', { zoom: 1 });
+
+  // --- the legend resizes like the composition legend and the colour bars ----
+  // Where a PNG export draws it: the box of pixels that differ from the same
+  // export without it (window.__symelBase).
+  const legendBox = async (base) => page.evaluate(async (base) => {
+    const { captureSceneToPng } = await import('./render/index.js');
+    const view = document.getElementById('view').getBoundingClientRect();
+    const blob = await captureSceneToPng({ width: Math.round(view.width), height: Math.round(view.height) });
+    const bitmap = await createImageBitmap(blob);
+    const canvas = document.createElement('canvas');
+    canvas.width = bitmap.width;
+    canvas.height = bitmap.height;
+    const ctx = canvas.getContext('2d');
+    ctx.drawImage(bitmap, 0, 0);
+    const img = ctx.getImageData(0, 0, canvas.width, canvas.height);
+    if (base) { window.__symelBase = img; return null; }
+    const ref = window.__symelBase;
+    let x0 = Infinity; let y0 = Infinity; let x1 = -1; let y1 = -1;
+    for (let y = 0; y < img.height; y += 1) {
+      for (let x = 0; x < img.width; x += 1) {
+        const k = (y * img.width + x) * 4;
+        const d = Math.abs(img.data[k] - ref.data[k]) + Math.abs(img.data[k + 1] - ref.data[k + 1])
+          + Math.abs(img.data[k + 2] - ref.data[k + 2]);
+        if (d <= 30) continue;
+        x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y);
+      }
+    }
+    const r = document.querySelector('.symel-legend-body').getBoundingClientRect();
+    return { x: x0, y: y0, w: x1 - x0 + 1, h: y1 - y0 + 1,
+      widget: { x: r.left - view.left, y: r.top - view.top, w: r.width, h: r.height } };
+  }, base);
+  // Room to grow: drag it near the view's top-left corner first.
+  await page.evaluate(() => {
+    const body = document.querySelector('.symel-legend-body');
+    const view = document.getElementById('view').getBoundingClientRect();
+    const r = body.getBoundingClientRect();
+    const at = (x, y) => ({ bubbles: true, pointerId: 40, pointerType: 'mouse', button: 0, clientX: x, clientY: y });
+    const [sx, sy] = [r.left + 10, r.top + 10];
+    const [tx, ty] = [view.left + 40, view.top + 110];
+    body.dispatchEvent(new PointerEvent('pointerdown', at(sx, sy)));
+    body.dispatchEvent(new PointerEvent('pointermove', at(sx + 12, sy)));
+    body.dispatchEvent(new PointerEvent('pointermove', at(tx, ty)));
+    body.dispatchEvent(new PointerEvent('pointerup', at(tx, ty)));
+  });
+  await page.waitForTimeout(200);
+  await H.clickById(page, 'symElLegendChk');
+  await page.waitForTimeout(300);
+  await legendBox(true);
+  await H.clickById(page, 'symElLegendChk');
+  await page.waitForTimeout(400);
+  const small = await legendBox(false);
+  const resized = await page.evaluate(async () => {
+    const legend = await import('./ui/SymmetryLegendWidget.js');
+    const body = document.querySelector('.symel-legend-body');
+    const handle = document.querySelector('.symel-legend-widget .cv-colorbar-resize-handle');
+    const glyph = () => body.querySelector('svg.sym-glyph').getBoundingClientRect().width;
+    const font = () => parseFloat(getComputedStyle(body.querySelector('.symel-legend-text')).fontSize);
+    const before = { w: body.offsetWidth, glyph: glyph(), font: font() };
+    const r = handle.getBoundingClientRect();
+    const at = (dx) => ({ bubbles: true, pointerId: 41, pointerType: 'mouse', button: 0,
+      clientX: r.left + r.width / 2 + dx, clientY: r.top + r.height / 2 });
+    handle.dispatchEvent(new PointerEvent('pointerdown', at(0)));
+    handle.dispatchEvent(new PointerEvent('pointermove', at(before.w)));
+    handle.dispatchEvent(new PointerEvent('pointerup', at(before.w)));
+    await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+    return {
+      before, after: { w: body.offsetWidth, glyph: glyph(), font: font() }, scale: legend.symmetryLegendScale(),
+      handleClass: handle.className,
+    };
+  });
+  H.check('dragging the legend\'s corner handle scales it, text and glyphs together (×2 for its own width)',
+    Math.abs(resized.scale - 2) < 1e-6 && Math.abs(resized.after.glyph / resized.before.glyph - 2) < 0.05
+      && Math.abs(resized.after.font / resized.before.font - 2) < 0.05
+      && resized.after.w > 1.6 * resized.before.w, JSON.stringify(resized));
+  const big = await legendBox(false);
+  H.check('a PNG export draws it at its new size, where it sits',
+    small.w > 0 && big.w > 1.6 * small.w && big.h > 1.6 * small.h
+      && Math.abs(big.w - big.widget.w) < 8 && Math.abs(big.x - big.widget.x) < 8 && Math.abs(big.y - big.widget.y) < 8,
+    JSON.stringify({ small, big }));
+  // Off and on again (the widget is rebuilt): the size and the place stay.
+  await H.clickById(page, 'symElLegendChk');
+  await page.waitForTimeout(300);
+  await H.clickById(page, 'symElLegendChk');
+  await page.waitForTimeout(400);
+  const kept = await page.evaluate(() => {
+    const view = document.getElementById('view').getBoundingClientRect();
+    const r = document.querySelector('.symel-legend-body').getBoundingClientRect();
+    return { w: r.width, x: r.left - view.left, y: r.top - view.top,
+      scale: document.querySelector('.symel-legend-body').style.getPropertyValue('--legend-scale') };
+  });
+  H.check('...and keeps that size and place when switched off and on (a new widget)',
+    Number(kept.scale) === 2 && Math.abs(kept.w - big.widget.w) < 2 && Math.abs(kept.x - big.widget.x) < 2
+      && Math.abs(kept.y - big.widget.y) < 2, JSON.stringify({ kept, was: big.widget }));
+  // The long-press menu: what the composition legend's offers, where it makes sense.
+  const menu = await page.evaluate(async () => {
+    const legend = await import('./ui/SymmetryLegendWidget.js');
+    const body = document.querySelector('.symel-legend-body');
+    const r = body.getBoundingClientRect();
+    const at = { bubbles: true, pointerId: 42, pointerType: 'mouse', button: 0, clientX: r.left + 6, clientY: r.top + 6 };
+    body.dispatchEvent(new PointerEvent('pointerdown', at));
+    await new Promise((done) => setTimeout(done, 650));
+    body.dispatchEvent(new PointerEvent('pointerup', at));
+    // The click a real release makes, which the long press swallows (utils/LongPress.js).
+    body.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: at.clientX, clientY: at.clientY }));
+    const open = document.querySelector('.symel-legend-widget .cv-colorbar-menu.cv-colorbar-menu-open');
+    const items = open ? [...open.querySelectorAll('.cv-colorbar-menu-item')].map((b) => b.textContent) : [];
+    const click = (text) => [...document.querySelectorAll('.symel-legend-widget .cv-colorbar-menu-item')]
+      .find((b) => b.textContent === text).click();
+    click('Lock');
+    const locked = document.querySelector('.symel-legend-widget').classList.contains('cv-colorbar-locked');
+    click('Unlock');
+    click('Reset size');
+    const reset = { scale: legend.symmetryLegendScale(), w: body.offsetWidth };
+    return { items, locked, reset };
+  });
+  H.check('a long press opens its menu: transparent background, reset size and position, lock, close',
+    menu.items.join('|') === 'Transparent background|Reset size|Reset position|Lock|Close' && menu.locked
+      && menu.reset.scale === 1 && Math.abs(menu.reset.w - resized.before.w) < 2, JSON.stringify(menu));
   await H.clickById(page, 'symElLegendChk');
   await page.waitForTimeout(300);
   H.check('switched off, the legend goes', await page.evaluate(() => !document.querySelector('.symel-legend-widget')));
@@ -879,6 +1058,10 @@ async function elementsFitAtoms(page) {
     input.value = '0.05';
     input.dispatchEvent(new Event('change', { bubbles: true }));
   });
+  await page.waitForTimeout(300);
+  // Fm-3m's conventional cell is the cube, not this cell: asked, and told to make it.
+  const looseAsked = await cellDialog(page);
+  if (looseAsked) await H.clickById(page, 'symCellConventional');
   await page.waitForTimeout(1500);
   const loose = await state(page);
   const after = await page.evaluate(async (ticked) => {
@@ -893,7 +1076,7 @@ async function elementsFitAtoms(page) {
     };
   }, beforeChecked[0]);
   H.check('bct Cu: I4/mmm at 0.001 Å on the cell as loaded, Fm-3m at 0.05 Å, which symmetrises to the cube',
-    tight.hm === 'I4/mmm' && tight.structureName === 'Cu_bct' && loose.hm === 'Fm-3m'
+    !!looseAsked && tight.hm === 'I4/mmm' && tight.structureName === 'Cu_bct' && loose.hm === 'Fm-3m'
       && /^sym_conv_/.test(loose.structureName) && loose.atoms === 4,
     `${tight.hm} ${tight.structureName} -> ${loose.hm} ${loose.structureName} (${loose.atoms} atoms)`);
   H.check('...and the chip the user switched off stays off through the re-symmetrise',
@@ -920,6 +1103,317 @@ async function elementsFitAtoms(page) {
     const render = await import('./render/index.js');
     return render.checkedSymmetryElements().length === 0 && !render.isSymmetryShowOnlyChecked();
   }));
+
+  // --- a supercell: asked before anything is made ------------------------------
+  await load(page, RUTILE_221, 'rutile_221');
+  await openSymmetry(page);
+  const rowsBeforeAsk = await rowCount(page);
+  await H.clickById(page, 'symElPlanesChk');
+  await page.waitForTimeout(300);
+  const asked = await cellDialog(page);
+  H.check('a 2×2×1 supercell: switching a family on asks first, and says what the cell is',
+    !!asked && /2×2×1 supercell of the conventional cell/.test(asked.message)
+      && asked.choices.join() === 'symCellHere,symCellConventional,symCellCancel', JSON.stringify(asked));
+  await H.clickById(page, 'symCellCancel');
+  await page.waitForTimeout(600);
+  const cancelled = await state(page);
+  H.check('Cancel: nothing drawn, no new structure, the switch goes back off',
+    !cancelled.hasModel && !cancelled.inScene && !cancelled.checks[0] && cancelled.structureName === 'rutile_221'
+      && await rowCount(page) === rowsBeforeAsk, JSON.stringify({ checks: cancelled.checks, name: cancelled.structureName }));
+  await H.clickById(page, 'symElPlanesChk');
+  await page.waitForTimeout(300);
+  const askedAgain = await cellDialog(page);
+  H.check('a Cancel is not remembered: switching on asks again', !!askedAgain);
+  await H.clickById(page, 'symCellHere');
+  await page.waitForTimeout(1200);
+  await toggle(page, 'symElAxesChk', { answer: null });
+  const askedThird = await cellDialog(page);
+  await toggle(page, 'symElInversionChk', { answer: null });
+  const here = await state(page);
+  H.check('Draw in this cell: no new structure, the group drawn on the 24-atom supercell',
+    here.hasModel && here.inScene && here.hm === 'P4_2/mnm' && here.structureName === 'rutile_221'
+      && here.atoms === 24 && await rowCount(page) === rowsBeforeAsk
+      && here.byFamily.planes > 0 && here.byFamily.axes > 0 && here.byFamily.inversion > 0,
+    JSON.stringify({ hm: here.hm, name: here.structureName, atoms: here.atoms, byFamily: here.byFamily }));
+  H.check('the choice is remembered: the next families do not ask', askedThird === null && !(await cellDialog(page)));
+  H.check('the card names the cell and whose the letters are',
+    /this cell \(a 2×2×1 supercell of the conventional cell\)/.test(here.text)
+      && /glide letters are those of the conventional cell/.test(here.text), here.text.slice(0, 260));
+  const hereSymbols = await page.evaluate(async () => {
+    const render = await import('./render/index.js');
+    const symbols = await import('./render/symmetrySymbols.js');
+    return symbols.sortSymbols(new Set(render.symmetryElementsModel().elements.map((e) => e.symbol)));
+  });
+  H.check('...the same symbols as rutile in its conventional cell: the n-glide is still an n',
+    hereSymbols.join(' ') === key.expected.join(' ') && hereSymbols.includes('n'),
+    `${hereSymbols.join(' ')} vs ${key.expected.join(' ')}`);
+  const hereFit = await elementsFitAtoms(page);
+  H.check('...and every operation of every element maps the supercell on screen onto itself',
+    hereFit.failures.length === 0 && hereFit.checked > 0, `${hereFit.checked} checks; ${hereFit.failures.join(' | ')}`);
+  const hereUse = await page.evaluate(async () => {
+    const render = await import('./render/index.js');
+    const legend = await import('./ui/SymmetryLegendWidget.js');
+    const row = document.querySelector('#symElResult .sym-el-row:not(.is-hidden)');
+    row.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+    const lit = render.highlightedSymmetryElements().join(' ') === row.dataset.ids;
+    row.dispatchEvent(new MouseEvent('mouseout', { bubbles: true, relatedTarget: document.body }));
+    legend.setSymmetryLegendEnabled(true);
+    const rows = [...document.querySelectorAll('.symel-legend-row')].map((r) => r.dataset.symbol);
+    const drawn = render.drawnSymmetrySymbols();
+    legend.setSymmetryLegendEnabled(false);
+    return { lit, rows, drawn, keyRows: document.querySelectorAll('#symElResult .sym-el-key-row').length };
+  });
+  H.check('...with the key, picking and the legend working on it',
+    hereUse.lit && hereUse.keyRows === key.expected.length && hereUse.rows.length > 0
+      && hereUse.rows.join(' ') === hereUse.drawn.join(' '), JSON.stringify(hereUse));
+  if (SHOTS) await shot(page, 'p42mnm_rutile_221_here', { zoom: 1 });
+
+  await load(page, RUTILE_221, 'rutile_221b');
+  await openSymmetry(page);
+  const rowsBeforeConv = await rowCount(page);
+  await toggle(page, 'symElPlanesChk', { answer: 'symCellConventional' });
+  const made = await state(page);
+  H.check('Make the conventional cell: a new sym_conv_ row, the 6-atom cell, as before',
+    made.hasModel && made.hm === 'P4_2/mnm' && /^sym_conv_/.test(made.structureName) && made.atoms === 6
+      && await rowCount(page) === rowsBeforeConv + 1 && /symmetris/i.test(made.status),
+    JSON.stringify({ name: made.structureName, atoms: made.atoms, status: made.status }));
+  await toggle(page, 'symElPlanesChk');
+
+  // --- atoms that change under the elements and the wedge ----------------------
+  // SrTiO3 is its own conventional cell, and so is every structure below
+  // (P4/mmm without one O, P4mm with Ti moved along c), so nothing asks.
+  const waitForWedge = (wanted) => H.waitFor(page, `(async () => {
+    const { groups } = await import('./state/store.js');
+    return ${wanted ? '!!groups.asuGroup' : '!groups.asuGroup'};
+  })()`, { timeout: 60000, interval: 500 });
+  const overlays = async () => page.evaluate(async () => {
+    const { groups, fileBrowser } = await import('./state/store.js');
+    const render = await import('./render/index.js');
+    const legend = await import('./ui/SymmetryLegendWidget.js');
+    const visible = (id) => { const el = document.getElementById(id); return !!el && !el.hidden; };
+    return {
+      elements: !!groups.symmetryElementsGroup,
+      drawn: render.drawnSymmetryElements().length,
+      wedge: !!groups.asuGroup,
+      elementsStale: render.isSymmetryElementsStale(),
+      wedgeStale: render.isAsymmetricUnitStale(),
+      elementsNote: visible('symElStale'),
+      wedgeNote: visible('asuStale'),
+      list: visible('symElResult'),
+      asuResult: visible('asuResult'),
+      checks: ['symElPlanesChk', 'symElAxesChk', 'symElInversionChk'].map((id) => document.getElementById(id).checked),
+      asuButton: document.getElementById('showAsuBtn').textContent.trim(),
+      legend: legend.isSymmetryLegendShown(),
+      hm: render.symmetryElementsModel()?.info?.hm ?? null,
+      chips: [...document.querySelectorAll('#symElResult .sym-el-chip')].map((c) => `${c.dataset.symbol}:${c.getAttribute('aria-pressed')}`),
+      name: fileBrowser.fileData[fileBrowser.selectedRowIndex]?.name ?? '',
+      atoms: fileBrowser.selectedStructure.atoms.length,
+    };
+  });
+  // Pixels of the overlays' own colours in a PNG export, the legend rows it
+  // drew, and whether an SVG export has any element or wedge in it.
+  const exported = async () => page.evaluate(async () => {
+    const render = await import('./render/index.js');
+    const { general } = await import('./state/store.js');
+    const legend = await import('./ui/SymmetryLegendWidget.js');
+    const view = document.getElementById('view').getBoundingClientRect();
+    const blob = await render.captureSceneToPng({ width: Math.round(view.width), height: Math.round(view.height) });
+    const bitmap = await createImageBitmap(blob);
+    const canvas = document.createElement('canvas');
+    canvas.width = bitmap.width;
+    canvas.height = bitmap.height;
+    const ctx = canvas.getContext('2d');
+    ctx.drawImage(bitmap, 0, 0);
+    const data = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+    const rgb = (hex) => { const n = parseInt(String(hex).trim().slice(1), 16); return [(n >> 16) & 255, (n >> 8) & 255, n & 255]; };
+    const tints = ['mirror', 'glide', 'axis', 'inversion'].map((t) => rgb(render.symmetryTintColor(t)))
+      .concat([rgb(general.asuColor || '#a05cd6')]);
+    let hits = 0;
+    for (let k = 0; k < data.length; k += 4) {
+      if (tints.some(([r, g, b]) => Math.abs(data[k] - r) + Math.abs(data[k + 1] - g) + Math.abs(data[k + 2] - b) < 24)) hits += 1;
+    }
+    const pngLegendRows = legend.lastSymmetryLegendExport().rows;
+    const svg = await (await render.captureSceneToSvg({ width: 640, height: 480, structure: 'vector' })).text();
+    return {
+      hits, pngLegendRows, svgOverlay: /class="(symel-|asu-)/.test(svg), svgLegend: /Symmetry legend panel/.test(svg),
+    };
+  });
+  // The cards re-read STALE_SETTLE_MS after a change; wait past it.
+  const settle = () => page.waitForTimeout(450);
+
+  await load(page, SRTIO3, 'SrTiO3_stale');
+  await openSymmetry(page);
+  await toggle(page, 'symElPlanesChk', { answer: null });
+  await toggle(page, 'symElAxesChk', { answer: null });
+  await H.clickById(page, 'showAsuBtn');
+  await waitForWedge(true);
+  await H.clickById(page, 'symElLegendChk');
+  await settle();
+  const fresh = await overlays();
+  const freshOut = await exported();
+  H.check('SrTiO3 with planes, axes, the wedge and the legend on, all drawn and exported',
+    fresh.elements && fresh.wedge && fresh.legend && !fresh.elementsNote && !fresh.wedgeNote && fresh.list
+      && fresh.asuResult && fresh.hm === 'Pm-3m' && freshOut.hits > 50 && freshOut.pngLegendRows > 0 && freshOut.svgOverlay
+      && freshOut.svgLegend,
+    JSON.stringify({ fresh, freshOut }));
+
+  const expectStale = (label, o, out) => {
+    H.check(`${label}: both are hidden, the legend with them, the switches stay on`,
+      !o.elements && o.drawn === 0 && !o.wedge && o.elementsStale && o.wedgeStale && !o.legend
+        && o.checks[0] && o.checks[1] && o.asuButton === 'Hide Asymmetric Unit', JSON.stringify(o));
+    H.check(`${label}: each card says why and offers Recompute, in place of its result`,
+      o.elementsNote && o.wedgeNote && !o.list && !o.asuResult, JSON.stringify(o));
+    H.check(`${label}: a PNG export draws neither, nor the legend; an SVG neither`,
+      out.hits < Math.max(10, freshOut.hits * 0.02) && out.pngLegendRows === 0 && !out.svgOverlay && !out.svgLegend,
+      JSON.stringify(out));
+  };
+  const expectBack = (label, o) => H.check(`${label}: both are drawn again, without a click, notes gone`,
+    o.elements && o.drawn === fresh.drawn && o.wedge && !o.elementsStale && !o.wedgeStale && o.legend
+      && !o.elementsNote && !o.wedgeNote && o.list && o.asuResult && o.chips.join() === fresh.chips.join(),
+    JSON.stringify(o));
+
+  // Moved, as the Modify Structure window moves an atom.
+  const moveTi = (z) => page.evaluate(async (z) => {
+    const { fileBrowser } = await import('./state/store.js');
+    const commit = await import('./ui/addToStructureModule/CommitAtoms.js');
+    const editor = await import('./ui/addToStructureModule/StructureEditorPanel.js');
+    const s = fileBrowser.selectedStructure;
+    const positions = s.atoms.map((atom, i) => (i === 1 ? [0.5, 0.5, z] : [...atom.position]));
+    commit.setAtomGeometry(s, editor.structureToTableAtoms(s), { positions });
+  }, z);
+  await moveTi(0.55);
+  await settle();
+  expectStale('Ti moved along c', await overlays(), await exported());
+  await moveTi(0.5);
+  await settle();
+  expectBack('Ti moved back exactly', await overlays());
+
+  // Hidden and shown again, as Hide mode does.
+  const hideO = (hide) => page.evaluate(async (hide) => {
+    const scene = await import('./ui/SceneInteraction.js');
+    scene.commitHideRestore(hide ? [2] : [], hide ? [] : [2]);
+  }, hide);
+  await hideO(true);
+  await settle();
+  expectStale('an O hidden', await overlays(), await exported());
+  await hideO(false);
+  await settle();
+  expectBack('shown again', await overlays());
+
+  // Deleted, then Recompute: the new, lower symmetry, the user's settings kept.
+  await page.evaluate(async () => {
+    const { fileBrowser } = await import('./state/store.js');
+    const commit = await import('./ui/addToStructureModule/CommitAtoms.js');
+    const s = fileBrowser.selectedStructure;
+    commit.commitRemovedAtoms(s, [s.atoms[2].uuid]);
+  });
+  await settle();
+  const deleted = await overlays();
+  expectStale('an O deleted', deleted, await exported());
+  const rowsBeforeRecompute = await rowCount(page);
+  await H.clickById(page, 'symElRecomputeBtn');
+  await page.waitForTimeout(800);
+  await H.clickById(page, 'asuRecomputeBtn');
+  await waitForWedge(true);
+  await settle();
+  const recomputed = await overlays();
+  H.check('Recompute: both drawn again with the new symmetry (P4/mmm), families and legend kept, no question, no new row',
+    recomputed.elements && recomputed.wedge && recomputed.hm === 'P4/mmm' && recomputed.checks[0] && recomputed.checks[1]
+      && !recomputed.checks[2] && recomputed.legend && !recomputed.elementsNote && !recomputed.wedgeNote
+      && recomputed.atoms === 4 && !(await cellDialog(page)) && await rowCount(page) === rowsBeforeRecompute,
+    JSON.stringify(recomputed));
+  const recomputedFit = await elementsFitAtoms(page);
+  H.check('...elements that fit the atoms now on screen', recomputedFit.failures.length === 0 && recomputedFit.checked > 0,
+    recomputedFit.failures.join(' | '));
+
+  // Stale, then the cell changes: dropped, as a cell change always did.
+  await moveTi(0.55);
+  await settle();
+  const staleAgain = await overlays();
+  await page.evaluate(async () => {
+    const { fileBrowser } = await import('./state/store.js');
+    const cv = await import('./core/crystal-viewer.js');
+    const s = fileBrowser.selectedStructure;
+    s.lattice = s.lattice.map((row, i) => row.map((v) => (i === 2 ? v * 1.04 : v)));
+    cv.updateVisualization({ reRenderLattice: true });
+  });
+  await settle();
+  const cellChanged = await overlays();
+  H.check('a cell change still drops both: switches off, Show again, and no note',
+    staleAgain.elementsStale && staleAgain.wedgeStale && !cellChanged.elements && !cellChanged.wedge
+      && cellChanged.hm === null && cellChanged.checks.every((c) => !c) && cellChanged.asuButton === 'Show Asymmetric Unit'
+      && !cellChanged.elementsNote && !cellChanged.wedgeNote && !cellChanged.legend, JSON.stringify(cellChanged));
+  if (SHOTS) {
+    await moveTi(0.5);
+    await page.waitForTimeout(300);
+  }
+
+  // --- a fixed-cell trajectory: frame by frame, cheap, no blinking note ------
+  await page.evaluate(async (text) => {
+    const cv = await import('./core/crystal-viewer.js');
+    const { structureShip } = await import('./state/store.js');
+    const before = structureShip.container.length;
+    await cv.loadStructure(text, 'SrTiO3_traj.xyz');
+    while (structureShip.container.length === before) await new Promise((r) => setTimeout(r, 100));
+  }, SRTIO3_TRAJ);
+  await page.waitForTimeout(1500);
+  await openSymmetry(page);
+  await page.evaluate(async () => {
+    const { structureShip } = await import('./state/store.js');
+    const { showTrajectoryFrame } = await import('./ui/TrajectoryPanel.js');
+    const c = structureShip.container[structureShip.container.length - 1];
+    showTrajectoryFrame(0, c, { full: true });
+  });
+  await toggle(page, 'symElAxesChk', { answer: null });
+  await H.clickById(page, 'showAsuBtn');
+  await waitForWedge(true);
+  await settle();
+  const traj0 = await overlays();
+  const play = (frames, gap = 0) => page.evaluate(async ({ frames, gap }) => {
+    const { structureShip } = await import('./state/store.js');
+    const { showTrajectoryFrame } = await import('./ui/TrajectoryPanel.js');
+    const mf = await import('./model/materializeFrame.js');
+    const trace = await import('./debug/debugTrace.js');
+    const c = structureShip.container[structureShip.container.length - 1];
+    c.playbackMode = 'auto';
+    const note = document.getElementById('symElStale');
+    const asuNote = document.getElementById('asuStale');
+    let flips = 0;
+    const observer = new MutationObserver((records) => { flips += records.length; });
+    observer.observe(note, { attributes: true, attributeFilter: ['hidden'] });
+    observer.observe(asuNote, { attributes: true, attributeFilter: ['hidden'] });
+    const flush0 = mf.deferredFlushCount();
+    const fast0 = trace.counters().playbackFast || 0;
+    for (const f of frames) {
+      showTrajectoryFrame(f, c, { full: false, playback: { forceFull: false }, recenter: false });
+      if (gap) await new Promise((r) => setTimeout(r, gap));
+    }
+    const flushes = mf.deferredFlushCount() - flush0;
+    const fast = (trace.counters().playbackFast || 0) - fast0;
+    await new Promise((r) => setTimeout(r, 450));
+    observer.disconnect();
+    return { flushes, fast, flips };
+  }, { frames, gap });
+  const toMoved = await play([1]);
+  const trajStale = await overlays();
+  H.check('trajectory: a frame with Ti moved hides both and says why',
+    traj0.elements && traj0.wedge && !trajStale.elements && !trajStale.wedge && trajStale.elementsNote && trajStale.wedgeNote,
+    JSON.stringify({ traj0: [traj0.elements, traj0.wedge], trajStale }));
+  const toSame = await play([2]);
+  const trajBack = await overlays();
+  H.check('trajectory: the frame that equals the analysed one draws both again',
+    trajBack.elements && trajBack.wedge && !trajBack.elementsNote && !trajBack.wedgeNote, JSON.stringify(trajBack));
+  // Played through the analysed frame and on: drawn on that frame only, and
+  // the notes do not blink with it.
+  const through = await play([3, 2, 3, 1, 3], 16);
+  const trajThrough = await overlays();
+  H.check('playing through it: the notes do not blink (one change at most, to stale), and end stale',
+    through.flips <= 2 && !trajThrough.elements && trajThrough.elementsNote && trajThrough.wedgeNote,
+    JSON.stringify({ through, trajThrough }));
+  H.check('per frame it is a comparison: fast frames build no per-atom positions for it',
+    toMoved.fast + toSame.fast + through.fast === 0
+      || (toMoved.flushes === 0 && toSame.flushes === 0 && through.flushes === 0),
+    JSON.stringify({ toMoved, toSame, through }));
 
   // --- moyo failing: reported, nothing ticked --------------------------------
   await load(page, SRTIO3, 'SrTiO3_broken');

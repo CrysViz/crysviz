@@ -9,10 +9,13 @@
 // fractional coordinates) and this module owns the picture. Like the
 // asymmetric-unit wedge (AsymmetricUnitModule.js), the elements are only drawn
 // against the cell they were computed for: the panel symmetrises to the
-// conventional cell first, switching structure drops them, and a changed cell
-// drops them unless the Wyckoff editor strained it without breaking the
-// symmetry. Moving atoms without changing the cell does not: the elements
-// stay those of the structure as it was found, like the wedge.
+// conventional cell first (or, if the user asks for it, draws them in the
+// cell on screen), switching structure drops them, and a changed cell drops
+// them unless the Wyckoff editor strained it without breaking the symmetry.
+// Moving, deleting, adding, hiding or showing atoms without changing the cell
+// makes them stale, like the wedge: held but not drawn (nor listed, nor on the
+// legend) until the panel recomputes them, or the atoms are back exactly as
+// they were (symmetryInputs.js).
 //
 // The symbols follow the space-group diagrams, set where each axis leaves the
 // cell and facing along it, so looking down an axis shows them as the tables
@@ -44,6 +47,7 @@ import { disposeGroup } from '../ui/WindowAndSceneControls.js';
 import { applyTransparency } from '../utils/TransparencyPolicy.js';
 import { fracToCartPoint } from '../math/index.js';
 import { latticesMatch } from './AsymmetricUnitModule.js';
+import { symmetryInputs, symmetryInputsChanged, SYMMETRY_STALE_EVENT } from './symmetryInputs.js';
 import {
   CHAR_WIDTH, SYMBOL_SIZES, axisSymbolPolygons, dashIntervals, dashPattern, rotoinversionPolygons,
   sortSymbols, subscriptOrigin, textAdvance, textQuads,
@@ -85,8 +89,11 @@ const PART_ORDER = { face: 0, solid: 1, text: 2, ball: 3 };
 // What to draw, or null. `structure` is the structure the elements were
 // computed FOR and `cell` its lattice at that moment, exactly as for the
 // wedge: switching structure drops them, a changed cell drops or follows them
-// (reconcileCell).
-/** @type {null | {elements: any[], lattice: number[][], cell: number[][], structure: any, info: any}} */
+// (reconcileCell). `atoms` is what moyo read and `stale` whether the atoms on
+// screen have left it (symmetryInputs.js): then nothing is drawn, but the
+// families, chips and ticks stay for a recompute to carry over.
+/** @type {null | {elements: any[], lattice: number[][], cell: number[][], structure: any, info: any,
+ *   atoms: any, stale: boolean}} */
 let model = null;
 
 /** Which families are drawn. Reset whenever the model goes. */
@@ -714,9 +721,13 @@ function notify() {
  * @param {boolean} [options.onlyChecked] start drawing only the ticked entries
  * @param {Partial<Record<string, boolean>>} [options.families] families to
  *   switch on or off with them; the others keep their state
+ * @param {any} [options.inputs] what moyo read from the structure
+ *   (symmetryInputs), when that was taken before now; by default the
+ *   structure as it is
  */
 export function showSymmetryElements({
   elements, lattice, structure, info = null, hidden = [], checked = [], onlyChecked: only = false, families: on = {},
+  inputs = null,
 }) {
   model = {
     elements,
@@ -724,6 +735,8 @@ export function showSymmetryElements({
     cell: structure?.lattice?.map((row) => [...row]) ?? null,
     structure,
     info,
+    atoms: inputs ?? symmetryInputs(structure),
+    stale: false,
   };
   highlighted = null;
   hiddenSymbols.clear();
@@ -780,14 +793,14 @@ export function isSymmetryShowOnlyChecked() {
   return onlyChecked;
 }
 
-/** Whether this element is drawn now (family, chip and ticks). */
+/** Whether this element is drawn now (family, chip and ticks; nothing while stale). */
 export function isSymmetryElementDrawn(element) {
-  return !!model && isDrawn(element);
+  return !!model && !model.stale && isDrawn(element);
 }
 
 /** The symbols drawn now, in key order - what a legend lists. */
 export function drawnSymmetrySymbols() {
-  if (!symmetryElementsModel()) return [];
+  if (!symmetryElementsModel() || model.stale) return [];
   return sortSymbols(new Set(drawnElements().map((e) => e.symbol)));
 }
 
@@ -820,7 +833,7 @@ export function symmetryElementFamilies() {
 
 /**
  * The held elements and what came with them, if they belong to the selected
- * structure; null otherwise.
+ * structure; null otherwise. Also while they are stale (not drawn).
  */
 export function symmetryElementsModel() {
   return model && model.structure === fileBrowser.selectedStructure ? model : null;
@@ -828,7 +841,15 @@ export function symmetryElementsModel() {
 
 /** Whether anything is being drawn. */
 export function isSymmetryElementsVisible() {
-  return !!symmetryElementsModel() && SYMMETRY_ELEMENT_FAMILIES.some((f) => families[f]);
+  return !!symmetryElementsModel() && !model.stale && SYMMETRY_ELEMENT_FAMILIES.some((f) => families[f]);
+}
+
+/**
+ * Whether elements are held for the selected structure but not drawn, because
+ * its atoms have changed since they were found. The panel offers to recompute.
+ */
+export function isSymmetryElementsStale() {
+  return !!symmetryElementsModel() && model.stale;
 }
 
 /** Ids of the elements drawn now (family on, symbol shown, ticked if only the ticked are). */
@@ -933,9 +954,14 @@ function reconcileCell() {
   }
 }
 
-/** Rebuild only if the cell has changed under the elements. Cheap enough per frame. */
+/**
+ * Rebuild only if the cell has changed under the elements, or the atoms have
+ * changed (or changed back) since they were found. Cheap enough per frame.
+ */
 export function refreshSymmetryElementsIfStale() {
-  if (model && !latticesMatch(model.cell, model.structure?.lattice)) updateSymmetryElements();
+  if (!model) return;
+  if (!latticesMatch(model.cell, model.structure?.lattice)
+    || symmetryInputsChanged(model.atoms, model.structure) !== model.stale) updateSymmetryElements();
 }
 
 /** Tell the legend when the symbols drawn have changed. */
@@ -965,6 +991,7 @@ function rebuild() {
   // Elements describe one structure's space group in one cell. Once the
   // selection has moved on they are not out of date, they are wrong.
   const had = !!model;
+  const wasStale = !!model?.stale;
   if (model && model.structure !== fileBrowser.selectedStructure) model = null;
   reconcileCell();
   if (had && !model) {
@@ -972,11 +999,16 @@ function rebuild() {
     resetSettings();
     notify();
   }
+  // Atoms changed under unchanged cell: held, not drawn (see the model above).
+  if (model) {
+    model.stale = symmetryInputsChanged(model.atoms, model.structure);
+    if (model.stale !== wasStale) document.dispatchEvent(new CustomEvent(SYMMETRY_STALE_EVENT));
+  }
   if (!model) {
     shapeCache.model = null;
     shapeCache.shapes = new Map();
   }
-  if (!model || !app?.scene || !SYMMETRY_ELEMENT_FAMILIES.some((f) => families[f])) {
+  if (!model || model.stale || !app?.scene || !SYMMETRY_ELEMENT_FAMILIES.some((f) => families[f])) {
     if (!model) disposeMaterials();
     return;
   }

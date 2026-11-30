@@ -17,6 +17,11 @@
 // arrives here is a finished polyhedron in fractional coordinates plus the
 // lattice to push it through. Nothing here knows about space groups.
 //
+// The wedge belongs to the atoms it was found for, too: once they are moved,
+// deleted, added, hidden or shown it is not drawn (it is "stale") until the
+// panel recomputes it, or the atoms are put back exactly as they were
+// (symmetryInputs.js).
+//
 // The raytrace/pathtrace pipelines enumerate the groups they encode
 // (pipeline/raytrace/SceneEncoder.js) and this is not one of them, so a traced
 // frame omits the wedge. The raster pipelines and SVG export draw it.
@@ -32,6 +37,7 @@ import { CUT_PLANE_TOLERANCE } from './cutPlaneTolerance.js';
 import { MAX_CUT_PLANES } from './MaterialStyles.js';
 import { fracToCartPoint, invert3x3, transpose3x3 } from '../math/index.js';
 import { setAsuHighlightRefresh } from './asuHighlightHook.js';
+import { symmetryInputs, symmetryInputsChanged, SYMMETRY_STALE_EVENT } from './symmetryInputs.js';
 
 /** Fired when the module drops a wedge by itself, so the panel can re-sync. */
 export const ASU_DROPPED_EVENT = 'crysviz:asu-dropped';
@@ -72,7 +78,9 @@ const LATTICE_TOL = 1e-6;
 // `structure` is the structure the wedge was computed FOR, and `cell` its
 // lattice at that moment. Switching structures drops the wedge. Trajectory
 // frames, EOS points and lattice edits reuse the same object, so a changed
-// `cell` is what catches those (see reconcileCell).
+// `cell` is what catches those (see reconcileCell). `atoms` is what moyo read
+// (symmetryInputs.js) and `stale` whether the atoms on screen have left it:
+// the wedge is then held but not drawn.
 let wedge = null;
 
 // The hull, kept to hand so a slider drag can retint or re-alpha it without
@@ -248,8 +256,13 @@ function buildWedgeGroup() {
  *   the polyhedron's fractional coordinates are expressed in
  * @param {object} options.structure the structure this wedge was computed for;
  *   the wedge is dropped once that is no longer the selected structure
+ * @param {import('./symmetryInputs.js').SymmetryInputs | null} [options.inputs]
+ *   what moyo read from it (symmetryInputs), when that was taken before now;
+ *   by default the structure as it is
  */
-export function showAsymmetricUnit({ polyhedron: tabulated, halfSpaces: tabulatedHalfSpaces, lattice, structure }) {
+export function showAsymmetricUnit({
+  polyhedron: tabulated, halfSpaces: tabulatedHalfSpaces, lattice, structure, inputs = null,
+}) {
   // Drawn where the cell is, not where the tables put it. A lattice translation
   // is a symmetry of the crystal, so the shifted region is an asymmetric unit
   // just as much — but the tabulated one can sit wholly outside the [0,1) box
@@ -291,6 +304,8 @@ export function showAsymmetricUnit({ polyhedron: tabulated, halfSpaces: tabulate
     // Answered once, at the moment the user asked for the wedge, against the
     // cell that was on screen then.
     showCellBox: !latticesMatch(lattice, structure?.lattice),
+    atoms: inputs ?? symmetryInputs(structure),
+    stale: false,
   };
   updateAsymmetricUnit();
 }
@@ -356,12 +371,18 @@ function reconcileCell() {
   }
 }
 
-/** Rebuild the wedge only if its cell has changed. Cheap enough per frame. */
+/**
+ * Rebuild the wedge only if its cell has changed, or its atoms have changed
+ * (or changed back) since it was found. Cheap enough per frame: called by
+ * every updateVisualization pass and every fast playback frame.
+ */
 export function refreshAsymmetricUnitIfStale() {
-  if (wedge && !latticesMatch(wedge.cell, wedge.structure?.lattice)) updateAsymmetricUnit();
+  if (!wedge) return;
+  if (!latticesMatch(wedge.cell, wedge.structure?.lattice)
+    || symmetryInputsChanged(wedge.atoms, wedge.structure) !== wedge.stale) updateAsymmetricUnit();
 }
 
-/** Stop drawing the wedge. */
+/** Stop drawing the wedge, and forget it. */
 export function hideAsymmetricUnit() {
   wedge = null;
   updateAsymmetricUnit();
@@ -369,7 +390,15 @@ export function hideAsymmetricUnit() {
 
 /** Whether a wedge is currently drawn for the selected structure. */
 export function isAsymmetricUnitVisible() {
-  return !!wedge && wedge.structure === fileBrowser.selectedStructure;
+  return !!wedge && !wedge.stale && wedge.structure === fileBrowser.selectedStructure;
+}
+
+/**
+ * Whether a wedge is held for the selected structure but not drawn, because
+ * its atoms have changed since it was found. The panel offers to recompute it.
+ */
+export function isAsymmetricUnitStale() {
+  return !!wedge && wedge.stale && wedge.structure === fileBrowser.selectedStructure;
 }
 
 /**
@@ -671,10 +700,18 @@ export function updateAsymmetricUnit() {
   // selection has moved on it is not "out of date", it is wrong — so it goes,
   // rather than being redrawn against a cell it was never computed for.
   const hadWedge = !!wedge;
+  const wasStale = !!wedge?.stale;
   if (wedge && wedge.structure !== fileBrowser.selectedStructure) wedge = null;
   reconcileCell();
   if (hadWedge && !wedge) document.dispatchEvent(new CustomEvent(ASU_DROPPED_EVENT));
-  if (!wedge || !app?.scene) {
+  // Moved, deleted, added, hidden atoms: the wedge may no longer be the
+  // asymmetric unit, so it is held but not drawn until it is recomputed or
+  // the atoms are back as they were.
+  if (wedge) {
+    wedge.stale = symmetryInputsChanged(wedge.atoms, wedge.structure);
+    if (wedge.stale !== wasStale) document.dispatchEvent(new CustomEvent(SYMMETRY_STALE_EVENT));
+  }
+  if (!wedge || wedge.stale || !app?.scene) {
     clearHalo();
     return;
   }

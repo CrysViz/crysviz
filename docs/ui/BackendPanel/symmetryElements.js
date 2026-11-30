@@ -26,9 +26,15 @@
 // Pure arithmetic: no DOM and no three.js, so node can import it
 // (tools/unittest/symmetryelements.test.mjs). Everything is in FRACTIONAL
 // coordinates of the cell the operations are expressed in; the render module
-// pushes the finished geometry through the lattice. The Symmetry panel only
-// ever hands this the conventional cell's operations (see MoyoWASM.js), which
-// is also what the glide letters and axis directions are named against.
+// pushes the finished geometry through the lattice. The Symmetry panel
+// normally hands this the conventional cell's operations (see MoyoWASM.js),
+// which is also what the glide letters and axis directions are named against.
+// Asked to draw in the cell on screen instead (a supercell, a primitive cell
+// of a centred lattice, another setting), it hands that cell's own operations
+// - a supercell's extra lattice translations among them, which come out as
+// centring vectors and so tile the elements through it - with the map to the
+// conventional cell, and the glide letters are still read there (see
+// conventionalFrame); directions and positions are in the cell's own axes.
 
 /**
  * A Seitz operation in the cell's fractional coordinates.
@@ -731,6 +737,75 @@ function classifyGlide(g, h, centrings, cache) {
   return { letter: best.letter, vector: best.vector };
 }
 
+/**
+ * How to read glide letters in the conventional cell when the operations are
+ * in another cell. P takes this cell's fractional coordinates to the
+ * conventional cell's, x_conv = P x (+ an origin shift, which neither a glide
+ * vector nor a plane's orientation sees). The conventional cell's centrings
+ * are this cell's lattice vectors and centrings seen through P, modulo 1: a
+ * supercell's extra translations become whole conventional vectors, a
+ * primitive cell's vectors become the centrings it hides.
+ * @param {number[]} P row-major
+ * @param {number[][]} centrings this cell's
+ */
+function conventionalFrame(P, centrings) {
+  const inverse = inverse3(P);
+  /** @type {number[][]} */
+  const conventional = [[0, 0, 0]];
+  for (const c of centrings) {
+    for (let x = -2; x <= 2; x += 1) {
+      for (let y = -2; y <= 2; y += 1) {
+        for (let z = -2; z <= 2; z += 1) {
+          const v = apply3(P, add3(c, [x, y, z])).map(mod1);
+          if (!conventional.some((u) => u.every((w, k) => Math.abs(w - v[k]) < 1e-5))) conventional.push(v);
+        }
+      }
+    }
+  }
+  return { P, inverse, centrings: conventional, cache: new Map() };
+}
+
+/**
+ * The map from a cell's fractional coordinates to its conventional cell's,
+ * x_conv = P x, from moyo's standardisation of it: the conventional lattice
+ * and the rotation R (std_rotation_matrix) taking the cell's Cartesian frame
+ * to the conventional cell's, so P = (L_conv^T)^-1 R L^T. Rounded to twelfths
+ * and then checked rather than trusted: every rotation of the cell's own
+ * operations must be an integer matrix in the conventional cell (P W P^-1).
+ * R is tried as given and transposed, since its layout is moyo's. Null when
+ * neither fits (a cell moyo had to idealise a lot, say).
+ * @param {number[][]} lattice rows a, b, c of the cell
+ * @param {number[][]} conventionalLattice rows of its conventional cell
+ * @param {number[]} rotation flat 3x3
+ * @param {SeitzOperation[]} operations row-major, in the cell's basis
+ * @returns {number[] | null} row-major P
+ */
+export function conventionalTransform(lattice, conventionalLattice, rotation, operations) {
+  if (!lattice || !conventionalLattice || rotation?.length !== 9) return null;
+  const columns = (rows) => [0, 1, 2].flatMap((i) => [rows[0][i], rows[1][i], rows[2][i]]);
+  const cell = columns(lattice);
+  const toConventional = inverse3(columns(conventionalLattice));
+  const transposed = [0, 1, 2].flatMap((i) => [rotation[i], rotation[3 + i], rotation[6 + i]]);
+  for (const R of [rotation, transposed]) {
+    const raw = mul3(toConventional, mul3(R, cell));
+    if (!raw.every((v) => Number.isFinite(v) && nearlyInteger(v * 12, 0.05))) continue;
+    const P = raw.map((v) => Math.round(v * 12) / 12 + 0);
+    if (Math.abs(det3(P)) < 1e-6) continue;
+    const back = inverse3(P);
+    if (operations.every(({ rotation: W }) => mul3(P, mul3(W, back)).every((v) => nearlyInteger(v, 1e-6)))) return P;
+  }
+  return null;
+}
+
+/** A plane normal h of this cell as the conventional cell's primitive integer normal, or null. */
+function conventionalNormal(h, frame) {
+  // h . x = d with x = P^-1 (x_conv - p): the row vector h P^-1.
+  const raw = [0, 1, 2].map((j) => h[0] * frame.inverse[j] + h[1] * frame.inverse[3 + j] + h[2] * frame.inverse[6 + j]);
+  const scaled = raw.map((v) => v * 24);
+  if (!scaled.every((v) => nearlyInteger(v, 1e-3))) return null;
+  return primitiveDirection(scaled);
+}
+
 // ---------------------------------------------------------------------------
 // Axes: lattice period along a direction
 // ---------------------------------------------------------------------------
@@ -770,13 +845,18 @@ function lineAnchor(direction, point) {
  * space-group diagram draws it at every corner).
  *
  * @param {SeitzOperation[]} operations row-major, in the cell's own basis,
- *   centring translations included (moyo's operations for a conventional cell)
- * @param {{handedness?: number}} [options] handedness: the sign of the
- *   lattice's determinant. A left-handed basis mirrors the screw senses.
+ *   centring translations included (moyo's operations for a conventional cell;
+ *   for any other cell, its extra lattice translations too)
+ * @param {{handedness?: number, conventional?: number[] | null}} [options]
+ *   handedness: the sign of the lattice's determinant. A left-handed basis
+ *   mirrors the screw senses. conventional: for a cell that is not the
+ *   conventional one, the row-major P with x_conv = P x, so that the glide
+ *   letters are read in the conventional cell (conventionalFrame).
  * @returns {SymmetryElement[]}
  */
-export function symmetryElementsInCell(operations, { handedness = 1 } = {}) {
+export function symmetryElementsInCell(operations, { handedness = 1, conventional = null } = {}) {
   const centrings = centringVectors(operations);
+  const frame = conventional ? conventionalFrame(conventional, centrings) : null;
   /** @type {Map<string, any>} */
   const byRotation = new Map();
   for (const op of operations) {
@@ -812,7 +892,7 @@ export function symmetryElementsInCell(operations, { handedness = 1 } = {}) {
         } else if (info.kind === 'line') {
           collectLine(found, info, located, intrinsic, centrings, periods);
         } else {
-          collectPlane(found, info, located, intrinsic, centrings, planeCache);
+          collectPlane(found, info, located, intrinsic, centrings, planeCache, frame);
         }
       }
     }
@@ -1039,7 +1119,7 @@ function collectLine(found, info, located, intrinsic, centrings, periods) {
   });
 }
 
-function collectPlane(found, info, located, intrinsic, centrings, planeCache) {
+function collectPlane(found, info, located, intrinsic, centrings, planeCache, frame = null) {
   const h = info.h;
   const d = located[info.planeRow] * info.planeScale;
   const polygon = clipPlane(h, d);
@@ -1049,7 +1129,8 @@ function collectPlane(found, info, located, intrinsic, centrings, planeCache) {
   if (existing) {
     return;
   }
-  const glide = classifyGlide(intrinsic, h, centrings, planeCache);
+  const glide = (frame && conventionalGlide(intrinsic, h, frame))
+    || classifyGlide(intrinsic, h, centrings, planeCache);
   const op = operationToXyz(info.W, add3(located, glide.vector));
   found.set(id, {
     id,
@@ -1067,6 +1148,20 @@ function collectPlane(found, info, located, intrinsic, centrings, planeCache) {
     classKey: `P|${h.join(',')}|${keyNum(mod1(d))}`,
     ops: new Set([op]),
   });
+}
+
+/**
+ * classifyGlide in the conventional cell: the glide vector and the plane's
+ * normal taken there, the letter read there, the canonical vector brought
+ * back into this cell. Null when the normal does not map to a lattice plane
+ * there (P was not a cell transformation).
+ */
+function conventionalGlide(g, h, frame) {
+  const hc = conventionalNormal(h, frame);
+  if (!hc) return null;
+  const glide = classifyGlide(apply3(frame.P, g), hc, frame.centrings, frame.cache);
+  const vector = apply3(frame.inverse, glide.vector).map((x) => (Math.abs(x) < 1e-9 ? 0 : x));
+  return { letter: glide.letter, vector };
 }
 
 function finishElement(raw) {

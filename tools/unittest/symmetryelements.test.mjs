@@ -10,7 +10,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
   symmetryElementsInCell, groupByLatticeTranslation, countByFamily, rowMajorOperations,
-  rotationType, centringVectors, formatFraction, operationToXyz,
+  rotationType, centringVectors, formatFraction, operationToXyz, conventionalTransform,
 } from '../../docs/ui/BackendPanel/symmetryElements.js';
 import {
   SYMMETRY_SYMBOLS, GLYPH_HALF, symbolMeaning, symbolGlyph, symbolGlyphSvg, symbolLabel, sortSymbols,
@@ -461,9 +461,9 @@ test('diagonal planes: (a+b)/2 is g, n only for (a+b+c)/2; axial planes unchange
 
 // --- invariants over every group above ------------------------------------
 
-test('every element is fixed by the operations it carries, and lies in the cell', () => {
-  for (const ops of [P21c, Pnma, Pm3m, R3m, P63mmc, Cmce, Im3m, I41amd, Fd3m, Ia3d, P4bm, P6mm, Pn3n, I4mcm]) {
-    const els = symmetryElementsInCell(ops);
+/** Every element is fixed by the operations it carries, and lies in the cell. */
+function assertElementsFixed(els) {
+  {
     const ids = new Set(els.map((e) => e.id));
     assert.equal(ids.size, els.length, 'no duplicate loci');
     for (const e of els) {
@@ -491,6 +491,103 @@ test('every element is fixed by the operations it carries, and lies in the cell'
       }
     }
   }
+}
+
+test('every element is fixed by the operations it carries, and lies in the cell', () => {
+  for (const ops of [P21c, Pnma, Pm3m, R3m, P63mmc, Cmce, Im3m, I41amd, Fd3m, Ia3d, P4bm, P6mm, Pn3n, I4mcm]) {
+    assertElementsFixed(symmetryElementsInCell(ops));
+  }
+});
+
+/**
+ * A group's operations in another cell, x_conv = P x: (W, w) -> (P^-1 W P,
+ * P^-1 w), with the conventional translations that are not whole vectors of
+ * the new cell (a supercell's) added as pure translations.
+ */
+function inOtherCell(ops, P, inverse) {
+  const mul = (a, b) => [0, 1, 2].flatMap((i) => [0, 1, 2].map((j) => a[3 * i] * b[j] + a[3 * i + 1] * b[3 + j]
+    + a[3 * i + 2] * b[6 + j]));
+  const apply = (m, v) => [0, 1, 2].map((i) => m[3 * i] * v[0] + m[3 * i + 1] * v[1] + m[3 * i + 2] * v[2]);
+  const out = new Map();
+  for (const { rotation, translation } of ops) {
+    const W = mul(inverse, mul(rotation, P)).map((v) => Math.round(v) + 0);
+    for (let x = 0; x <= 1; x += 1) {
+      for (let y = 0; y <= 1; y += 1) {
+        for (let z = 0; z <= 1; z += 1) {
+          const op = { rotation: W, translation: apply(inverse, translation.map((v, k) => v + [x, y, z][k])).map(wrap) };
+          out.set(opKey(op), op);
+        }
+      }
+    }
+  }
+  return [...out.values()];
+}
+
+test('another cell: a supercell and a primitive cell read their glide letters in the conventional cell', () => {
+  const symbols = (els) => [...new Set(els.map((e) => e.symbol))].sort().join(' ');
+  // Pnma as a 2x1x1 supercell: its a-glide moves a quarter of the new a, which
+  // read in the supercell's own axes is no a-glide at all.
+  const P = [2, 0, 0, 0, 1, 0, 0, 0, 1];
+  const supercell = inOtherCell(Pnma, P, [0.5, 0, 0, 0, 1, 0, 0, 0, 1]);
+  assert.equal(supercell.length, 2 * Pnma.length);
+  const els = symmetryElementsInCell(supercell, { conventional: P });
+  assert.equal(symbols(els), symbols(symmetryElementsInCell(Pnma)));
+  assert.notEqual(symbols(symmetryElementsInCell(supercell)), symbols(els), 'read in the supercell, a is lost');
+  const a = of(els, (e) => e.symbol === 'a');
+  assert.deepEqual(a.map((e) => e.locus).sort(), ['z=¼', 'z=¾']);
+  assert.ok(a.every((e) => nearVec(e.glide.map(Math.abs), [0.25, 0, 0])), 'a/2 is a quarter of the supercell edge');
+  assert.deepEqual(of(els, (e) => e.symbol === 'n').map((e) => e.locus).sort(), ['x=⅛', 'x=⅜', 'x=⅝', 'x=⅞']);
+  assertElementsFixed(els);
+});
+
+test('conventionalTransform: moyo\'s standardisation as x_conv = P x, for a supercell and a primitive cell', async () => {
+  const mod = await import('../../docs/external/moyo-test/moyo_wasm.js');
+  mod.initSync({ module: readFileSync(new URL('../../docs/external/moyo-test/moyo_wasm_bg.wasm', import.meta.url)) });
+  const analyse = (lattice, positions, numbers) => {
+    const dataset = mod.analyze_cell(JSON.stringify({ lattice: { basis: lattice.flat() }, positions, numbers }),
+      1e-3, 'Standard');
+    const b = dataset.std_cell.lattice.basis;
+    const ops = rowMajorOperations(dataset.operations);
+    const P = conventionalTransform(lattice, [b.slice(0, 3), b.slice(3, 6), b.slice(6, 9)],
+      dataset.std_rotation_matrix, ops);
+    return { dataset, ops, P };
+  };
+  const symbols = (els) => [...new Set(els.map((e) => e.symbol))].sort().join(' ');
+  // Rutile, P4_2/mnm, and its 2x2x1 supercell: the n-glide is only an n read
+  // in the conventional cell.
+  const rutile = [[0, 0, 0], [0.5, 0.5, 0.5], [0.305, 0.305, 0], [0.695, 0.695, 0], [0.805, 0.195, 0.5],
+    [0.195, 0.805, 0.5]];
+  const kinds = [22, 22, 8, 8, 8, 8];
+  const conv = analyse([[4.594, 0, 0], [0, 4.594, 0], [0, 0, 2.959]], rutile, kinds);
+  const big = [];
+  const bigKinds = [];
+  for (const i of [0, 1]) {
+    for (const j of [0, 1]) {
+      rutile.forEach((p, k) => { big.push([(p[0] + i) / 2, (p[1] + j) / 2, p[2]]); bigKinds.push(kinds[k]); });
+    }
+  }
+  const sc = analyse([[9.188, 0, 0], [0, 9.188, 0], [0, 0, 2.959]], big, bigKinds);
+  assert.ok(sc.P, 'a transform for the supercell');
+  assert.equal(Math.round(Math.abs(sc.P[0] * (sc.P[4] * sc.P[8] - sc.P[5] * sc.P[7])
+    - sc.P[1] * (sc.P[3] * sc.P[8] - sc.P[5] * sc.P[6]) + sc.P[2] * (sc.P[3] * sc.P[7] - sc.P[4] * sc.P[6]))), 4,
+  'four conventional cells');
+  const inSupercell = symmetryElementsInCell(sc.ops, { conventional: sc.P });
+  assert.equal(symbols(inSupercell), symbols(symmetryElementsInCell(conv.ops)));
+  assert.ok(!symbols(symmetryElementsInCell(sc.ops)).split(' ').includes('n'), 'without it the n is lost');
+  assertElementsFixed(inSupercell);
+  // fcc Cu as its primitive cell: the same symbols as the 4-atom cube (the
+  // double glide e of the F centring among them).
+  const prim = analyse([[0, 1.805, 1.805], [1.805, 0, 1.805], [1.805, 1.805, 0]], [[0, 0, 0]], [29]);
+  const cube = analyse([[3.61, 0, 0], [0, 3.61, 0], [0, 0, 3.61]],
+    [[0, 0, 0], [0, 0.5, 0.5], [0.5, 0, 0.5], [0.5, 0.5, 0]], [29, 29, 29, 29]);
+  assert.ok(prim.P, 'a transform for the primitive cell');
+  const inPrimitive = symmetryElementsInCell(prim.ops, { conventional: prim.P });
+  assert.equal(symbols(inPrimitive), symbols(symmetryElementsInCell(cube.ops)));
+  assert.ok(symbols(inPrimitive).split(' ').includes('e'));
+  assertElementsFixed(inPrimitive);
+  // A transposed rotation is no transform: P W P^-1 must stay integral.
+  assert.equal(conventionalTransform([[1, 0, 0], [0, 1, 0], [0, 0, 1]], [[1, 0, 0], [0, 1, 0], [0, 0, 1]],
+    [0.6, 0.8, 0, -0.8, 0.6, 0, 0, 0, 1], cube.ops), null);
 });
 
 // --- the key: what each symbol means and looks like ------------------------

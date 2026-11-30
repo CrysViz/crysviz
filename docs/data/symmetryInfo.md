@@ -48,8 +48,11 @@ operations the element carries. The chips above each list show or hide one kind 
 cell (a cubic group has over a hundred axes) starts with its screw axes, general glides and `-4`
 points hidden, and says so.
 
-**What the symbols mean** (above the list, open the first time; it stays as you leave it) lists the
-symbols of the group in the families you have on, each drawn as in the 3D view, with one line on
+**Graphical symbols of symmetry elements** (above the list, open the first time; it stays as you
+leave it) — the International Tables' term — first says where the symbols come from: rotation axes,
+inversion centres and rotoinversions are drawn as in the International Tables (Vol. A, 2.1.2), screw
+axes and glide planes in a simplified 3D form, explained there. It then lists the symbols of the
+group in the families you have on, each drawn as in the 3D view, with one line on
 what it does — for example `2₁`: twofold screw axis, turn 180° and move ½ along the axis; `c`:
 glide plane, mirror and then move ½c; `-4`: fourfold rotoinversion, turn 90° and then invert
 through the point. It also says once how to read a screw symbol: nₘ turns by 360°/n and moves m/n
@@ -64,21 +67,47 @@ element is still there, and go when you switch structure.
 
 **Legend in images and videos** (off until you switch it on; remembered) puts a small legend of the
 symbols drawn — glyph, symbol and a few words, headed by the space group — on the 3D view. Drag it
-where it should sit; PNG and SVG exports (as editable shapes and text in an SVG) and videos draw it
-there, like the composition legend. It lists only what is drawn, so switching a family, a chip or
-Show only checked changes it, and with nothing drawn it is gone. Drag it off the view to remove it
-(the option switches off with it).
+where it should sit, and drag its corner handle (shown on hover) to make it bigger or smaller: text,
+glyphs and spacing scale together, like the composition legend. A long press opens its menu:
+**Transparent background** (glyphs and text straight over the scene; remembered), **Reset size**,
+**Reset position**, **Lock** (no dragging or resizing until unlocked) and **Close**. Its size and
+place are kept for the session, also when you switch it off and on or change structure. PNG and SVG
+exports (as editable shapes and text in an SVG) and videos draw it where it sits and at its size.
+It lists only what is drawn, so switching a family, a chip or Show only checked changes it, and with
+nothing drawn it is gone. Drag it off the view to remove it (the option switches off with it).
 
-Like the asymmetric unit, the elements are drawn in the **conventional cell**: that is the cell
-the glide letters and axis directions are named in, and a primitive cell of a centred lattice
-would hold only part of the picture. If the structure on screen is not already in it, switching a
-family on first symmetrises it — the same transformation as **Conv. Cell**, added as a new
-`sym_conv_` structure in the Files list — and draws the elements on that. They belong to the
-structure and tolerance they were found for: switching structure or changing the cell removes
-them (the Wyckoff editor's symmetry-preserving strain is followed), and a new tolerance
-recomputes them, keeping the families, the symbols you switched on or off and the entries you
-ticked — also when the new tolerance means a new group and so a newly symmetrised cell. Moving atoms
-without changing the cell does not update them yet (the asymmetric unit behaves the same); a new
-tolerance recomputes them for the atoms as they are. A structure with no symmetry besides the identity (P1) has nothing
+**Which cell.** The elements, like the asymmetric unit, are named in the **conventional cell**:
+that is the cell the tables' glide letters and axis directions refer to. If the structure on screen
+is not in it — a supercell, a primitive cell of a centred lattice, or the conventional cell with its
+axes in another order or its origin elsewhere — the window asks before doing anything, and says
+which of these it is (for example "a 2×2×1 supercell of the conventional cell"):
+
+- **Draw in this cell** (elements only) draws the group's elements in the cell on screen, with no
+  new structure: a supercell gets every copy of each element in it. Positions and directions in the
+  list are in that cell's axes, and the glide letters are still those of the conventional cell
+  (the card says so; when the relation to the conventional cell cannot be worked out, the letters
+  are read in the cell's own axes and may differ from the tables).
+- **Make the conventional cell (new row)** symmetrises it — the same transformation as
+  **Conv. Cell**, added as a new `sym_conv_` structure in the Files list — and draws on that. The
+  asymmetric unit is only defined in the conventional cell, so this is its only way.
+- **Cancel** draws nothing (the switch goes back off).
+
+The answer is remembered for that structure for the session (Cancel is not); a structure that
+already is its conventional cell is never asked about.
+
+**When the structure changes.** The elements belong to the structure, tolerance and atoms they were
+found for. Switching structure or changing the cell removes them (the Wyckoff editor's
+symmetry-preserving strain is followed), and a new tolerance recomputes them, keeping the families,
+the symbols you switched on or off and the entries you ticked — also when the new tolerance means a
+new group. When atoms are moved, deleted, added, hidden or shown while the cell stays the same (the
+Modify Structure window, Hide mode, a trajectory frame with a fixed cell, an MD or relaxation step),
+the symmetry found may no longer be true, so the elements and the asymmetric unit are **hidden** — in
+the 3D view, the legend and every export — and each card says "The atoms changed since the symmetry
+was found" with a **Recompute** button, which runs the analysis again at the current tolerance for
+the atoms as they are and keeps your families, chips, ticks and options where the new result allows.
+Nothing is recomputed by itself. If the atoms come back exactly as they were analysed (an undo, or a
+trajectory back on the analysed frame) both are drawn again without a click; during playback they
+show on that frame only. The Wyckoff editor moves atoms only in ways that keep the symmetry, so its
+edits are followed rather than hidden. A structure with no symmetry besides the identity (P1) has nothing
 to draw, and the card says so. The vector SVG export includes the elements as editable shapes;
 the ray and path tracers leave them out.

@@ -239,6 +239,29 @@
   color: var(--fg-50);
 }
 
+/* A wedge or a set of symmetry elements whose atoms changed since the
+   symmetry was found (MoyoWASM.js): not drawn, and this says why and offers
+   Recompute, where the result would be. Amber edge: a caution, not an error. */
+.sym-stale {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--sp-2);
+  width: 100%;
+  box-sizing: border-box;
+  padding: var(--sp-3);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--line-1);
+  border-left: 3px solid rgb(var(--warn-rgb) / 0.7);
+  background: var(--wash-0);
+}
+
+.sym-stale[hidden] { display: none; }
+
+.sym-stale .sym-stale-note {
+  color: var(--fg-75);
+}
+
 /* Wedge appearance controls: colour swatch + opacity slider, side by side on
    one row so the card stays compact. */
 .sym-row.sym-asu-controls {
@@ -526,7 +549,8 @@
 .sym-glyph-axis { fill: var(--symel-axis-color); }
 .sym-glyph-inversion { fill: var(--symel-inversion-color); }
 
-/* "What the symbols mean": collapsible, one line per symbol in the group. */
+/* "Graphical symbols of symmetry elements": collapsible, one line per symbol
+   in the group, under a line on where the symbols come from. */
 .sym-el-key {
   width: 100%;
   margin: 0 0 var(--sp-2);
@@ -565,15 +589,25 @@
   color: var(--fg-1);
 }
 
+.sym-el-key-intro {
+  margin: var(--sp-1) 0 var(--sp-2);
+  text-align: left;
+}
+
 .sym-el-key-rule {
   margin: var(--sp-2) 0 0;
   text-align: left;
 }
 
 /* Symmetry legend (ui/SymmetryLegendWidget.js) ---------------------------
-   A scene widget on ui/ColorBarDrag.js, like the Composition Display legend:
-   the box shrink-wraps its rows, and image and video exports redraw it from
-   these boxes, so what it looks like here is what a figure gets. */
+   A scene widget on ui/ColorBarDrag.js, like the Composition Display legend
+   (styles/structureInfoPanel.css): the box shrink-wraps its rows, its corner
+   handle drives --legend-scale, which every size below is a multiple of, and
+   image and video exports redraw it from these boxes, so what it looks like
+   here is what a figure gets. It wears the colour bars' menu and resize
+   classes (styles/toggle_styles.css). Raw px on purpose, not the --fs-*
+   rungs: the type tracks the box scale, and a font-size token must not be
+   wrapped in another calc() (it would re-apply --cv-font-scale). */
 
 .symel-legend-widget {
   width: fit-content;
@@ -585,7 +619,8 @@
 }
 
 .symel-legend-body {
-  padding: var(--sp-2) var(--sp-3);
+  --legend-scale: 1;
+  padding: calc(6px * var(--legend-scale)) calc(8px * var(--legend-scale));
   border: 1px solid var(--line-1);
   border-radius: var(--radius-md);
   background: var(--float-panel-bg);
@@ -594,10 +629,38 @@
   cursor: grab;
 }
 
+/* The resize frame and handle, hover-revealed so they stay out of a figure;
+   as on the composition legend the frame is a plain inset round the box and
+   the drag sets the width (so the scale) only. */
+.symel-legend-widget .cv-colorbar-resize-frame {
+  inset: -4px;
+}
+
+.symel-legend-widget .cv-colorbar-resize-handle {
+  right: -12px;
+  bottom: -12px;
+  cursor: ew-resize;
+}
+
+.symel-legend-widget:hover .cv-colorbar-resize-frame,
+.symel-legend-widget:hover .cv-colorbar-resize-handle {
+  opacity: 1;
+}
+
+.symel-legend-widget.cv-colorbar-locked .cv-colorbar-resize-frame,
+.symel-legend-widget.cv-colorbar-locked .cv-colorbar-resize-handle {
+  display: none;
+  pointer-events: none;
+}
+
+.symel-legend-widget.cv-colorbar-locked .symel-legend-body {
+  cursor: default;
+}
+
 .symel-legend-title {
-  margin-bottom: var(--sp-1);
+  margin-bottom: calc(4px * var(--legend-scale));
   color: var(--fg-75);
-  font-size: var(--fs-xs);
+  font-size: calc(10px * var(--legend-scale));
   font-weight: var(--fw-medium);
   white-space: nowrap;
 }
@@ -605,24 +668,47 @@
 .symel-legend-list {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: calc(2px * var(--legend-scale));
 }
 
 .symel-legend-row {
   display: flex;
   align-items: center;
-  gap: var(--sp-2);
+  gap: calc(6px * var(--legend-scale));
   white-space: nowrap;
+}
+
+.symel-legend-glyph {
+  width: calc(24px * var(--legend-scale));
+  height: calc(24px * var(--legend-scale));
+  flex: none;
 }
 
 .symel-legend-symbol {
   min-width: 1.8em;
   color: var(--fg-1);
-  font-size: var(--fs-sm);
+  font-size: calc(11px * var(--legend-scale));
   font-weight: var(--fw-bold);
 }
 
 .symel-legend-text {
   color: var(--fg-85);
-  font-size: var(--fs-xs);
+  font-size: calc(10px * var(--legend-scale));
+}
+
+/* Transparent background (long-press menu): glyphs and text straight over the
+   scene, the text in the wrapper's colour - the contrast-safe colour the
+   floating colour bars' ticks use (LegendWidgetControls.js), which a
+   light-background export copies too. */
+.symel-legend-transparent .symel-legend-body {
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+  backdrop-filter: none;
+}
+
+.symel-legend-transparent .symel-legend-title,
+.symel-legend-transparent .symel-legend-symbol,
+.symel-legend-transparent .symel-legend-text {
+  color: inherit;
 }

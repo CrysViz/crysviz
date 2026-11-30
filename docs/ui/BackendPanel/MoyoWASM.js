@@ -19,8 +19,9 @@ import {
   showAsymmetricUnit, hideAsymmetricUnit, isAsymmetricUnitVisible,
   asymmetricUnitNeedsCellBox, latticesMatch, requestRender,
   refreshAsuAppearance, setAsuAtomHighlight, isAsuAtomHighlightOn,
-  asuAtomsInside, asymmetricUnitShift, ASU_DROPPED_EVENT,
-  showSymmetryElements, setSymmetryElementFamily, symmetryElementFamilies,
+  asuAtomsInside, asymmetricUnitShift, ASU_DROPPED_EVENT, isAsymmetricUnitStale,
+  showSymmetryElements, setSymmetryElementFamily, symmetryElementFamilies, isSymmetryElementsStale,
+  symmetryInputs, SYMMETRY_STALE_EVENT,
   symmetryElementsModel, highlightSymmetryElements, refreshSymmetryElementsAppearance,
   setSymmetrySymbolVisible, hiddenSymmetrySymbols,
   setSymmetryElementsChecked, checkedSymmetryElements, setSymmetryShowOnlyChecked,
@@ -28,7 +29,7 @@ import {
   SYMMETRY_ELEMENTS_EVENT, SYMMETRY_ELEMENT_FAMILIES,
 } from '../../render/index.js';
 import {
-  symmetryElementsInCell, rowMajorOperations, groupByLatticeTranslation, formatFraction,
+  symmetryElementsInCell, rowMajorOperations, groupByLatticeTranslation, formatFraction, conventionalTransform,
 } from './symmetryElements.js';
 import {
   symbolMeaning, symbolGlyphSvg, sortSymbols, subscriptScrews, SCREW_RULE, PLANE_RULE,
@@ -37,6 +38,7 @@ import {
   isSymmetryLegendEnabled, setSymmetryLegendEnabled, SYMMETRY_LEGEND_EVENT,
 } from '../SymmetryLegendWidget.js';
 import { openSwatchColorPicker } from '../SwatchColorPicker.js';
+import { choiceDialog } from '../ConfirmModal.js';
 
 
 
@@ -94,6 +96,9 @@ export const PT_INVERTED = {
 let asuDroppedListener = null;
 let symElChangedListener = null;
 let symLegendListener = null;
+let symStaleListener = null;
+/** The asymmetric-unit card's re-read, while the panel is built. */
+let syncAsuCard = null;
 
 async function initMoyo() {
   const _wasmReady = await init(); // no-arg: moyo_wasm.js resolves the .wasm via import.meta.url
@@ -199,6 +204,11 @@ export async function addMoyoPanel(target = "cvPanelBody-symmetry") {
           </label>
         </div>
         <div class="sym-result" id="asuResult" hidden></div>
+        <div class="sym-stale" id="asuStale" hidden>
+          <p class="sym-asu-note sym-stale-note">The atoms changed since the symmetry was found, so the
+            asymmetric unit is hidden.</p>
+          <button class="calcButton" type="button" id="asuRecomputeBtn">Recompute</button>
+        </div>
       </div>
 
       <div class="sym-card" id="symElCard">
@@ -232,6 +242,11 @@ export async function addMoyoPanel(target = "cvPanelBody-symmetry") {
             <input type="checkbox" id="symElLegendChk">
             Legend in images and videos
           </label>
+        </div>
+        <div class="sym-stale" id="symElStale" hidden>
+          <p class="sym-asu-note sym-stale-note">The atoms changed since the symmetry was found, so the
+            symmetry elements are hidden.</p>
+          <button class="calcButton" type="button" id="symElRecomputeBtn">Recompute</button>
         </div>
         <div class="sym-result sym-el-result" id="symElResult" hidden></div>
       </div>
@@ -334,29 +349,37 @@ export async function addMoyoPanel(target = "cvPanelBody-symmetry") {
     // --- asymmetric unit ("irreducible wedge") ---------------------------
     const asuBtn = document.getElementById("showAsuBtn");
 
+    // The button says what the wedge is: "Hide" while one is held for this
+    // structure - drawn, or stale (its atoms changed; the note under it says
+    // so and offers Recompute) - "Show" otherwise.
     const syncAsuButton = () => {
-      const shown = isAsymmetricUnitVisible();
-      asuBtn.textContent = shown ? 'Hide Asymmetric Unit' : 'Show Asymmetric Unit';
-      asuBtn.classList.toggle('sym-btn-active', shown);
+      const stale = isAsymmetricUnitStale();
+      const held = stale || isAsymmetricUnitVisible();
+      asuBtn.textContent = held ? 'Hide Asymmetric Unit' : 'Show Asymmetric Unit';
+      asuBtn.classList.toggle('sym-btn-active', held);
       const box = document.getElementById('asuResult');
-      if (box && !shown) {
+      if (box && !held) {
         box.hidden = true;
         box.innerHTML = '';
+      } else if (box) {
+        // Kept while stale, to come back with the wedge if the atoms do.
+        box.hidden = stale || !box.innerHTML.trim();
       }
+      const note = document.getElementById('asuStale');
+      if (note) note.hidden = !stale;
     };
+    syncAsuCard = () => { if (asuBtn.isConnected) syncAsuButton(); };
 
-    asuBtn.onclick = async () => {
-      if (isAsymmetricUnitVisible()) {
-        hideAsymmetricUnit();
-        requestRender();
-        syncAsuButton();
-        setStatus();
-        return;
-      }
-
+    // Run moyo, symmetrise to the conventional cell if the user agrees, and
+    // draw the wedge: the Show button and Recompute.
+    const showAsu = async () => {
       // The two failure modes want different words, so they get different
       // try blocks: moyo's are tolerance problems (describeMoyoFailure knows
       // how to phrase those), while the dataset's are a failed 8.9 MB fetch.
+      const selected = fileBrowser.selectedStructure;
+      // What moyo reads, taken now: the question below can wait while a
+      // trajectory plays on, and the wedge must belong to these atoms.
+      const inputs = selected ? symmetryInputs(selected) : null;
       let result;
       try {
         // getConvUnit rather than getSymmetryInfo: the wedge is only defined
@@ -379,10 +402,25 @@ export async function addMoyoPanel(target = "cvPanelBody-symmetry") {
       // frame the wedge is defined in is what makes the two agree, and it is
       // the same transform the Conv. Cell button applies, committed as its own
       // structure so it is visible in the Files list rather than happening
-      // invisibly under the user.
-      let structure = fileBrowser.selectedStructure;
+      // invisibly under the user. Which is why the user is asked first (once
+      // per structure): it adds a structure they did not load.
+      let structure = selected;
       let symmetrised = false;
       if (!isConventionalCellDisplayed(result, structure, getTol())) {
+        if (!asuCellChoice.has(selected)) {
+          const choice = await askAsuCell(result, selected);
+          if (fileBrowser.selectedStructure !== selected) {
+            setStatus('The structure changed while the question was open — nothing was drawn');
+            syncAsuButton();
+            return;
+          }
+          if (!choice) {
+            setStatus();
+            syncAsuButton();
+            return;
+          }
+          asuCellChoice.set(selected, choice);
+        }
         newContainerFromSymmetrisation(
           "conv", result.positions, result.lattice, result.elements
         );
@@ -404,6 +442,7 @@ export async function addMoyoPanel(target = "cvPanelBody-symmetry") {
           halfSpaces: asu.halfSpaces,
           lattice: result.lattice,
           structure,
+          inputs: structure === selected ? inputs : null,
         });
         requestRender();
         renderSymmetryResult(result);
@@ -419,6 +458,21 @@ export async function addMoyoPanel(target = "cvPanelBody-symmetry") {
         syncAsuButton();
       }
     };
+
+    asuBtn.onclick = async () => {
+      if (isAsymmetricUnitVisible() || isAsymmetricUnitStale()) {
+        hideAsymmetricUnit();
+        requestRender();
+        syncAsuButton();
+        setStatus();
+        return;
+      }
+      await showAsu();
+    };
+
+    // Recompute a stale wedge for the atoms as they are now (the colour,
+    // opacity and highlight are the module's and the store's, so they stay).
+    document.getElementById('asuRecomputeBtn').onclick = () => showAsu();
 
     // --- wedge appearance: colour swatch + opacity slider ----------------
     // Both repaint in place (refreshAsuAppearance) rather than rebuilding the
@@ -497,9 +551,128 @@ export async function addMoyoPanel(target = "cvPanelBody-symmetry") {
     asuDroppedListener = () => { if (asuBtn.isConnected) syncAsuButton(); };
     document.addEventListener(ASU_DROPPED_EVENT, asuDroppedListener);
 
+    // Atoms changed under the wedge or the elements (or changed back): both
+    // cards re-read, once things settle - see scheduleStaleSync.
+    if (symStaleListener) document.removeEventListener(SYMMETRY_STALE_EVENT, symStaleListener);
+    symStaleListener = () => scheduleStaleSync();
+    document.addEventListener(SYMMETRY_STALE_EVENT, symStaleListener);
+
     syncAsuButton();
 
     wireSymmetryElementsCard({ getTol, setStatus });
+}
+
+// How long the cards wait after the wedge or the elements go stale (or fresh
+// again) before saying so. A trajectory played through the frame that was
+// analysed is fresh for that one frame and stale again on the next: the
+// overlays rightly show on that frame, but the note should not blink off and
+// on with it. One timer for both cards; it reads the state when it fires.
+const STALE_SETTLE_MS = 150;
+let staleSyncTimer = 0;
+
+function scheduleStaleSync() {
+  if (staleSyncTimer) return;
+  staleSyncTimer = window.setTimeout(() => {
+    staleSyncTimer = 0;
+    syncAsuCard?.();
+    if (document.getElementById('symElCard')?.isConnected) syncSymmetryElementsCard();
+  }, STALE_SETTLE_MS);
+}
+
+// --- which cell to draw in ---------------------------------------------------
+
+// The user's answer, per structure, to "the structure on screen is not the
+// conventional cell: what now?" - asked the first time and remembered for the
+// session (Cancel is not remembered). Elements: 'here' or 'conventional';
+// asymmetric unit: 'conventional' (it only exists in that cell).
+/** @type {WeakMap<object, 'here' | 'conventional'>} */
+const symElCellChoice = new WeakMap();
+/** @type {WeakMap<object, 'conventional'>} */
+const asuCellChoice = new WeakMap();
+
+/**
+ * x_conv = P x for the structure moyo just analysed (getConvUnit's result), or
+ * null when it cannot be told (conventionalTransform).
+ */
+function conventionalFrameOf(result, structure) {
+  try {
+    return conventionalTransform(structure.lattice, result.lattice, result.std_rotation,
+      rowMajorOperations(result.operations ?? []));
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * What the cell on screen is, next to its conventional cell, as a phrase that
+ * follows "This structure is": "a 2×2×1 supercell of the conventional cell",
+ * "a primitive cell of the centred lattice", ...
+ * @param {number[] | null} P x_conv = P x (conventionalFrameOf)
+ * @param {any[]} operations the cell's own (moyo's)
+ */
+function describeCell(P, operations) {
+  if (!P) return 'not in the conventional setting';
+  const det = Math.abs(P[0] * (P[4] * P[8] - P[5] * P[7]) - P[1] * (P[3] * P[8] - P[5] * P[6])
+    + P[2] * (P[3] * P[7] - P[4] * P[6]));
+  // Column i is where this cell's axis i lands in the conventional cell.
+  const columns = [0, 1, 2].map((i) => [P[i], P[3 + i], P[6 + i]]);
+  const whole = P.every((v) => Math.abs(v - Math.round(v)) < 1e-6);
+  const axisAligned = whole && columns.every((c) => c.filter((v) => Math.abs(v) > 1e-6).length === 1);
+  const ratio = (x) => (Math.abs(x - Math.round(x)) < 1e-3 ? String(Math.round(x)) : x.toFixed(2));
+  if (axisAligned && det > 1.5) {
+    return `a ${columns.map((c) => Math.round(Math.max(...c.map(Math.abs)))).join('×')} supercell of the conventional cell`;
+  }
+  if (det > 1.01) return `a supercell, ${ratio(det)} times the conventional cell`;
+  if (det < 0.99) {
+    const translations = (operations ?? []).some((op) => op.rotation.every((v, k) => v === [1, 0, 0, 0, 1, 0, 0, 0, 1][k])
+      && op.translation.some((t) => Math.abs(t - Math.round(t)) > 1e-6));
+    return translations
+      ? `a cell 1/${ratio(1 / det)} the size of the conventional one`
+      : 'a primitive cell of the centred lattice';
+  }
+  if (axisAligned && P.every((v, k) => v === [1, 0, 0, 0, 1, 0, 0, 0, 1][k])) {
+    return 'the conventional cell with its origin elsewhere';
+  }
+  if (axisAligned) return 'the conventional cell with its axes in another order or direction';
+  return 'not in the conventional setting';
+}
+
+/** Ask where to draw the symmetry elements. Resolves 'here', 'conventional' or null (Cancel). */
+function askSymmetryElementsCell(description) {
+  return choiceDialog(
+    `This structure is ${description}. Symmetry elements are usually drawn in the conventional cell, `
+      + 'which would be added to the Files list as a new structure.',
+    {
+      title: 'Draw the symmetry elements in which cell?',
+      choices: [
+        { value: 'here', label: 'Draw in this cell', id: 'symCellHere',
+          description: 'No new structure: the elements of this cell, every copy in it. Directions and positions '
+            + 'are given in its axes.' },
+        { value: 'conventional', label: 'Make the conventional cell (new row)', id: 'symCellConventional',
+          description: 'Adds a sym_conv_ structure, as Conv. Cell does, and draws the elements on it.' },
+        { value: null, label: 'Cancel', id: 'symCellCancel', description: 'Draw nothing.' },
+      ],
+      cancelValue: null,
+    },
+  );
+}
+
+/** Ask whether to make the conventional cell for the asymmetric unit. Resolves 'conventional' or null. */
+function askAsuCell(result, structure) {
+  const description = describeCell(conventionalFrameOf(result, structure), rowMajorOperations(result.operations ?? []));
+  return choiceDialog(
+    `This structure is ${description}. The asymmetric unit is only defined in the conventional cell, `
+      + 'which would be added to the Files list as a new structure.',
+    {
+      title: 'Make the conventional cell?',
+      choices: [
+        { value: 'conventional', label: 'Make the conventional cell (new row)', id: 'asuCellConventional',
+          description: 'Adds a sym_conv_ structure, as Conv. Cell does, and draws the wedge in it.' },
+        { value: null, label: 'Cancel', id: 'asuCellCancel', description: 'Draw nothing.' },
+      ],
+      cancelValue: null,
+    },
+  );
 }
 
 // --- symmetry elements -------------------------------------------------------
@@ -584,21 +757,23 @@ function symElCacheKey(structure, tolerance) {
  * Run moyo and hand the selected structure's symmetry elements to the
  * renderer.
  *
- * Same frame rule as the asymmetric unit: the elements are drawn in the
- * conventional cell, so a structure that is not already in it is symmetrised
- * first (a new sym_conv_ structure, visible in the Files list) and the
- * elements go onto that. In any other cell the glide letters and axis
- * directions would be named against the wrong axes, and a primitive cell of a
- * centred lattice would hold only part of the picture.
+ * Same frame rule as the asymmetric unit: the elements are named in the
+ * conventional cell, so for a structure that is not already in it the user is
+ * asked (once per structure): symmetrise first (a new sym_conv_ structure,
+ * visible in the Files list) and draw on that, or draw in the cell on screen.
+ * There its own operations are used - a supercell's extra translations tile
+ * the elements through it, a primitive cell's hold the whole group - and the
+ * glide letters are still read in the conventional cell (conventionalTransform);
+ * directions and positions are in the cell's own axes, and the card says so.
  *
  * @param {number} tolerance
  * @param {(text?: string) => void} setStatus
  * @param {{families?: Partial<Record<string, boolean>>, previous?: any}} [options]
  *   families: switched on or off with the new elements, in the same rebuild.
  *   previous: the elements these replace, whose chip choices carry over.
- * @returns {boolean} whether elements are now held for the selected structure
+ * @returns {Promise<boolean>} whether new elements are now held for the selected structure
  */
-function computeSymmetryElements(tolerance, setStatus, { families, previous } = {}) {
+async function computeSymmetryElements(tolerance, setStatus, { families, previous } = {}) {
   // What the user set on the elements these replace, taken NOW: symmetrising
   // to a new conventional cell below selects a new structure, and that drops
   // the old elements - chips and ticks with them - before show() runs. Read
@@ -608,8 +783,10 @@ function computeSymmetryElements(tolerance, setStatus, { families, previous } = 
   const settingsFor = (elements) => (carried
     ? carriedSettings(elements, carried)
     : { hidden: defaultHiddenSymbols(elements) });
-  const show = (structure, { elements, info, result }) => {
-    showSymmetryElements({ elements, lattice: structure.lattice, structure, info, families, ...settingsFor(elements) });
+  const show = (structure, { elements, info, result }, inputs = null) => {
+    showSymmetryElements({
+      elements, lattice: structure.lattice, structure, info, families, inputs, ...settingsFor(elements),
+    });
     renderSymmetryResult(result);
   };
 
@@ -621,6 +798,9 @@ function computeSymmetryElements(tolerance, setStatus, { families, previous } = 
     return true;
   }
 
+  // What moyo reads, taken now: the question below can wait while a
+  // trajectory plays on, and the elements must belong to these atoms.
+  const inputs = symmetryInputs(selected);
   let result;
   try {
     result = callMoyo('getConvUnit', tolerance);
@@ -631,34 +811,61 @@ function computeSymmetryElements(tolerance, setStatus, { families, previous } = 
   let structure = selected;
   let operations = result.operations;
   let symmetrised = false;
+  /** @type {{description: string, conventional: number[] | null} | null} */
+  let here = null;
   if (!isConventionalCellDisplayed(result, structure, tolerance)) {
-    newContainerFromSymmetrisation('conv', result.positions, result.lattice, result.elements);
-    // Row selection sets this synchronously (see the asymmetric unit above).
-    structure = fileBrowser.selectedStructure;
-    symmetrised = true;
-    try {
-      // The operations of the structure now on screen, in its own basis.
-      operations = moyoDataset(structure, tolerance).dataset.operations;
-    } catch (error) {
-      setStatus(describeMoyoFailure(error, tolerance));
-      return false;
+    const frame = conventionalFrameOf(result, selected);
+    const description = describeCell(frame, rowMajorOperations(result.operations ?? []));
+    let choice = symElCellChoice.get(selected);
+    if (!choice) {
+      choice = await askSymmetryElementsCell(description);
+      if (fileBrowser.selectedStructure !== selected) {
+        setStatus('The structure changed while the question was open — nothing was drawn');
+        return false;
+      }
+      if (!choice) {
+        setStatus('');
+        return false;
+      }
+      symElCellChoice.set(selected, choice);
+    }
+    if (choice === 'here') {
+      here = { description, conventional: frame };
+    } else {
+      newContainerFromSymmetrisation('conv', result.positions, result.lattice, result.elements);
+      // Row selection sets this synchronously (see the asymmetric unit above).
+      structure = fileBrowser.selectedStructure;
+      symmetrised = true;
+      try {
+        // The operations of the structure now on screen, in its own basis.
+        operations = moyoDataset(structure, tolerance).dataset.operations;
+      } catch (error) {
+        setStatus(describeMoyoFailure(error, tolerance));
+        return false;
+      }
     }
   }
   const [a, b, c] = structure.lattice;
   const det = a[0] * (b[1] * c[2] - b[2] * c[1]) - a[1] * (b[0] * c[2] - b[2] * c[0])
     + a[2] * (b[0] * c[1] - b[1] * c[0]);
   const entry = {
-    elements: symmetryElementsInCell(rowMajorOperations(operations), { handedness: Math.sign(det) || 1 }),
+    elements: symmetryElementsInCell(rowMajorOperations(operations), {
+      handedness: Math.sign(det) || 1,
+      conventional: here?.conventional ?? null,
+    }),
     info: {
       hm: String(result.spg_symbol).replace(/\s+/g, ''),
       number: result.spg_number,
       tolerance,
+      // Drawn in a cell that is not the conventional one: what it is, and
+      // whether the glide letters could still be read in the conventional cell.
+      cell: here ? { description: here.description, conventionalLetters: !!here.conventional } : null,
     },
     result,
   };
   if (!symElCache.has(structure)) symElCache.set(structure, new Map());
   symElCache.get(structure).set(symElCacheKey(structure, tolerance), entry);
-  show(structure, entry);
+  show(structure, entry, structure === selected ? inputs : null);
   setStatus(symmetrised
     ? 'Symmetrised to the conventional cell — the symmetry elements are drawn in it'
     : '');
@@ -677,10 +884,16 @@ function wireSymmetryElementsCard({ getTol, setStatus }) {
 
   for (const family of SYMMETRY_ELEMENT_FAMILIES) {
     const check = /** @type {HTMLInputElement} */ (document.getElementById(SYM_EL_CHECKS[family]));
-    check.addEventListener('change', () => {
-      // Like Show Asymmetric Unit, the first family switched on runs moyo.
-      if (check.checked && !symmetryElementsModel()) {
-        if (!computeSymmetryElements(getTol(), setStatus, { families: { [family]: true } })) {
+    check.addEventListener('change', async () => {
+      // Like Show Asymmetric Unit, the first family switched on runs moyo -
+      // also over stale elements that had nothing switched on (they would
+      // only say "recompute"); their chips and ticks carry over.
+      const held = symmetryElementsModel();
+      const nothingOn = !SYMMETRY_ELEMENT_FAMILIES.some((f) => symmetryElementFamilies()[f]);
+      if (check.checked && (!held || (nothingOn && isSymmetryElementsStale()))) {
+        const computed = await computeSymmetryElements(getTol(), setStatus,
+          { families: { [family]: true }, previous: held ?? undefined });
+        if (!computed) {
           syncSymmetryElementsCard();
           return;
         }
@@ -715,14 +928,18 @@ function wireSymmetryElementsCard({ getTol, setStatus }) {
   // mean a new group, so they are recomputed with the same families on.
   // The families on, the chips and the ticks the user set carry over, in one
   // rebuild (the symmetrise a new tolerance may need drops them in between).
-  document.getElementById('symTolInput')?.addEventListener('change', () => {
+  // Recompute (stale elements: the atoms changed since) is the same, at the
+  // same tolerance.
+  const recompute = async () => {
     const previous = symmetryElementsModel();
     if (!previous) return;
-    computeSymmetryElements(getTol(), setStatus, { families: symmetryElementFamilies(), previous });
+    await computeSymmetryElements(getTol(), setStatus, { families: symmetryElementFamilies(), previous });
     pinnedSymElIds = null;
     requestRender();
     syncSymmetryElementsCard();
-  });
+  };
+  document.getElementById('symTolInput')?.addEventListener('change', recompute);
+  document.getElementById('symElRecomputeBtn')?.addEventListener('click', recompute);
 
   // Hover or focus an entry to pick its element out; click to keep it picked.
   // The entry is the whole list item, its tick box included.
@@ -824,7 +1041,8 @@ function meaningLine(symbol) {
 }
 
 /**
- * "What the symbols mean": one line per symbol of the families shown, with
+ * "Graphical symbols of symmetry elements" (the International Tables' term):
+ * one line per symbol of the families shown, with
  * its glyph drawn from the scene's own shapes and colours.
  */
 function symbolKeyHtml(symbols) {
@@ -841,7 +1059,10 @@ function symbolKeyHtml(symbols) {
   if (symbols.some((s) => s.includes('_'))) rules.push(SCREW_RULE);
   if (symbols.some((s) => symbolMeaning(s)?.family === 'planes')) rules.push(PLANE_RULE);
   return `<details class="sym-el-key"${getPanelPref('symmetryKeyOpen') ? ' open' : ''}>
-      <summary>What the symbols mean</summary>
+      <summary>Graphical symbols of symmetry elements</summary>
+      <p class="sym-asu-note sym-el-key-intro">Rotation axes, inversion centres and rotoinversions as in the
+        International Tables (Vol. A, 2.1.2); screw axes and glide planes in a simplified 3D form, explained
+        below.</p>
       <ul class="sym-el-key-list">${rows}</ul>
       ${rules.map((rule) => `<p class="sym-asu-note sym-el-key-rule">${escapeHtml(rule)}</p>`).join('')}
     </details>`;
@@ -871,14 +1092,33 @@ function syncSymmetryElementsCard() {
   const box = document.getElementById('symElResult');
   if (!box) return;
   const shown = SYMMETRY_ELEMENT_FAMILIES.filter((family) => on[family]);
+  // Stale (the atoms changed since): nothing is drawn, the note says why and
+  // offers Recompute, and the list waits - hidden, not cleared - in case the
+  // atoms come back.
+  const stale = !!model && shown.length > 0 && isSymmetryElementsStale();
+  const staleNote = document.getElementById('symElStale');
+  if (staleNote) staleNote.hidden = !stale;
   if (!model || !shown.length) {
     box.hidden = true;
     box.innerHTML = '';
     return;
   }
+  if (stale) {
+    box.hidden = true;
+    return;
+  }
 
   const { elements, info } = model;
-  const where = `${escapeHtml(subscriptScrews(info.hm))} (${info.number}), conventional cell, tolerance ${info.tolerance} Å`;
+  const cellName = info.cell ? `this cell (${escapeHtml(info.cell.description)})` : 'conventional cell';
+  const where = `${escapeHtml(subscriptScrews(info.hm))} (${info.number}), ${cellName}, tolerance ${info.tolerance} Å`;
+  // Drawn in the cell on screen: its axes are not the tables', so say whose
+  // the directions, positions and letters are.
+  const cellNote = info.cell
+    ? `<p class="sym-asu-note sym-el-cell-note">Drawn in the cell on screen: directions and positions are
+      in its axes; ${info.cell.conventionalLetters
+    ? 'the glide letters are those of the conventional cell.'
+    : 'so are the glide letters, which may differ from the tables.'}</p>`
+    : '';
   if (!elements.length) {
     box.innerHTML = `<p class="sym-asu-note sym-el-none">${where}: nothing to draw — no symmetry
       element besides the identity and the lattice translations.</p>`;
@@ -975,6 +1215,7 @@ function syncSymmetryElementsCard() {
   const present = sortSymbols(new Set(elements.filter((e) => on[e.family]).map((e) => e.symbol)));
   box.innerHTML = `
     <p class="sym-asu-note sym-el-where">${where}. Hover an entry to pick it out, click to keep it.</p>
+    ${cellNote}
     ${symbolKeyHtml(present)}
     ${hiddenNote}
     ${pickBar}
@@ -1243,9 +1484,11 @@ export function callMoyo(calcType="getSymmetryInfo", tolerance=defaultSymprec(),
       const flat = result.std_cell.lattice.basis;
       const lattice3x3 = [flat.slice(0,3), flat.slice(3,6), flat.slice(6,9)];
       const convElements = result.std_cell.numbers.map(el => PT[el]);
-      // `operations` are the input cell's own, for isConventionalCellDisplayed.
+      // `operations` are the input cell's own, for isConventionalCellDisplayed;
+      // `std_rotation` takes its Cartesian frame to the conventional cell's
+      // (conventionalTransform, for drawing in the input cell).
       return {...info, lattice:lattice3x3, positions:result.std_cell.positions, elements:convElements,
-        operations:result.operations};
+        operations:result.operations, std_rotation:result.std_rotation_matrix};
   }
   else {
       console.warn("Unknown calculation type!");

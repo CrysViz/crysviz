@@ -34,7 +34,10 @@ import {loadFromFilePath} from '../io/index.js';
 import {updateBonds,rebuildBonds,disposeBondsMesh} from '../render/index.js'
 import {updateOverlayBonds,rebuildOverlayBonds} from '../render/index.js'
 import { updateLattice,recomputeLatticeDirs} from '../render/index.js'
-import { updateAsymmetricUnit, updateAsuAtomHighlight, updateSymmetryElements } from '../render/index.js'
+import {
+  updateAsymmetricUnit, updateAsuAtomHighlight, updateSymmetryElements,
+  refreshAsymmetricUnitIfStale, refreshSymmetryElementsIfStale,
+} from '../render/index.js'
 import { updatePolyhedra, polyhedraInScene, notifyColorsChanged } from '../render/index.js'
 import {rebuildAtoms,updateAtoms,deriveVisibleWrapped} from '../render/index.js';
 import {rebuildOverlayAtoms,updateOverlayAtoms} from '../render/index.js';
@@ -339,6 +342,13 @@ export function updateVisualization(options = {}) {
     // Same for the symmetry elements (render/SymmetryElementsModule.js).
     updateSymmetryElements();
   }
+  // Atoms move, go, come and hide without the cell changing (Modify
+  // Structure, Hide mode, delete, a fixed-cell frame, an MD step): the wedge
+  // and the elements stop drawing a symmetry found for other atoms, and come
+  // back if the atoms do (render/symmetryInputs.js). A comparison, not a
+  // rebuild, unless that changed.
+  refreshAsymmetricUnitIfStale();
+  refreshSymmetryElementsIfStale();
   // Atoms can move without the cell changing (Wyckoff editor), so the
   // in-wedge highlight refreshes every pass; it is a no-op while off.
   updateAsuAtomHighlight();
