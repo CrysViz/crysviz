@@ -15,7 +15,12 @@
 //   - Frame of each "Shown" with one row's step box on frame 1 takes the
 //     stretched start of that row instead (the fit moves off the EOS)
 //   - fewer than 3 rows ticked: an error and no fit; ticking again fits
+//   - a 4-atom cell ticked with the 2-atom ones: refused, the structures
+//     listed per atom count; unticking it fits again
 //   - Selected trajectory: a 5-step OUTCAR whose steps are the EOS points
+//   - the trajectory source follows the selection: loading (selecting)
+//     another trajectory refits to it, a single-frame row leaves the fit,
+//     selecting the first trajectory again refits back
 //   - frames with energies but no stress: E–V fit only, the P–V card shows
 //     the pressure the E–V fit implies, no P–V table
 //   - Reset stops following: ticking rows afterwards fits nothing
@@ -74,6 +79,19 @@ const VOLUMES = [36, 38, 40, 42, 44];
 // A relaxation ending on the EOS at V: started from a 6 % larger cell.
 const relaxation = (V) => [...HEADER, ...STEP(V * 1.06, bmE(V) + 0.3, -5), ...onEos(V)].join('\n');
 const scanTrajectory = (withStress) => [...HEADER, ...VOLUMES.flatMap((V) => onEos(V, withStress))].join('\n');
+// The same EOS in a cell twice as large along a (4 atoms, twice the energy
+// and volume): a "conventional cell" that must not be mixed in.
+const relaxationDouble = (V) => {
+  const a = Math.cbrt(V);
+  const lines = onEos(V).map((line) => line
+    .replace(/^ {5}([\d.]+)(\s+0\.0+\s+0\.0+)(\s+0\.25)/, (m, x, rest, tail) => `     ${(2 * Number(x)).toFixed(9)}${rest}${tail}`)
+    .replace(/TOTEN  =\s+(-?[\d.]+)/, (m, e) => `TOTEN  =      ${(2 * Number(e)).toFixed(8)}`));
+  const posEnd = lines.findIndex((l) => l.includes('total drift')) - 1;
+  lines.splice(posEnd, 0,
+    `      ${a.toFixed(5)}      0.00000      0.00000         0.000000      0.000000      0.000000`,
+    `      ${(1.5 * a).toFixed(5)}      0.00000      0.00000         0.000000      0.000000      0.000000`);
+  return [...HEADER.map((l) => l.replace('1   1', '2   2')), ...lines].join('\n');
+};
 // Row names deliberately not in volume order.
 const RELAX_NAMES = { 40: 'relax_c', 36: 'relax_a', 44: 'relax_e', 38: 'relax_b', 42: 'relax_d' };
 
@@ -209,6 +227,21 @@ const RELAX_NAMES = { 40: 'relax_c', 36: 'relax_a', 44: 'relax_e', 38: 'relax_b'
   await setChecked([plainName], false);
   await settled((r) => !/Left out/.test(r.info) && r.ev.n === 5);
 
+  // A 4-atom cell among the 2-atom ones: refused, not fitted.
+  await page.evaluate(async ({ text }) => {
+    const cv = await import('./core/crystal-viewer.js');
+    await cv.loadStructure(text, 'relax_double');
+  }, { text: relaxationDouble(40) });
+  await page.waitForTimeout(1200);
+  await setChecked(['relax_double'], true);
+  const mixed = await settled((r) => /different numbers of atoms/.test(r.status));
+  H.check('a 4-atom cell ticked with the 2-atom ones: not fitted, the structures listed per atom count',
+    /^Not fitted: the structures have different numbers of atoms \(2 atoms: relax_a, relax_b and 3 more; 4 atoms: relax_double\)/.test(mixed.status)
+      && /Untick the ones that differ\.$/.test(mixed.status) && !mixed.shown, JSON.stringify(mixed));
+  await setChecked(['relax_double'], false);
+  const unmixed = await settled((r) => r.ev.n === 5 && r.shown);
+  H.check('unticking it fits the five again', unmixed.status === 'Fit complete.' && onTruth(unmixed.ev), JSON.stringify(unmixed.ev));
+
   // ---- 4. Frame of each: last vs shown ---------------------------------------------
   await page.evaluate(() => {
     for (const row of document.querySelectorAll('#objectTable tbody tr')) {
@@ -251,7 +284,7 @@ const RELAX_NAMES = { 40: 'relax_c', 36: 'relax_a', 44: 'relax_e', 38: 'relax_b'
   await H.setSelect(page, 'eosStructSource', 'trajectory');
   const traj = await settled((r) => r.ev.n === 5 && /scan_traj/.test(r.info));
   H.check('Selected trajectory fits every frame of the selected row',
-    traj.ev.n === 5 && onTruth(traj.ev) && onTruth(traj.pv) && /scan_traj: 5 frames/.test(traj.info)
+    traj.ev.n === 5 && onTruth(traj.ev) && onTruth(traj.pv) && /scan_traj: 5 frames \(follows the selected trajectory\)/.test(traj.info)
       && JSON.stringify(traj.evData.text) === '["frame 1","frame 2","frame 3","frame 4","frame 5"]', JSON.stringify(traj));
   H.check('the last frame (on screen after the load) is ringed', near(traj.ring?.[0], 44, 1e-6), JSON.stringify(traj.ring));
 
@@ -260,15 +293,34 @@ const RELAX_NAMES = { 40: 'relax_c', 36: 'relax_a', 44: 'relax_e', 38: 'relax_b'
     const cv = await import('./core/crystal-viewer.js');
     await cv.loadStructure(text, 'scan_nostress');
   }, { text: scanTrajectory(false) });
-  await page.waitForTimeout(1200);
-  await H.clickById(page, 'eosStructFitBtn');
-  const evOnly = await settled((r) => /scan_nostress/.test(r.info) && r.ev.n === 5);
+  // Loading selects it: the trajectory source refits to it, no button.
+  const evOnly = await settled((r) => /scan_nostress/.test(r.info) && r.ev.n === 5 && r.shown);
+  H.check('selecting another trajectory refits to it (no Fit press)', /^scan_nostress: 5 frames/.test(evOnly.info), evOnly.info);
   H.check('frames without stress: an E–V fit that recovers the EOS, no P–V table',
     evOnly.status === 'Fit complete.' && onTruth(evOnly.ev) && evOnly.evShown && !evOnly.pvShown
       && /no stress: E–V fit only/.test(evOnly.info), JSON.stringify(evOnly));
   H.check('the P–V card shows the pressure the E–V fit implies, without data points',
     JSON.stringify(evOnly.pvNames) === '["P from E-V"]' && /^from E-V/.test(evOnly.pvAnno) && evOnly.pvData === null,
     JSON.stringify({ names: evOnly.pvNames, anno: evOnly.pvAnno }));
+
+  /** Select the Files-table row with this name (at its last frame). */
+  const selectRow = (name) => page.evaluate(async ({ name }) => {
+    const { selectStructure } = await import('./ui/FileBrowswerPanel.js');
+    const { structureShip } = await import('./state/store.js');
+    const rows = [...document.querySelectorAll('#objectTable tbody tr')];
+    const i = rows.findIndex((r) => r.querySelector('.name-inner')?.textContent === name);
+    selectStructure(i, structureShip.container[i].structures.length - 1);
+  }, { name });
+  await selectRow(plainName);
+  await page.waitForTimeout(1500);
+  const single = await read();
+  H.check('selecting a single-frame row leaves the trajectory fit as it is',
+    /^scan_nostress: 5 frames/.test(single.info) && single.shown && single.ev.n === 5 && single.ring === null,
+    JSON.stringify({ info: single.info, ring: single.ring }));
+  await selectRow('scan_traj');
+  const backTraj = await settled((r) => /^scan_traj: 5 frames/.test(r.info) && r.shown && r.pvShown);
+  H.check('selecting the first trajectory again refits back to it, P–V included',
+    onTruth(backTraj.ev) && onTruth(backTraj.pv) && near(backTraj.ring?.[0], 44, 1e-6), JSON.stringify(backTraj.info));
 
   // ---- 8. Reset stops following -------------------------------------------------------
   await H.clickById(page, 'eosResetFitBtn');

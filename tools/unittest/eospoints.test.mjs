@@ -63,8 +63,16 @@ test('nothing to fit, and too few points, are errors', () => {
   assert.match(eosDatasetFromSeries(series([], [], [])).error, /there are none/);
 });
 
-test('mixed atom counts are called out', () => {
-  const out = eosDatasetFromSeries(series([40, 42, 88], [-10.1, -10.3, -20.5], [5, 1, -1], [2, 2, 4]));
-  assert.equal(out.error, null);
-  assert.ok(out.notes.some((n) => /different atom counts \(2, 4\)/.test(n)));
+test('mixed atom counts are refused, naming the structures per count', () => {
+  const out = eosDatasetFromSeries(
+    series([40, 42, 88, 44], [-10.1, -10.3, -20.5, -10.2], [5, 1, -1, -2], [2, 2, 4, 2]),
+    { names: ['relax_a', 'relax_b', 'conventional', 'relax_c'] },
+  );
+  assert.equal(out.energies, null);
+  assert.equal(out.pressures, null);
+  assert.equal(out.error, 'Not fitted: the structures have different numbers of atoms '
+    + '(2 atoms: relax_a, relax_b and relax_c; 4 atoms: conventional). '
+    + 'Energies and volumes are per cell, so every point must be the same cell. Untick the ones that differ.');
+  // An unknown atom count does not count as different.
+  assert.equal(eosDatasetFromSeries(series([40, 42, 44], [1, 2, 3], [3, 2, 1], [2, NaN, 2])).error, null);
 });

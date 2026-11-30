@@ -19,14 +19,16 @@ file — a VASP OUTCAR or vasprun.xml, a QE output, an extended XYZ with energie
   for example a volume scan saved as one multi-frame file.
 
 **Fit structures** fits them and opens the plots. From then on the fit follows the Files window:
-tick or untick a row and it refits (picking another Source or Frame refits too). A click on a
-plot point shows that structure, and the structure on screen is ringed in both plots. Loading a
-data file, computing a scan or **Reset fit** stops following.
+tick or untick a row and it refits; with *Selected trajectory*, selecting another trajectory
+refits to it (a single-frame row leaves the fit as it is). Picking another Source or Frame
+refits too. A click on a plot point shows that structure, and the structure on screen is ringed
+in both plots. Loading a data file, computing a scan or **Reset fit** stops following.
 
 Frames that carry an energy but no stress give an E–V fit alone; the P vs V card then shows the
 pressure that fit implies. A ticked structure with neither an energy nor a stress (a plain
-POSCAR) is left out and named. Energies and volumes are per cell: the window warns when the
-points have different atom counts.
+POSCAR) is left out and named. Energies and volumes are per cell, so every point must be the
+same cell: structures with different numbers of atoms (a primitive and a conventional cell) are
+not fitted, and the window lists which have how many atoms.
 
 ## From a data file
 

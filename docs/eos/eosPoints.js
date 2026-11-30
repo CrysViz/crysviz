@@ -19,7 +19,7 @@ function nameList(names) {
  * The energies go into the fit only when every used point carries one, and
  * the pressures (the stress trace / 3, GPa) likewise: the E–V and P–V fits
  * each run on all points or not at all, never on a different subset per
- * curve.
+ * curve. Points with different atom counts are an error, not a fit.
  *
  * `order` maps the dataset back to the source: dataset point k is source
  * point order[k] (the index a plot click hands back). `names` (one per
@@ -75,9 +75,24 @@ export function eosDatasetFromSeries(series, { minPoints = 3, names = [] } = {})
   if (!result.pressures && withPressure === 0) notes.push('The points carry no stress: E–V fit only.');
   if (!result.energies && withEnergy === 0) notes.push('The points carry no energy: P–V fit only.');
 
-  const counts = [...new Set(order.map((i) => series.nAtoms?.[i]).filter(Number.isFinite))].sort((a, b) => a - b);
-  if (counts.length > 1) {
-    notes.push(`The points have different atom counts (${counts.join(', ')}): energies and volumes are per cell, so the fit mixes cell sizes.`);
+  // Energies and volumes are per cell: points of different cells (a
+  // primitive and a conventional cell ticked together) are no one EOS, and
+  // are refused, naming which structures have how many atoms.
+  /** @type {Map<number, string[]>} */
+  const byCount = new Map();
+  for (const i of order) {
+    const count = series.nAtoms?.[i];
+    if (!Number.isFinite(count)) continue;
+    if (!byCount.has(count)) byCount.set(count, []);
+    byCount.get(count).push(nameOf(i));
+  }
+  if (byCount.size > 1) {
+    const groups = [...byCount.entries()].sort((a, b) => a[0] - b[0])
+      .map(([count, list]) => `${count} atoms: ${nameList(list)}`);
+    result.energies = null;
+    result.pressures = null;
+    result.error = `Not fitted: the structures have different numbers of atoms (${groups.join('; ')}). `
+      + 'Energies and volumes are per cell, so every point must be the same cell. Untick the ones that differ.';
   }
   return result;
 }

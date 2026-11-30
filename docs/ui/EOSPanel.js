@@ -61,7 +61,7 @@ const state = {
   computedRow: null,
   // The loaded-structures source the fit follows (fitFromStructures), or
   // null: {source: 'selected' | 'trajectory', frame: 'last' | 'shown',
-  // container (the trajectory, pinned when the fit started)}.
+  // container (the trajectory fitted: the selected one, see followPoints)}.
   follow: null,
   // What the followed fit was made from: refit only when it changes.
   followKey: null,
@@ -576,6 +576,11 @@ function structSourceNow() {
  *  is gone). */
 function followPoints(follow) {
   if (follow.source === 'trajectory') {
+    // The trajectory source follows the selection, like Lattice Analysis:
+    // selecting another trajectory refits to it. A selected single-frame
+    // row is no trajectory: the fit stays on the last one (if still loaded).
+    const selected = selectedTrajectoryContainer();
+    if (selected) follow.container = selected;
     return structureShip.container.includes(follow.container) ? trajectoryPoints(follow.container) : null;
   }
   return checkedStructurePoints({ frame: follow.frame });
@@ -620,11 +625,11 @@ function updateStructControls() {
 }
 
 /** The data line for a fit of loaded structures. */
-function structureInfo(follow, nPoints, notes) {
+function structureInfo(follow, nPoints, notes, fitted = true) {
   const what = follow.source === 'trajectory'
-    ? `${follow.container?.fileName ?? 'trajectory'}: ${plural(nPoints, 'frame')}.`
+    ? `${follow.container?.fileName ?? 'trajectory'}: ${plural(nPoints, 'frame')} (follows the selected trajectory).`
     : `${plural(nPoints, 'checked structure')}, each at its ${follow.frame} frame (follows the ticks in the Files window).`;
-  return [what, ...notes, ...(nPoints ? ['Click a plot point to view its structure.'] : [])].join(' ');
+  return [what, ...notes, ...(fitted && nPoints ? ['Click a plot point to view its structure.'] : [])].join(' ');
 }
 
 /**
@@ -643,10 +648,9 @@ async function fitFromStructures({ explicit = false } = {}) {
   const token = ++structToken;
   const points = followPoints(follow);
   if (!points) {
-    // The followed trajectory's row was deleted: keep its fit, stop following.
-    if (!explicit) return null;
-    stopFollowing();
-    setStatus(body, 'The trajectory is no longer loaded.');
+    // The fitted trajectory's row was deleted and no other trajectory is
+    // selected: keep its fit until one is.
+    if (explicit) setStatus(body, 'The trajectory is no longer loaded: select one in the Files window.');
     return null;
   }
   const series = await latticePointSeries(points);
@@ -659,7 +663,9 @@ async function fitFromStructures({ explicit = false } = {}) {
   }
   state.followKey = key;
 
-  const dataset = eosDatasetFromSeries(series, { names: points.map((p) => pointLabel(p, follow.source)) });
+  // Notes and errors name rows (what one unticks), or frames of the trajectory.
+  const names = points.map((p) => (follow.source === 'trajectory' ? `frame ${p.step + 1}` : p.name));
+  const dataset = eosDatasetFromSeries(series, { names });
   if (dataset.error) {
     // Nothing fittable now (too few rows ticked, no energies or stresses):
     // the previous fit belongs to other points, so it goes. Following goes
@@ -671,7 +677,7 @@ async function fitFromStructures({ explicit = false } = {}) {
     await clearShownFit(body);
     const hint = follow.source === 'selected' && dataset.order.length < 3
       ? ' Tick the structures to fit in the Files window (3 or more).' : '';
-    setDataInfo(body, structureInfo(follow, dataset.order.length, dataset.notes));
+    setDataInfo(body, structureInfo(follow, dataset.order.length, dataset.notes, false));
     setStatus(body, `${dataset.error}${hint}`);
     return null;
   }
