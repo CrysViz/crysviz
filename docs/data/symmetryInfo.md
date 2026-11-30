@@ -26,7 +26,8 @@ in three families:
   along the edge and dotted where it runs along the line of sight (`a`, `b`, `c`, and a general
   `g` by its parts); dash-dot for the diagonal glide `n`; dash-dot-dot for the double glide `e`;
   dash-dot with arrows for the diamond glide `d`, pointing the way whose part along the line of
-  sight is positive. Looking down a cell axis you see the space-group diagram's lines. A glide
+  sight is positive (arrows both ways, "◄►", on an edge of a primitive cell of an I lattice, where
+  the cell leaves that sense open). Looking down a cell axis you see the space-group diagram's lines. A glide
   plane has a different tint, and its
   letter on the plane by its lowest edge. The letter follows the glide vector as the International
   Tables define it: half a cell edge for `a`/`b`/`c`; for a plane normal to a cell axis, half the

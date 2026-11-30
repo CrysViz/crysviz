@@ -51,7 +51,7 @@ test('an e of Im-3m across its primitive cell: dashed along one edge, dotted alo
   assert.deepEqual(styles(out), ['dashed', 'dotted', 'dashed', 'dotted']);
 });
 
-test('a d of Ia-3d: arrows in the conventional cell, none across the primitive one', () => {
+test('a d of Ia-3d: arrows in the conventional cell, both ways across the primitive one', () => {
   // y = z in the conventional cell, glide (¼, ¼, ¼): a quarter of [100] and
   // a quarter of [011], and twice it is the I centring - the Table's d, the
   // arrow along each edge the way whose part along the view is positive.
@@ -66,12 +66,14 @@ test('a d of Ia-3d: arrows in the conventional cell, none across the primitive o
   // The same plane in the primitive cell is y = z with edges along [011]
   // and [100] there, which span its lattice; its glide (½, ½, ½) is half of
   // each, as is (½, -½, -½) + a lattice vector: both ways along the line
-  // have a glide whose part along the view is positive. The Table's line for
-  // that glide is n's, and it gives no sense for an arrow.
+  // have a glide whose part along the view is positive. The cell leaves the
+  // sense open: arrows both ways (2), so the line still reads as a d.
   const plane = [[0, 0, 0], [0, 1, 1], [1, 1, 1], [1, 0, 0]];
   const primitive = planeEdgeStyles(plane, [[0.5, 0.5, 0.5]], cubicCell(PRIMITIVE_I, 12), true);
   assert.deepEqual(styles(primitive), Array(4).fill('dash-dot'));
-  assert.deepEqual(arrows(primitive), [0, 0, 0, 0]);
+  assert.deepEqual(arrows(primitive), [2, 2, 2, 2]);
+  // Not known to be a d (null): never both ways, so an n stays plain.
+  assert.ok(arrows(planeEdgeStyles(plane, [[0.5, 0.5, 0.5]], cubicCell(PRIMITIVE_I, 12), null)).every((a) => a !== 2));
 });
 
 test('a g of Fm-3m across its primitive cell: a glide along the line and one along the view', () => {

@@ -586,9 +586,7 @@ function buildPlane(shape, element, lattice, centrings, size) {
     const { strokes, arrows } = edgeMarks(length, style, size.dash, arrow);
     for (const [from, to] of strokes) edges.tube(at(from), at(to), size.outlineRadius, 6);
     const halfWidth = Math.max(size.outlineRadius * 2.5, size.dash * 0.3);
-    for (const [from, to] of arrows) {
-      edges.arrowHead(at(arrow > 0 ? from : to), at(arrow > 0 ? to : from), normal, halfWidth);
-    }
+    for (const [base, tip] of arrows) edges.arrowHead(at(base), at(tip), normal, halfWidth);
   }
   if (element.kind === 'glide') layGlideLetter(shape.layer('text', tint), element, corners, lattice, size);
 }

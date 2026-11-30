@@ -304,6 +304,12 @@ test('the line styles and their marks', () => {
   assert.ok(dashes.length % 2 === 1 && marked.arrows.some(([a, b]) => a === mid[0] && b === mid[1]),
     'the middle dash is an arrow');
   assert.equal(marked.arrows.length, 3, 'every third dash out from it: 9 dashes, arrows on the 2nd, 5th and 8th');
+  // Backwards the same dashes, base and tip swapped; both ways two heads per dash, back to back.
+  const back = edgeMarks(10, 'dash-dot', 0.5, -1);
+  assert.deepEqual(back.arrows, marked.arrows.map(([base, tip]) => [tip, base]));
+  const both = edgeMarks(10, 'dash-dot', 0.5, 2);
+  assert.deepEqual(both.strokes, marked.strokes);
+  assert.deepEqual(both.arrows, marked.arrows.flatMap(([from, to]) => [[(from + to) / 2, to], [(from + to) / 2, from]]));
   assert.deepEqual(edgeMarks(2, 'solid', 0.5), { strokes: [[0, 2]], arrows: [] });
   // A line reads the same from either end - it starts and ends with a dash -
   // so a plane's opposite edges, falling on one line seen edge-on, put their
@@ -346,7 +352,7 @@ test('the key\'s plane tiles show the scene\'s edges, and the rule says how to r
   assert.match(PLANE_RULE, /solid for a mirror/);
   assert.match(PLANE_RULE, /dashed where the glide runs along the edge/);
   assert.match(PLANE_RULE, /dotted where it runs along the line of sight/);
-  assert.match(PLANE_RULE, /dash-dot where it does both \(n, and d with arrows along the line\)/);
+  assert.match(PLANE_RULE, /dash-dot where it does both \(n, and d with arrows along the line; both ways where the cell leaves the sense open\)/);
   assert.match(PLANE_RULE, /dash-dot-dot for the two glides of e/);
 });
 

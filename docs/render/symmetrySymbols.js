@@ -349,10 +349,11 @@ export function dashIntervals(length, pattern) {
 /**
  * The marks of one outline edge of `length` in `style`: `strokes` [[from,
  * to]] to draw as line, and for a d (`arrow` +1 towards the edge's end, -1
- * towards its start) `arrows` [[from, to]], dashes drawn as arrowheads
- * pointing that way instead - every third dash counted out from the middle
- * one (the middle two of an even count), as the Tables' "–·–·◄·–" puts one
- * now and then along the line; the same dashes from either end.
+ * towards its start, 2 both ways) `arrows` [[base, tip]], dashes drawn as
+ * arrowheads pointing that way instead - every third dash counted out from
+ * the middle one (the middle two of an even count), as the Tables' "–·–·◄·–"
+ * puts one now and then along the line; the same dashes from either end.
+ * Both ways, a dash is two heads back to back from its middle ("◄►").
  */
 export function edgeMarks(length, style, dash, arrow = 0) {
   const pattern = linePattern(style, dash);
@@ -362,9 +363,15 @@ export function edgeMarks(length, style, dash, arrow = 0) {
   const n = dashes.length;
   const middle = Math.floor((n - 1) / 2);
   const isArrow = new Set(arrow ? dashes.filter((_, i) => (middle - Math.min(i, n - 1 - i)) % 3 === 0) : []);
+  /** @type {number[][]} */
+  const heads = [];
+  for (const [from, to] of isArrow) {
+    if (arrow === 2) heads.push([(from + to) / 2, to], [(from + to) / 2, from]);
+    else heads.push(arrow > 0 ? [from, to] : [to, from]);
+  }
   return {
     strokes: marks.filter((m) => !isArrow.has(m)).map(([from, to]) => [from, to]),
-    arrows: [...isArrow].map(([from, to]) => [from, to]),
+    arrows: heads,
   };
 }
 
@@ -565,9 +572,10 @@ function glidePlane(normal, glides, centrings) {
  * Twice ¼l ± ¼v is a lattice vector and ½v is none, so ¼l + ¼v and ¼l - ¼v
  * are never both glides: the arrow's sense is the coset's. Where a d plane
  * holds neither - every glide ½l ± ½v, seen across a primitive cell of an I
- * lattice - the Table's line for that glide is n's and it has no arrow: both
- * ways along the line have a glide whose part along v is positive. Arrows
- * only for a d (`diamond` true), or for any plane if null; never if false.
+ * lattice - both ways along the line have a glide whose part along v is
+ * positive, so the sense is open there: arrows both ways (2), so the line
+ * still reads as a d and not as an n. Arrows only for a d (`diamond` true),
+ * or for any plane if null (one sense only); never if false.
  * @returns {{style: string, arrow: number} | null} null where a direction
  *   runs along no lattice row
  */
@@ -590,6 +598,7 @@ function glideView(plane, along, across, diamond) {
     for (const sense of [1, -1]) {
       if (whole(gx - (l[0] + sense * v[0]) / 4) && whole(gy - (l[1] + sense * v[1]) / 4)) arrow = sense;
     }
+    if (diamond === true && !arrow) arrow = 2;
   }
   return { style: 'dash-dot', arrow };
 }
@@ -1060,7 +1069,8 @@ export const SCREW_RULE = 'A screw axis nₘ turns by 360°/n and moves m/n of t
 /** Said once under a key that lists a plane. */
 export const PLANE_RULE = 'Each edge of a plane\'s outline is drawn as the International Tables draw the plane '
   + 'seen edge-on along that edge: solid for a mirror, dashed where the glide runs along the edge, dotted where '
-  + 'it runs along the line of sight, dash-dot where it does both (n, and d with arrows along the line), '
+  + 'it runs along the line of sight, dash-dot where it does both (n, and d with arrows along the line; both ways where the cell leaves '
+  + 'the sense open), '
   + 'dash-dot-dot for the two glides of e. A glide plane carries its letter by its lowest edge.';
 
 // ---------------------------------------------------------------------------
@@ -1158,10 +1168,7 @@ export function symbolGlyph(symbol) {
       const at = (t) => [a[0] + u[0] * t, a[1] + u[1] * t];
       const { strokes, arrows } = edgeMarks(length, styles[k].style, TILE_DASH, styles[k].arrow);
       for (const [from, to] of strokes) glyph.polygons.push(strokeQuad(at(from), at(to), TILE_LINE, false));
-      for (const [from, to] of arrows) {
-        glyph.polygons.push(arrowHead(styles[k].arrow > 0 ? at(from) : at(to), styles[k].arrow > 0 ? at(to) : at(from),
-          TILE_ARROW));
-      }
+      for (const [base, tip] of arrows) glyph.polygons.push(arrowHead(at(base), at(tip), TILE_ARROW));
     }
     if (letter !== 'm') {
       // On the plane by its lowest edge, as in the scene.
