@@ -1,0 +1,6 @@
+# MatGL (M3GNet, TensorNet, CHGNet, QET). Checked against matgl 4.1.4 (Nov 2026):
+# PyTorch + torch-geometric (no DGL since 2.0), lightning, pymatgen-core.
+# The CrysViz MLIP server comes first, from the repository root: pip install -e '.[mlip-server]'
+# (or pip install 'crysviz[mlip-server]'). This file adds the model's package.
+websocket-client     # for check_server.py
+matgl~=4.1.4

@@ -2,8 +2,9 @@ import * as THREE from '../external/three/three.module.js';
 import { CSS2DRenderer } from '../external/three/CSS2DRenderer.js';
 import { TrackballControls } from '../external/three/TrackballControls.js';
 import { app, groups, general, saveLockPrefs } from '../state/store.js';
-import { setupAxisControls, setupAxisLongPress, latticeDirs, requestRender, renderFrameNow, setActivePipeline, clearChargeTextureCache, rebuildChargeBadges, clearAtomLabelTextureCache, rebuildAtomLabels } from '../render/index.js';
+import { setupAxisControls, setupAxisLongPress, latticeDirs, requestRender, renderFrameNow, isRenderingHeld, setActivePipeline, clearChargeTextureCache, rebuildChargeBadges, clearAtomLabelTextureCache, rebuildAtomLabels } from '../render/index.js';
 import { getCellCenterAndDist} from '../render/index.js'
+import { updateCameraClipRange } from '../render/CameraClipModule.js';
 import { getIsosurfaceTriangleSortingEnabled, updateStoredIsosurfaceRenderOrder } from '../model/index.js';
 import { createLockToggleButton } from './LockToggleButton.js';
 import { installGestureArbiter } from './GestureArbiter.js';
@@ -417,8 +418,18 @@ export function resizeRenderer(orthographicFrustumSize) {
     app.camera.aspect = aspect;
   }
   app.camera.updateProjectionMatrix();
-  app.renderer.setSize(w, h);
-  app.pipeline?.setSize(w, h);
+  // Called for the camera alone too (the ortho frustum, a restored view):
+  // the canvas is only resized, which clears it, when its size changed.
+  const pixelRatio = app.renderer.getPixelRatio();
+  const canvas = app.renderer.domElement;
+  const resized = canvas.width !== Math.floor(w * pixelRatio) || canvas.height !== Math.floor(h * pixelRatio)
+    || app.renderer.getSize(_rendererSize).x !== w || _rendererSize.y !== h;
+  if (resized) {
+    app.renderer.setSize(w, h);
+    app.pipeline?.setSize(w, h);
+  } else {
+    app.renderer.setViewport(0, 0, w, h);
+  }
 
   // Fat-line materials (polyhedra edges) carry a screen-resolution uniform.
   if (groups.polyhedraGroup) {
@@ -440,9 +451,17 @@ export function resizeRenderer(orthographicFrustumSize) {
   // composite a frame with a transparent canvas — revealing the page's
   // background color underneath instead of the scene. Painting synchronously
   // right here, in the same tick as the resize, closes that gap instead of
-  // leaving it to requestRender()'s flag alone.
-  renderFrameNow({ interactive: false });
+  // leaving it to requestRender()'s flag alone. Not resized, nothing was
+  // cleared: the next frame draws it, once (several camera steps of a
+  // restored session, or a session held from drawing until it is all in).
+  if (resized && !isRenderingHeld()) renderFrameNow({ interactive: false });
+  // What that draw did to the camera before the controls look at it: an
+  // orthographic camera backed out of a new structure would otherwise read
+  // as a camera move on the next frame and draw the view a second time.
+  else updateCameraClipRange(app.camera);
 }
+
+const _rendererSize = new THREE.Vector2();
 
 /** Re-fits the gizmo's renderer/camera to #axesGizmo's current box size —
  *  called on every main-view resize (above) and by ui/GizmoDrag.js's resize

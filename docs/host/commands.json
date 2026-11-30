@@ -416,6 +416,18 @@
       }
     },
     {
+      "name": "build_eos_trajectory",
+      "tier": "write",
+      "description": "The EOS Fitting window's fit as a new, selected trajectory row, as its Create EOS trajectory button makes it: the fitted structures in volume order (frame k is fitted point k), each with its energy and stress, carrying the fit (equation of state, points, E-V and P-V parameters with errors) and the reference data shown with it, if any. Needs a fit of structures: run_eos's, or the window's fit of loaded structures; a data file's fit has no structures (NO_EOS_FIT). Then export_structure format crysviz saves the row with its fit, and loading that file shows the fit again. Returns the row as select_structure does, plus eos: the fit as run_eos reports it (form, eos, energyVolume, pressureVolume), points, and reference (its point count, or null).",
+      "args": {
+        "type": "object",
+        "properties": {
+          "name": { "type": "string", "minLength": 1, "maxLength": 120, "description": "Row name; default eos_<form>_<source>." }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
       "name": "set_view",
       "tier": "write",
       "description": "Set the camera in one call, in this order: direction (look along a lattice vector a, b, c, a Cartesian axis x, y, z or a lattice direction [u, v, w]), up (which way is up on screen), zoom, then rotate (orbit about a world axis) and recenter (bring the structure to the middle, rotation and zoom kept). Give only what should change: up or zoom alone keep the current direction. For a tilted view give a direction such as [1, 0.2, 0.1]. With cartesian: true, arrays are Cartesian, so get_state's camera direction and up restore a view. Returns the camera as get_state reports it.",
@@ -563,7 +575,7 @@
     {
       "name": "run_md",
       "tier": "write",
-      "description": "Start molecular dynamics on the active structure with the Atomistic window's potential (default NEP89, 89 elements) or the one potential picks, as the MD window's start does: velocity Verlet with a Bussi thermostat (NVT), or with a barostat (NPT). The frames go to a new trajectory row, selected when the run ends. A job: it returns {jobId, kind, status, progress, elapsedS} at once (or with its result if it ends within waitS); follow it with wait_job. One calculation at a time. The result names the trajectory {structure, name, frames}. symmetry: true keeps the space group during the run.",
+      "description": "Start molecular dynamics on the active structure with the Atomistic window's potential (default NEP89, 89 elements) or the one potential picks, as the MD window's start does: velocity Verlet with a Bussi thermostat (NVT), or with a barostat (NPT). The frames go to a new trajectory row, selected when the run ends. A job: it returns {jobId, kind, status, progress, elapsedS} at once (or with its result if it ends within waitS); follow it with wait_job. One calculation at a time. The result names the trajectory {structure, name, frames}. symmetry: true keeps the space group during the run. A run whose saved frames would pass the trajectory memory limit (Settings ▸ Memory; about 48 bytes per atom and frame, velocities on the last frame only) is refused with MEMORY_LIMIT (applied: false), naming a saveStride that fits.",
       "args": {
         "type": "object",
         "properties": {
@@ -659,7 +671,7 @@
     {
       "name": "run_eos",
       "tier": "write",
-      "description": "Equation of state of the active structure with the Atomistic window's potential (or the one potential picks), fitted (3rd-order Birch–Murnaghan) and shown in the EOS Fitting window. Scan by volume (volumeRangePct: cell volumes over ±that %, cell fixed, atoms relaxed) or by pressure (pMinGPa..pMaxGPa, cell relaxed to each, the window's own mode). Relax first: the volume scan centres on the current cell. A job, as run_md. The result has every point (volumes Å³ per cell, energies eV, pressuresGPa) and the fit: E0 (eV), V0 (Å³ per cell), B0GPa, B0Prime from the E–V and P–V fits. The fit needs SciPy via Pyodide, fetched from the network on first use. The result starts with fitReliable and warnings: when fitReliable is false (points not converged, the minimum not bracketed, no zero pressure in the scan, V0 outside the scanned volumes, B0 or B0' unphysical), the fit numbers are not a result; tell the user why instead of reporting them.",
+      "description": "Equation of state of the active structure with the Atomistic window's potential (or the one potential picks), fitted (the equation of state eos picks: bm3, 3rd-order Birch–Murnaghan; bm2, 2nd order with B0' held at 4; vinet; default the EOS window's choice, bm3 unless the user changed it; the result's fit.eos names the one used) and shown in the EOS Fitting window. Scan by volume (volumeRangePct: cell volumes over ±that %, cell fixed, atoms relaxed) or by pressure (pMinGPa..pMaxGPa, cell relaxed to each, the window's own mode). Relax first: the volume scan centres on the current cell. A job, as run_md. The result has every point (volumes Å³ per cell, energies eV, pressuresGPa) and the fit: E0 (eV), V0 (Å³ per cell), B0GPa, B0Prime from the E–V and P–V fits. The fit needs SciPy via Pyodide, fetched from the network on first use. The result starts with fitReliable and warnings: when fitReliable is false (points not converged, the minimum not bracketed, no zero pressure in the scan, V0 outside the scanned volumes, B0 or B0' unphysical), the fit numbers are not a result; tell the user why instead of reporting them.",
       "args": {
         "type": "object",
         "properties": {
@@ -671,6 +683,11 @@
             "description": "Scan by volume: ±this % around the current cell volume."
           },
           "pMinGPa": { "type": "number", "description": "Scan by pressure (when volumeRangePct is not given). Default -2." },
+          "eos": {
+            "type": "string",
+            "enum": ["bm3", "bm2", "vinet"],
+            "description": "Equation of state, picked as in the EOS Fitting window (it stays picked): bm3 (Birch–Murnaghan 3rd order), bm2 (2nd order: B0' held at 4, reported with B0PrimeFixed), vinet. Default: the window's current choice."
+          },
           "pMaxGPa": { "type": "number", "description": "Default 20." },
           "fmax": { "type": "number", "exclusiveMinimum": 0, "description": "Force tolerance per point, eV/Å. Default 0.01." },
           "maxSteps": { "type": "integer", "minimum": 1, "description": "Relax steps per point. Default 200." },
@@ -742,6 +759,16 @@
       "args": { "type": "object", "properties": { "jobId": { "type": "string" } }, "required": ["jobId"], "additionalProperties": false }
     },
     {
+      "name": "connect_ase",
+      "tier": "write",
+      "description": "Connect the Atomistic window's ASE potential to an MLIP server (crysviz-mlip-server, crysviz.mlip_server.serve, or your own server speaking its protocol) and choose ASE as the potential, as Connect in the window does. Returns the server's models and the one in use.",
+      "args": {
+        "type": "object",
+        "properties": { "url": { "type": "string", "minLength": 1, "description": "The server, e.g. http://127.0.0.1:5001. Default: the URL in the Atomistic window." } },
+        "additionalProperties": false
+      }
+    },
+    {
       "name": "load",
       "wire": "Wire form: the browser receives name plus the file as data (fetched from the host). The MCP tool and Viewer.load take a path or text instead (src/crysviz/_mcp.py LOAD_SCHEMA).",
       "tier": "file",
@@ -792,11 +819,11 @@
       "name": "export_structure",
       "wire": "Wire form: the browser writes the text and uploads it to a managed output URL the Python host adds. The MCP tool adds filename (export folder); Viewer.export_structure takes a path.",
       "tier": "file",
-      "description": "Write a structure file. cif and poscar write one frame as the Save window does (cif keeps partial occupancy; poscar groups atoms by element, so the result gives order: file atom k is CrysViz atom order[k], or sameOrder when identical). extxyz writes frames (all of the row by default) with Lattice, species, Cartesian positions (Å), energy and MD step, for ASE, pymatgen or OVITO scripts (e.g. a mean-squared displacement after run_md). structure and frame pick a row and frame other than the one on show, without selecting it.",
+      "description": "Write a structure file. cif and poscar write one frame as the Save window does (cif keeps partial occupancy; poscar groups atoms by element, so the result gives order: file atom k is CrysViz atom order[k], or sameOrder when identical). extxyz writes frames (all of the row by default) with Lattice, species, Cartesian positions (Å), energy and MD step, for ASE, pymatgen or OVITO scripts (e.g. a mean-squared displacement after run_md). crysviz writes a CrysViz session of the row on show, as Download ▸ CrysViz does: every frame with energy and stress, the look, and for a build_eos_trajectory row its EOS fit (the result's eos says so); it reopens with load. structure and frame pick a row and frame other than the one on show, without selecting it (not for crysviz).",
       "args": {
         "type": "object",
         "properties": {
-          "format": { "type": "string", "enum": ["cif", "poscar", "extxyz"] },
+          "format": { "type": "string", "enum": ["cif", "poscar", "extxyz", "crysviz"] },
           "frames": {
             "description": "extxyz: \"all\" (default) or frame indices.",
             "anyOf": [

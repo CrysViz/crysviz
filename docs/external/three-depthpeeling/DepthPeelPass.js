@@ -71,6 +71,13 @@ class DepthPeelPass {
 		this.scene = scene;
 		this.camera = camera;
 		this.layerCount = 5;
+		/** Peel targets kept even while fewer are peeled (CrysViz: a moving
+		 *  camera peels fewer layers, the frame at rest the full count). Trimmed
+		 *  to layerCount on every motion and grown back at rest, each target
+		 *  disposed left a 'dispose' listener on the shared depth textures
+		 *  (three.js keeps one per render target bound to a depth texture),
+		 *  so every camera move leaked them — and reallocated the targets. */
+		this.keepLayers = 0;
 
 		this._oldClearColor = new Color();
 		this._visibilityCache = new Map();
@@ -294,7 +301,7 @@ class DepthPeelPass {
 		const size = renderer.getDrawingBufferSize( new Vector2() );
 		this.setSize( size.width, size.height );
 		while ( this._layers.length < this.layerCount ) this._layers.push( this._makeColorTarget() );
-		while ( this._layers.length > this.layerCount ) this._layers.pop().dispose();
+		while ( this._layers.length > Math.max( this.layerCount, this.keepLayers ) ) this._layers.pop().dispose();
 
 		// ---- 1) Opaque stage (captures the opaque depth) ----
 		setVisible( true, false, false );

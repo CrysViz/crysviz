@@ -637,7 +637,7 @@ function logMdProfile(timing) {
 /**
  * @param {{state?:any, steps?:number, dtFs?:number, forceEvaluator?:any,
  *   integrator?:any, thermostat?:any, barostat?:any, onStep?:any,
- *   shouldStop?:any, offThreadForces?:boolean}} [opts]
+ *   shouldStop?:any, offThreadForces?:boolean, structure?:any}} [opts]
  */
 export async function runMDSimulation({
   state,
@@ -653,6 +653,10 @@ export async function runMDSimulation({
   // PET-MAD worker). Changes how this loop yields (see nextMacrotask) and lets
   // the viewer update of one step overlap the next force evaluation (below).
   offThreadForces = false,
+  // The structure whose symmetry constrains the run (Wyckoff mode): the one
+  // selected when the run starts, held for the whole run — re-read every
+  // step, a row selected mid-run imposed its own symmetry on this run.
+  structure = fileBrowser.selectedStructure,
 } = {}) {
   if (!state) throw new Error('runMDSimulation: state is required');
   if (!forceEvaluator) throw new Error('runMDSimulation: forceEvaluator is required');
@@ -714,7 +718,7 @@ export async function runMDSimulation({
       break;
     }
 
-    syncStateSymmetryConstraint(state);
+    syncStateSymmetryConstraint(state, structure);
 
     let t0 = performance.now();
     await integrator.step(state, dtFs, timedForceEvaluator);
@@ -846,6 +850,11 @@ export function applyMDStateToViewer(
   }
 
   if (!structure.periodic) structure.periodic = { hash: 'None', wrapped: null };
+
+  // A run's working structure that is no longer the one on screen (another
+  // row was selected mid-run): its data moves on, but the scene shows the
+  // other structure and must not be drawn over with this one.
+  if (structure !== fileBrowser.selectedStructure) return;
 
   _mdViewerUpdateCount += 1;
   const strideDue = _mdViewerUpdateCount % BOND_TOPOLOGY_STRIDE === 0;

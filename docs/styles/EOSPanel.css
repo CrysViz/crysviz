@@ -47,6 +47,25 @@
   padding: 3px var(--sp-2);
 }
 
+/* "Frame of each" needs more than the unit rows' 60px. */
+.eos-structures-group .eos-unit-row label {
+  flex-basis: 88px;
+}
+
+.eos-form-group .eos-unit-row label {
+  flex-basis: 120px;
+}
+
+.eos-unit-row select:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+/* The drop zone sits under the file-unit selectors it belongs to. */
+.eos-units-group .eos-drop-zone {
+  margin-top: var(--sp-4);
+}
+
 .eos-pyodide-status {
   margin-top: var(--sp-3);
   font-size: var(--fs-sm);
@@ -137,6 +156,74 @@
   padding: var(--sp-3) 0 0;
 }
 
+/* The Checks list at the top of the results (EOSPanel.js renderChecks):
+   one line per finding, a coloured edge says what kind. */
+.eos-checks:empty {
+  display: none;
+}
+
+.eos-checks {
+  margin-bottom: var(--sp-4);
+}
+
+/* "Ignore warnings", the first row of the results (above the Checks list
+   it hides): not the toggle rows' 16 px top margin. */
+.eos-ignore-warnings.toggle_container {
+  margin: 0 0 var(--sp-3) 0;
+}
+
+.eos-check-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+
+.eos-check {
+  font-size: var(--fs-sm);
+  line-height: var(--lh-normal);
+  padding: var(--sp-1) var(--sp-2);
+  border-left: 3px solid var(--panel-border);
+  color: var(--panel-fg);
+}
+
+.eos-check-warn {
+  border-left-color: var(--warn);
+}
+
+.eos-check-ok {
+  border-left-color: var(--ok);
+}
+
+.eos-check-note {
+  color: var(--muted-fg);
+}
+
+.eos-check-actions {
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+}
+
+.eos-branch-table {
+  margin-top: var(--sp-3);
+}
+
+.eos-branch-note {
+  margin-top: var(--sp-2);
+}
+
+.eos-ref-info {
+  margin-top: var(--sp-2);
+  font-size: var(--fs-sm);
+  color: var(--muted-fg);
+}
+
+.eos-ref-info:empty {
+  display: none;
+}
+
 .eos-ref-divisor-row {
   display: flex;
   align-items: center;
@@ -168,8 +255,13 @@
   gap: var(--sp-1);
 }
 
-.eos-status-group .eos-pyodide-status {
+.eos-status-group .eos-pyodide-status,
+.eos-status-group .eos-column-info {
   margin-top: 0;
+}
+
+.eos-status-group .eos-column-info:empty {
+  display: none;
 }
 
 .eos-status {
@@ -192,6 +284,48 @@
 .eos-copy-value.eos-copied {
   background: rgb(var(--copied-rgb) / 0.25);
   color: rgb(var(--copied-rgb));
+}
+
+/* A result block's heading with its copy button (as Files ▸ Parameters'
+   blocks: the button copies the block as text). */
+.eos-block-head {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  margin-bottom: var(--sp-1);
+}
+
+/* The heading's spacing moves to its row (a block's heading starts its
+   block, as before; the two-branch table's sits under the checks list). */
+.eos-results .eos-block-head > h4 {
+  flex: 1 1 auto;
+  margin: 0;
+}
+
+.eos-checks .eos-block-head {
+  margin-top: var(--sp-3);
+}
+
+/* Same look as the Files window's copy buttons (fileStructureSummary.css). */
+.eos-copy-btn {
+  background: var(--input-bg);
+  color: var(--panel-fg);
+  border: 1px solid var(--panel-border);
+  border-radius: var(--radius-4);
+  padding: 1px var(--sp-2);
+  font-size: var(--fs-sm);
+  cursor: pointer;
+}
+
+.eos-copy-btn:hover {
+  background: var(--wash-2);
+}
+
+/* Copy buttons flash in the ok state once the clipboard has the text. */
+.eos-copy-btn.eos-copied,
+.eos-pane-btn.eos-copied {
+  background: rgb(var(--ok-rgb) / 0.25);
+  color: var(--ok-bright);
 }
 
 .eos-result-table {
@@ -247,16 +381,36 @@
   min-width: 0; /* let the two plots actually shrink to share the row */
 }
 
-/* P-V plot only: a mini "Show Error Plots" toggle on the left (empty space
-   there), action buttons kept on the right. */
-.eos-plot-actions-split {
+/* P-V plot only: the mini toggles (Show Error Plots, V vs P) on the left
+   (empty space there), the font slider and action buttons kept on the right.
+   Two classes: sideDock.css, loaded later, sets .split-item-actions to
+   flex-end, which put the toggles right up against the slider. */
+.split-item-actions.eos-plot-actions-split {
   justify-content: space-between;
   align-items: center;
+  column-gap: var(--sp-4);
+  /* Too narrow for one line: the slider and buttons move, as a group, to a
+     line of their own (still on the right), rather than the toggles
+     splitting over two lines out of level with them. */
+  flex-wrap: wrap;
+  row-gap: var(--sp-2);
 }
 
 .eos-plot-actions-right {
   display: flex;
+  align-items: center;
   gap: var(--sp-2);
+  margin-left: auto;
+  min-width: 0;
+}
+
+/* The card's mini toggles (Show Error Plots, V vs P), side by side on one
+   line; the font slider beside them shrinks first. */
+.eos-plot-toggles {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  column-gap: var(--sp-3);
 }
 
 /* Reuses the app's .toggle_switch/.toggle_slider tokens (toggle_styles.css)
@@ -306,4 +460,136 @@
 
 .split-item.expanded .eos-mini-toggle .toggle_switch input:checked + .toggle_slider::before {
   transform: translateX(22px);
+}
+
+/* Compare EOS (EOSPanel.js renderCompare): the saved EOS rows to tick, each
+   with its colour once ticked; per cell / per atom; ΔH; the parameters. */
+.eos-compare-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-bottom: var(--sp-3);
+  max-height: 180px;
+  overflow-y: auto;
+}
+
+/* Not the global label's block layout, margins and large type. */
+.eos-compare-row {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  margin: 0;
+  min-width: 0;
+  color: var(--panel-fg);
+  font-size: var(--fs-sm);
+  font-weight: normal;
+  cursor: pointer;
+}
+
+.eos-compare-row input {
+  margin: 0;
+  flex: 0 0 auto;
+}
+
+/* A fit's colour on the plots (set inline, as data colours are); empty
+   until ticked. */
+.eos-compare-swatch {
+  flex: 0 0 auto;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  border: 1px solid var(--panel-border);
+}
+
+.eos-compare-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.eos-compare-meta {
+  flex: 0 0 auto;
+  color: var(--muted-fg);
+  font-size: var(--fs-xs);
+  white-space: nowrap;
+}
+
+.eos-compare-empty,
+.eos-compare-note,
+.eos-norm-auto {
+  color: var(--muted-fg);
+  font-size: var(--fs-sm);
+}
+
+.eos-compare-note:empty {
+  display: none;
+}
+
+.eos-compare-label {
+  font-size: var(--fs-base);
+}
+
+/* Per cell / per atom: a segmented pair, as Files ▸ Parameters' frac/cart. */
+.eos-seg {
+  display: inline-flex;
+  border: 1px solid var(--panel-border);
+  border-radius: var(--radius-4);
+  overflow: hidden;
+}
+
+.eos-seg button {
+  background: transparent;
+  color: var(--muted-fg);
+  border: 0;
+  padding: 1px var(--sp-3);
+  font-size: var(--fs-sm);
+  cursor: pointer;
+}
+
+.eos-seg button + button {
+  border-left: 1px solid var(--panel-border);
+}
+
+.eos-seg button:hover:not(:disabled) {
+  background: var(--wash-1-5);
+}
+
+.eos-seg button.active {
+  background: var(--accent-color);
+  color: var(--fg-1);
+}
+
+.eos-seg button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.eos-compare-dh.toggle_container {
+  margin: var(--sp-3) 0;
+}
+
+.eos-compare-params {
+  margin-top: var(--sp-3);
+}
+
+/* The table's title: not an h4, which the feature search would take for the
+   section of every control below it. */
+.eos-compare-title {
+  flex: 1 1 auto;
+  font-size: var(--fs-md);
+  font-weight: var(--fw-medium);
+}
+
+/* Several columns in a narrow window: the table scrolls sideways. */
+.eos-compare-table-wrap {
+  overflow-x: auto;
+}
+
+.eos-compare-cell-name {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  white-space: nowrap;
 }

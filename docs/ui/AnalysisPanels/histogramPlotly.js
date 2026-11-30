@@ -9,12 +9,19 @@
 import { loadPlotly } from '../../utils/plotlyLoader.js';
 import { downloadBlob } from '../SavePanel.js';
 import { HISTOGRAM_COLORS, paletteColor } from './histogramColors.js';
+import { withPlotFontScale, getPlotFontScale, PLOT_FONT_SIZES } from '../plotFontScale.js';
 
 export { HISTOGRAM_COLORS };
 
 // Plot ids drawn as binned histograms -> what fitBinEdges needs to redraw
 // their bin-edge lines after a resize.
 const binnedPlots = new Map(); // plotId -> { bins, color }
+
+// Each chart's last draw (renderGroupedHistogram's options), so a plot font
+// size change draws it again in full: its count-axis step and a compact
+// card's margins depend on the font size, which a plain font scaling of the
+// live layout would leave as they were (labels running into each other).
+const lastDraws = new Map(); // plotId -> options
 
 // Plotly div elements that already carry a plotly_click listener — Plotly.react()
 // reuses the same DOM node across redraws, so the listener must be attached
@@ -67,13 +74,20 @@ export function togglePlotTheme(plotId) {
  * bar whose bonds/atoms are highlighted in 3D.
  *
  * The count axis only ever steps by whole numbers (no "0.5 bonds"), and its
- * step is picked from the chart's real height, so a short card gets two or
- * three labels rather than Plotly's minimum of five crammed together.
+ * step is picked from the chart's real height and the plot font size, so a
+ * short card gets two or three labels rather than Plotly's minimum of five
+ * crammed together.
+ *
+ * At a plot font size above 100 % (ui/plotFontScale.js) a compact card's
+ * margins grow with the fonts, and so does its chart, keeping the plot area
+ * it has at 100 %: the margins are fixed there (automargin cannot grow them
+ * in so short a chart), and the axis title ran into the tick labels.
  */
 export async function renderGroupedHistogram(plotId, {
   groups, xTitle, yTitle, isExpanded = false, theme = undefined, compact = false, bins = undefined,
   selected = undefined,
 }) {
+  lastDraws.set(plotId, { groups, xTitle, yTitle, isExpanded, theme, compact, bins, selected });
   let Plotly;
   try {
     Plotly = await loadPlotly();
@@ -92,9 +106,10 @@ export async function renderGroupedHistogram(plotId, {
   const dividerColor = isLight ? '#999999' : '#666666';
   const edgeColor = isLight ? 'rgba(0,0,0,0.13)' : 'rgba(255,255,255,0.13)';
   const barLineColor = isLight ? 'rgba(0,0,0,0.3)' : 'rgba(255,255,255,0.3)';
+  // The card view at the size every chart shares (ui/plotFontScale.js).
   const sizes = isExpanded
     ? { tick: 16, title: 19, legend: 15 }
-    : { tick: 13, title: 14, legend: 12 };
+    : { tick: PLOT_FONT_SIZES.tick, title: PLOT_FONT_SIZES.title, legend: PLOT_FONT_SIZES.legend };
 
   const data = groups.map((g, i) => {
     const isSelected = (k) => selected?.label === g.label && selected.index === k;
@@ -155,16 +170,22 @@ export async function renderGroupedHistogram(plotId, {
   // A compact card's bottom margin holds the tick labels (~30 px with their
   // tick marks and label padding), a gap and the axis title (~18 px) outright: in a 110 px
   // card automargin does not grow it, and the title ended up on the ticks.
+  // Above 100 % plot font size its margins grow with the fonts, and its
+  // chart grows by as much (a min-height, so a card the user dragged taller
+  // keeps its height), keeping the plot area it has at 100 %.
+  const fontScale = getPlotFontScale();
+  const grow = Math.max(1, fontScale);
   const margin = isExpanded
     ? { t: 20, r: 20, b: 70, l: 60 }
     : compact
-      ? { t: 4, r: 4, b: 52, l: 44 }
+      ? { t: 4, r: 4, b: Math.round(52 * grow), l: Math.round(44 * grow) }
       : { t: 10, r: 10, b: 55, l: 45 };
+  plotEl.style.minHeight = compact && grow > 1 ? `${margin.t + margin.b + COMPACT_PLOT_PX}px` : '';
   const binCount = groups[0]?.y.length ?? 0;
   const maxCount = bins
     ? Math.max(0, ...Array.from({ length: binCount }, (_, k) => groups.reduce((sum, g) => sum + (g.y[k] || 0), 0)))
     : groups.reduce((m, g) => g.y.reduce((a, b) => Math.max(a, b), m), 0);
-  const countStep = countTickStep(maxCount, plotEl.clientHeight - margin.t - margin.b);
+  const countStep = countTickStep(maxCount, plotEl.clientHeight - margin.t - margin.b, fontScale);
 
   if (bins) binnedPlots.set(plotId, { bins, color: edgeColor });
   else binnedPlots.delete(plotId);
@@ -203,13 +224,24 @@ export async function renderGroupedHistogram(plotId, {
     shapes: bins ? binEdgeShapes(bins, plotEl.clientWidth - margin.l - margin.r - 60, edgeColor) : [],
   };
 
-  await Plotly.react(plotId, data, layout, { responsive: true, displayModeBar: false });
+  const config = { responsive: true, displayModeBar: false };
+  // A font size change draws the chart again from its last options (its
+  // tick step and margins follow the fonts), not by scaling its fonts alone.
+  const onRescale = () => {
+    const last = lastDraws.get(plotId);
+    if (last) renderGroupedHistogram(plotId, last).catch((error) => console.error('Histogram redraw failed:', error));
+  };
+  await Plotly.react(plotId, data, withPlotFontScale(plotId, layout, config, { onRescale }), config);
   fitBinEdges(Plotly, plotEl);
   // A frame later the card may have been collapsed, or the whole card list
   // rebuilt, so this has to re-check that the div is still there and still
   // displayed — see safeResize.
   requestAnimationFrame(() => safeResize(Plotly, plotId));
 }
+
+// A compact card's plot area (px tall) at 100 % plot font size: its 110 px
+// chart less the 4 + 52 px margins.
+const COMPACT_PLOT_PX = 54;
 
 // Share of each bin left empty between neighbouring bars.
 const BIN_GAP = 0.14;
@@ -245,14 +277,21 @@ function fitBinEdges(Plotly, el) {
 }
 
 /** Step between count-axis ticks: whole numbers only, from the 1-2-5 series,
- *  with labels at least ~24 px apart on an axis `axisPx` tall. Plotly's own
+ *  with labels at least ~24 px apart (at 100 % plot font size; further apart
+ *  as the fonts grow, `fontScale`) on an axis `axisPx` tall. Plotly's own
  *  choice asks for at least five labels however short the axis, and goes to
- *  0.5 steps when the counts are small. */
-function countTickStep(maxCount, axisPx) {
-  const labels = Math.max(2, Math.min(10, Math.floor((axisPx > 0 ? axisPx : 200) / 24)));
-  const rough = Math.max(1, maxCount / labels);
+ *  0.5 steps when the counts are small. An axis with room for one step only
+ *  (a short card at a large font size) gets the largest step still on it,
+ *  so it shows a label besides 0. */
+function countTickStep(maxCount, axisPx, fontScale = 1) {
+  const spacing = 24 * fontScale;
+  const steps = Math.max(1, Math.min(10, Math.floor((axisPx > 0 ? axisPx : 200) / spacing)));
+  const rough = Math.max(1, maxCount / steps);
   const decade = 10 ** Math.floor(Math.log10(rough));
-  return [1, 2, 5, 10].map((m) => m * decade).find((step) => step >= rough);
+  const nice = [1, 2, 5, 10].map((m) => m * decade);
+  const step = nice.find((s) => s >= rough);
+  if (steps === 1 && step > maxCount && maxCount >= 1) return [...nice].reverse().find((s) => s <= maxCount) ?? step;
+  return step;
 }
 
 /** Plotly.Plots.resize throws "Resize must be passed a displayed plot div
@@ -287,37 +326,8 @@ export function onHistogramBarClick(plotId, handler) {
   });
 }
 
-// "Slightly bigger" for the export specifically: the on-screen layout's font
-// sizes are tuned for a small on-screen card, and scale (below) keeps the
-// PNG sharp but doesn't fix the proportion — stretched across the much
-// larger export canvas, that same absolute size reads smaller than it did
-// on screen.
-const EXPORT_FONT_BUMP = 1.35;
-
-/** Every font-size path worth bumping for export: the base font, the legend,
- *  and each tick/title font for EVERY x/y axis actually present — scanned
- *  dynamically (xaxis, xaxis2, ..., yaxis, yaxis2, yaxis3, ...) rather than a
- *  fixed xaxis/yaxis pair, since some layouts (the trajectory plot's
- *  temperature/energy/force/pressure multi-axis view) have more than one of
- *  each. */
-function fontSizePaths(layout) {
-  const paths = [];
-  if (layout?.font?.size != null) paths.push('font.size');
-  if (layout?.legend?.font?.size != null) paths.push('legend.font.size');
-  for (const key of Object.keys(layout ?? {})) {
-    if (!/^[xy]axis\d*$/.test(key)) continue;
-    if (layout[key]?.tickfont?.size != null) paths.push(`${key}.tickfont.size`);
-    if (layout[key]?.title?.font?.size != null) paths.push(`${key}.title.font.size`);
-  }
-  return paths;
-}
-
-function getByPath(obj, path) {
-  return path.split('.').reduce((o, k) => o?.[k], obj);
-}
-
 export async function exportHistogramPNG(plotId) {
-  // Plotly.downloadImage rejected overlap; toImage does not, so serialize font changes.
+  // Plotly.downloadImage rejected overlap; toImage does not, so serialize exports.
   if (exportInProgress) return;
   exportInProgress = true;
   try {
@@ -330,22 +340,12 @@ export async function exportHistogramPNG(plotId) {
     // image sharp even for a compact ~66px-tall card.
     const width = Math.max(plotDiv?.offsetWidth || 0, 900);
     const height = Math.max(plotDiv?.offsetHeight || 0, 500);
-
-    // Bump every font size up just for the export, then put the live chart
-    // back exactly as it was — relayout (not react) so nothing else about the
-    // chart's data/traces is touched.
-    const paths = fontSizePaths(plotDiv?.layout);
-    const original = Object.fromEntries(paths.map((p) => [p, getByPath(plotDiv.layout, p)]));
-    const bumped = Object.fromEntries(paths.map((p) => [p, original[p] * EXPORT_FONT_BUMP]));
-
-    if (paths.length) await Plotly.relayout(plotId, bumped);
-    try {
-      const dataUrl = await Plotly.toImage(plotId, { format: 'png', width, height, scale: 3 });
-      const blob = await (await fetch(dataUrl)).blob();
-      downloadBlob(plotId + '.png', blob);
-    } finally {
-      if (paths.length) await Plotly.relayout(plotId, original);
-    }
+    // The fonts as on screen: the plot font size (ui/plotFontScale.js) sets
+    // every chart's, so exports of all charts share one size (at scale 3, as
+    // the EOS, Lattice and Phonon exports).
+    const dataUrl = await Plotly.toImage(plotId, { format: 'png', width, height, scale: 3 });
+    const blob = await (await fetch(dataUrl)).blob();
+    downloadBlob(plotId + '.png', blob);
   } finally {
     exportInProgress = false;
   }
@@ -365,6 +365,7 @@ export async function resizeHistogramPlot(plotId) {
 export async function clearHistogramPlot(plotId) {
   try {
     binnedPlots.delete(plotId);
+    lastDraws.delete(plotId);
     const Plotly = await loadPlotly();
     if (document.getElementById(plotId)) await Plotly.purge(plotId);
   } catch {

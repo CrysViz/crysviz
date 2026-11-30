@@ -16,19 +16,28 @@
 //     get in the way of.
 //
 // Settings ▸ Warnings ▸ "Disable reload warning" switches both off.
+//
+// With Settings ▸ Storage ▸ "Keep structures after reload" on
+// (ui/KeepStructures.js), a reload loses only what is not stored yet: the
+// guard stays off while everything is stored, a keyboard reload stores what
+// is waiting and then goes ahead, and the dialog names only the structures
+// that would still be lost (too large to keep, a run still going on).
 
 import { structureShip } from '../state/store.js';
 import { choiceDialog } from './ConfirmModal.js';
 import { getPanelPref } from './panels/PanelManager.js';
 import { exampleSignature } from '../state/exampleSignature.js';
+import { keepStatus, keptCoversEverything, flushKept } from '../state/keepState.js';
+import { isExperimentalMode } from '../debug/experimentalMode.js';
 
 let leaving = false; // set once the user chose to reload: let it through
 let dialogOpen = false;
+let flushing = false;
 
 /** A structure a reload would lose: anything loaded, pasted, built or run —
  *  and the start-up demo (crystal-viewer.js loadStructure(..., isDefault):
  *  isBootDefault) once it differs from how it loaded (bootSignature). */
-function atStake(c) {
+export function structureAtStake(c) {
   if (!c) return false;
   if (!c.isBootDefault) return true;
   return c.bootSignature != null && exampleSignature(c) !== c.bootSignature;
@@ -36,11 +45,38 @@ function atStake(c) {
 
 /** Is there anything a reload would lose? */
 export function hasStructuresToLose() {
-  return (structureShip.container || []).some(atStake);
+  return (structureShip.container || []).some(structureAtStake);
+}
+
+/** Keeping is on and works: only what it has not stored is at stake. */
+function keeping() {
+  return keepStatus.enabled && keepStatus.available === true;
 }
 
 function armed() {
-  return !leaving && !getPanelPref('hideLeaveWarning') && hasStructuresToLose();
+  return !leaving && !getPanelPref('hideLeaveWarning') && hasStructuresToLose() && !keptCoversEverything();
+}
+
+/** What a reload loses, in words, or null for nothing. */
+function lossText() {
+  if (keeping()) {
+    const lost = keepStatus.unsaved;
+    if (!lost.length) return null;
+    return `${lost.length === 1 ? 'One structure is' : `${lost.length} structures are`} not kept in this browser as `
+      + `${lost.length === 1 ? 'it is' : 'they are'} now: ${lost.map((r) => `${r.name} (${r.reason})`).join('; ')}. `
+      + 'The other structures come back after the reload.';
+  }
+  const n = (structureShip.container || []).filter(structureAtStake).length;
+  if (!n) return null;
+  // Keep structures is experimental (?experimental): without the flag there
+  // is no such switch to point to.
+  if (!isExperimentalMode()) {
+    return `${n === 1 ? 'The loaded structure' : `All ${n} loaded structures`} will be lost: CrysViz does not save structures in the browser. `
+      + 'To keep them, download them first (Files ▸ Download ▸ CrysViz keeps everything in one file).';
+  }
+  return `${n === 1 ? 'The loaded structure' : `All ${n} loaded structures`} will be lost: CrysViz does not save structures `
+    + 'in the browser unless Settings ▸ Storage ▸ Keep structures after reload is on. To keep them, download them first '
+    + '(Files ▸ Download ▸ CrysViz keeps everything in one file) or turn that on.';
 }
 
 function isReloadKey(e) {
@@ -49,11 +85,14 @@ function isReloadKey(e) {
 }
 
 async function confirmReload() {
+  const message = lossText();
+  if (!message) {
+    leaving = true;
+    window.location.reload();
+    return;
+  }
   dialogOpen = true;
-  const n = (structureShip.container || []).filter(atStake).length;
-  const choice = await choiceDialog(
-    `${n === 1 ? 'The loaded structure' : `All ${n} loaded structures`} will be lost: CrysViz does not save structures in the browser. `
-      + 'To keep them, download them first (Files ▸ Download ▸ CrysViz keeps everything in one file).',
+  const choice = await choiceDialog(message,
     {
       title: 'Reload CrysViz?',
       choices: [
@@ -85,11 +124,18 @@ async function confirmReload() {
  * @returns {Promise<boolean>} true to go ahead with the reload
  */
 export async function confirmAppReload(action) {
-  const n = (structureShip.container || []).filter(atStake).length;
   const lost = [];
-  if (n > 0) {
-    lost.push(`${n === 1 ? 'the loaded structure' : `all ${n} loaded structures`} `
-      + '(to keep them, download them first: Files ▸ Download ▸ CrysViz keeps everything in one file)');
+  if (keeping()) {
+    await flushKept();
+    const unsaved = keepStatus.unsaved;
+    if (unsaved.length) lost.push(`structures not kept as they are now: ${unsaved.map((r) => `${r.name} (${r.reason})`).join('; ')}`);
+  } else {
+    const n = (structureShip.container || []).filter(structureAtStake).length;
+    if (n > 0) {
+      lost.push(`${n === 1 ? 'the loaded structure' : `all ${n} loaded structures`} `
+        + '(to keep them, download them first: Files ▸ Download ▸ CrysViz keeps everything in one file'
+        + (isExperimentalMode() ? ', or turn on Settings ▸ Storage ▸ Keep structures after reload)' : ')'));
+    }
   }
   lost.push('relaxations, MD runs, scans and benchmarks still running');
   lost.push('results not downloaded: plots, benchmark tables, the loaded potential model');
@@ -121,10 +167,31 @@ export function reloadAbandoned() {
 export function initLeaveGuard() {
   // Capture phase on window: ahead of every other key handler.
   window.addEventListener('keydown', (e) => {
-    if (!isReloadKey(e) || !armed()) return;
+    if (!isReloadKey(e) || leaving) return;
+    // Keeping: always store what is waiting first (the last edit may be
+    // younger than the last check), then reload; ask only about what still
+    // is not kept. Also with nothing left to lose while the kept list is not
+    // written as it is now: every row just deleted came back after the
+    // reload otherwise.
+    const keep = keeping() && (hasStructuresToLose() || !keepStatus.inSync);
+    if (!keep && !armed()) return;
     e.preventDefault();
     e.stopPropagation();
-    if (!dialogOpen) confirmReload();
+    if (dialogOpen || flushing) return;
+    if (!keep) {
+      confirmReload();
+      return;
+    }
+    flushing = true;
+    flushKept().catch(() => {}).finally(() => {
+      flushing = false;
+      if (getPanelPref('hideLeaveWarning')) {
+        leaving = true;
+        window.location.reload();
+      } else {
+        confirmReload();
+      }
+    });
   }, true);
 
   window.addEventListener('beforeunload', (e) => {

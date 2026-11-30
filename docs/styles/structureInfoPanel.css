@@ -283,18 +283,18 @@
   margin-top: var(--sp-6);
   gap: var(--sp-6);
 }
-/* Segmented control (Atoms/Bonds/Poly/Wyckoff) gets a blue-tinted "locked"
-   look while a Wyckoff-symmetry structure is loaded — was three lines of JS
+/* Segmented control (Atoms/Bonds/Poly/Wyckoff) gets a "locked" look while a
+   Wyckoff-symmetry structure is loaded — was three lines of JS
    (segmentedControl.style.boxShadow/.background, plus the active button's
    gradient/color/weight) toggled by the same hasWyckoffPanel boolean; now a
-   single class carries the whole state. */
+   single class carries the whole state. The active segment keeps the theme's
+   accent (.segmented-control button.active), which the Wyckoff mode's
+   .theme-symmetry sets per palette, as the Symmetry window's buttons do. */
 .segmented-control.wyckoff-locked {
-  box-shadow: 0 0 0 1px rgb(var(--blue-accent-rgb) / 0.35);
-  background: var(--locked-bg); /* dark navy fill — one-off, not close enough to --blue-accent-fill-rgb to fold (cluster by role, not hue distance) */
+  box-shadow: 0 0 0 1px var(--border-color);
+  background: var(--locked-bg); /* the palette's locked surface */
 }
 .segmented-control.wyckoff-locked button.active {
-  background: linear-gradient(135deg, var(--locked-grad-1), var(--locked-grad-2));
-  color: var(--info-tint); /* was #f5fbff — Wave 2.6 exact */
   font-weight: 700;
 }
 /* Dead code, preserved as-is (moved from a JS-injected <style> block in

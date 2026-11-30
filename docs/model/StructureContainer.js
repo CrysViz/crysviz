@@ -20,6 +20,10 @@ export class StructureContainer {
     // Populated by live MD/relax and "Compute step stats"; null until then.
     /** @type {Record<string, number[]> | null} */
     this.plotSeries = null;
+    // What the MD runs or relaxation that made this trajectory were run with
+    // and how they ended (model/runRecords.js); null for anything else.
+    /** @type {object[] | null} */
+    this.runs = null;
     // Per-structure camera/feature-toggle memory, used only while the
     // corresponding lock (state/store.js's app.cameraLocked / general.featuresLocked)
     // is off — see FileBrowswerPanel.js's updateStructureFromRowAndStep.
@@ -42,6 +46,11 @@ export class StructureContainer {
     // by widget mode (extra dropdown items). The full app ignores it.
     /** @type {{label:string, url:string}[] | null} */
     this.menuLinks = null;
+    // An EOS trajectory's fit (eos/eosRecord.js): set by the EOS window's
+    // Create EOS trajectory, saved in and restored from a .crysviz session's
+    // top-level `eos`. Frame k is the fit's point k. null otherwise.
+    /** @type {object | null} */
+    this.eos = null;
     // Soft, non-fatal load warnings a reader attaches for data it could NOT
     // read even though the structure loaded (e.g. an FHI-aims run that is
     // spin-polarised but whose per-atom moments were in an unparsed format).
@@ -200,11 +209,13 @@ export class StructureContainer {
    * `species` is the frame's mixed / partially occupied sites
    * (model/siteSpecies.js), null when it has none.
    * `energy` (eV), `stress` (eV/Å³, model/Stress.js) and `dataSource` (the
-   * frame's own, model/dataSource.js) are null when the frame has none.
+   * frame's own, model/dataSource.js) are null when the frame has none, and
+   * so are `velocities` (an MD frame's, Å/fs).
    * @returns {Array<{elements: string[], lattice: number[][],
    *   positions: number[][], forces: Force[] | null, spins: Spin[] | null,
    *   species: Record<number, Array<object>> | null, energy: number | null,
-   *   stress: number[][] | null, dataSource: string | null}>
+   *   stress: number[][] | null, dataSource: string | null,
+   *   velocities: number[][] | null}>
    *   | Promise<Array<object>>}
    */
   framePhysicsList() {
@@ -218,6 +229,7 @@ export class StructureContainer {
       energy: Number.isFinite(frame.energy) ? frame.energy : null,
       stress: frame.stress?.tensor ? frame.stress.tensor.map(r => [...r]) : null,
       dataSource: frame.dataSource ?? null,
+      velocities: frame.velocities ?? null,
     }));
   }
   flushColorToAllStructures(targetStructure) {

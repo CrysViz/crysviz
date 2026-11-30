@@ -274,8 +274,13 @@ const H = require('../harness');
   });
   const unlinkedNote = await note();
   await H.clickById(page, 'linkPeriodicCopiesToggle');
-  await page.waitForTimeout(400);
-  const linkedNote = await note();
+  // The switch announces the change 260 ms after the click (its knob's
+  // transition first, General.js): wait for the note, not a fixed time.
+  let linkedNote = false;
+  for (let i = 0; i < 30 && !linkedNote; i++) {
+    await page.waitForTimeout(100);
+    linkedNote = await note();
+  }
   await H.clickById(page, 'showPeriodic'); // no copies on screen: nothing to link
   await page.waitForTimeout(800);
   const noCopiesNote = await note();

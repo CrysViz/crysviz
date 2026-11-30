@@ -18,6 +18,7 @@ import { openDebugPanel } from '../ui/DebugPanel.js';
 import { addBackendModeSwitch } from '../ui/BackendPanel/BackendSwitchPanel.js';
 import { addSavePanel } from '../ui/SavePanel.js';
 import { initImageExportPanel } from '../ui/ImageExportPanel.js';
+import { initShowroomButton } from '../ui/ShowroomPanel.js';
 import { initRaytraceWarningModal } from '../ui/RaytraceWarningModal.js';
 import { initAddStructureButton, initModifyStructureButton } from '../ui/addToStructureModule/AddStructureModule.js';
 import { initCombineTrajectoriesButton } from '../ui/FileBrowswerPanel.js';
@@ -51,6 +52,7 @@ export function initFullAppUI() {
   addBackendModeSwitch();
   addSavePanel();
   initImageExportPanel();
+  initShowroomButton();
   initRaytraceWarningModal();
   initModifyStructureButton();
   initAddStructureButton();

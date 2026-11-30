@@ -266,3 +266,37 @@
   background: rgb(var(--ok-rgb) / 0.25);
   color: var(--ok-bright);
 }
+
+/* Structure | Run: shown only for a trajectory made by an MD run or a
+   relaxation in the Atomistic window (FileStructureSummary.js renderTabs).
+   The segmented look of the window switches (.backend-potential-toggle),
+   sized down to the section; [hidden] must beat its display: inline-flex. */
+.fss-tabs {
+  margin-bottom: var(--sp-2);
+}
+
+.fss-tabs[hidden] {
+  display: none;
+}
+
+.fss-tabs button {
+  padding: 1px var(--sp-3);
+  font-size: var(--fs-sm);
+}
+
+/* A run's settings: label | value, both left-aligned, values may wrap. */
+.fss-run-table td {
+  text-align: left;
+}
+
+.fss-run-table td:first-child {
+  color: var(--fg-2);
+  padding-right: var(--sp-3);
+}
+
+/* The values take all the width the labels leave (so the labels keep only
+   theirs), and wrap. */
+.fss-run-table td:last-child {
+  width: 100%;
+  white-space: normal;
+}

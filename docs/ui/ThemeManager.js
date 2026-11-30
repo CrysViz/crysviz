@@ -34,6 +34,7 @@ import * as THREE from '../external/three/three.module.js';
 import { app, general } from '../state/store.js';
 import {
   updateLattice, requestRender, setCelOutlineColor, refreshAsuAppearance,
+  refreshSymmetryElementsAppearance,
 } from '../render/index.js';
 import { refreshBackendTheme } from './BackendPanel/BackendTheme.js';
 import { syncSceneTone } from './SceneTone.js';
@@ -130,6 +131,15 @@ export function applySceneFromCSS() {
     // it repaints in the new palette's colour.
     refreshAsuAppearance();
   }
+  // Symmetry elements, one colour per kind. No user override (yet), so these
+  // always follow the palette.
+  general.symmetryElementColors = {
+    mirror: root.getPropertyValue('--symel-mirror-color').trim(),
+    glide: root.getPropertyValue('--symel-glide-color').trim(),
+    axis: root.getPropertyValue('--symel-axis-color').trim(),
+    inversion: root.getPropertyValue('--symel-inversion-color').trim(),
+  };
+  refreshSymmetryElementsAppearance();
   // Theme CSS loads async, so this can run after the triggering click's frame.
   requestRender();
 }

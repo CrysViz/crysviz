@@ -1,0 +1,7 @@
+# NEP through calorine's CPUNEP. Checked against calorine 4.1 (Nov 2026), which
+# is published as source only: pip compiles nep_cpu, so a C++17 compiler is
+# needed (g++ or clang; on Windows, MSVC build tools). No PyTorch.
+# The CrysViz MLIP server comes first, from the repository root: pip install -e '.[mlip-server]'
+# (or pip install 'crysviz[mlip-server]'). This file adds the model's package.
+websocket-client     # for check_server.py
+calorine~=4.1

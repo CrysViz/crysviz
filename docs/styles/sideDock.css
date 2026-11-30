@@ -251,11 +251,17 @@ body.panel-hidden #viewArea.split-dock-bottom .split-handle {
   border-radius: var(--radius-sm);
 }
 
+/* Too narrow for one line (a narrow side dock, the phone sheet's cards side
+   by side): the row wraps rather than running out of the card — with
+   flex-end, what did not fit went off its LEFT edge, out of reach. A query
+   container, so the font slider can take a line of its own (below). */
 .split-item-actions {
   display: flex;
-  gap: var(--sp-2);
+  flex-wrap: wrap;
+  gap: var(--sp-1) var(--sp-2);
   justify-content: flex-end;
   margin-top: var(--sp-1);
+  container-type: inline-size;
 }
 
 .split-item-action-btn {
@@ -270,6 +276,109 @@ body.panel-hidden #viewArea.split-dock-bottom .split-handle {
 
 .split-item-action-btn:hover {
   background: var(--wash-2);
+}
+
+/* The font-size slider at the start of a plot card's button row
+   (ui/plotFontScale.js): a small "A", a short range, the tick size it sets
+   and a reset. Also in the Trajectory plot's toolbar. */
+.plot-font-scale {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  /* Not the global label's 16 px / 8 px margins: they set the slider 4 px
+     below the buttons and toggles beside it. */
+  margin: 0 auto 0 0;
+  color: var(--muted-fg);
+  font-size: var(--fs-sm);
+  cursor: pointer;
+}
+
+/* A row too narrow for the slider and its buttons side by side: the slider
+   takes a line of its own above them, rather than the buttons splitting
+   over two lines. 260 px holds the slider and three buttons; the Trajectory
+   plot's toolbar also holds "Compute step stats" (trajectoryPanel.css). */
+@container (max-width: 260px) {
+  .split-item-actions .plot-font-scale,
+  .trajPlotToolbar > .plot-font-scale {
+    flex-basis: 100%;
+  }
+
+  /* The P vs V card's slider and buttons are a group of their own beside
+     its toggles (EOSPanel.css): that group wraps too. */
+  .eos-plot-actions-right {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    row-gap: var(--sp-1);
+  }
+}
+
+@container (max-width: 420px) {
+  .trajPlotToolbar:has(> .trajPlotComputeBtn:not([hidden])) > .plot-font-scale {
+    flex-basis: 100%;
+  }
+}
+
+/* The expanded view's toggles grow (EOSPanel.css .eos-mini-toggle): the A
+   grows with them. */
+.split-item.expanded .plot-font-scale {
+  font-size: var(--fs-lg);
+  gap: var(--sp-2);
+}
+
+.plot-font-scale .plot-font-scale-icon {
+  font-weight: var(--fw-medium);
+  line-height: 1;
+}
+
+/* Two classes: the global input[type="range"] rule is 100% wide. */
+.plot-font-scale input[type="range"] {
+  width: 64px;
+  min-width: 48px;
+  margin: 0;
+  flex: 0 1 64px;
+}
+
+/* The tick labels' size the slider sets ("13 px"): a fixed width, so the
+   row does not shift while the slider is dragged. */
+.plot-font-scale .plot-font-scale-value {
+  min-width: 2.9em; /* "28 px" */
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* Reset to 11 px: a small borderless icon (restore-icon.svg as a mask in
+   the text colour, as the action buttons' icons); greyed out at 11 px. */
+.plot-font-scale .plot-font-scale-reset {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1px;
+  border: 0;
+  border-radius: var(--radius-4);
+  background: transparent;
+  color: var(--muted-fg);
+  cursor: pointer;
+}
+
+.plot-font-scale .plot-font-scale-reset::before {
+  content: "";
+  display: block;
+  width: 1.1em;
+  height: 1.1em;
+  background-color: currentColor;
+  -webkit-mask: url("../data/icons/restore-icon.svg") center / contain no-repeat;
+  mask: url("../data/icons/restore-icon.svg") center / contain no-repeat;
+}
+
+.plot-font-scale .plot-font-scale-reset:hover:not(:disabled) {
+  background: var(--wash-2);
+  color: var(--panel-fg);
+}
+
+.plot-font-scale .plot-font-scale-reset:disabled {
+  opacity: 0.35;
+  cursor: default;
 }
 
 /* The Export, Expand and light/dark icons are SVG masks in the text colour,

@@ -103,7 +103,7 @@ import {
   applyMaterialSettingsToStoredIsosurfaces,
 } from '../model/index.js';
 import { updateAtoms } from '../render/index.js';
-import { rebuildBonds, updatePolyhedra, holdPolyhedra, releasePolyhedra, setActivePipeline, updateGroundPlane, setActiveField, updateField, updateForces, updateSpins, removeForces, removeSpins, setCelOutlineColor } from '../render/index.js';
+import { rebuildBonds, updatePolyhedra, holdPolyhedra, releasePolyhedra, ensureActivePipeline, holdRendering, updateGroundPlane, setActiveField, updateField, updateForces, updateSpins, removeForces, removeSpins, setCelOutlineColor } from '../render/index.js';
 import { showTrajectoryFrame } from './TrajectoryPanel.js';
 import { cleanGroundDirection } from '../render/groundDirection.js';
 import { fieldBrowser } from './FieldPanel.js';
@@ -131,6 +131,9 @@ import { setLoadStep, finishLoadProgress, nextPaint, isLoadProgressShown } from 
 import { listActiveColorBars } from './ColorBarRegistry.js';
 import { captureStructurePrefField, restoreStructurePrefField } from '../state/structurePrefs.js';
 import { getContainerForStructure } from '../state/structures.js';
+import { sanitizeEOSRecord } from '../eos/eosRecord.js';
+import { DiskFrameStore, isDiskFrameStore } from '../io/diskFrameStore.js';
+import { sanitizeRunRecords } from '../model/runRecords.js';
 
 // Share links carry their payload in the URL fragment, which browsers never
 // send to the server — so there is no server URL limit (crysviz.org answers 414
@@ -359,14 +362,52 @@ function applyColorScales(display) {
 // Capture
 // ---------------------------------------------------------------------------
 
+/** Per-atom [vx, vy, vz] rows, one per atom. */
+function isVelocityList(list, atomCount) {
+  return Array.isArray(list) && list.length === atomCount && atomCount > 0
+    && list.every(v => Array.isArray(v) && v.length === 3 && v.every(Number.isFinite));
+}
+
+const MAX_PLOT_SERIES = 24;
+
+/**
+ * A container's plot series (TrajectoryPanel.js: step, temperatureK, etotEv,
+ * econsEv, pressure, ...) as plain data: arrays one value per frame, NaN as
+ * null. Null when there is none, or it does not line up with the frames.
+ * Also the reader's sanitizer: a session is outside input.
+ * @param {unknown} series
+ * @param {number} frameCount
+ * @param {{ fromSession?: boolean }} [opts] fromSession: null back to NaN
+ * @returns {Record<string, any[]> | null}
+ */
+function sanitizePlotSeries(series, frameCount, { fromSession = false } = {}) {
+  if (!series || typeof series !== 'object' || Array.isArray(series) || !(frameCount > 0)) return null;
+  /** @type {Record<string, any[]>} */
+  const out = {};
+  let any = false;
+  for (const [key, values] of Object.entries(series).slice(0, MAX_PLOT_SERIES)) {
+    if (!/^[A-Za-z][A-Za-z0-9_]{0,39}$/.test(key) || !Array.isArray(values) || values.length !== frameCount) continue;
+    const clean = values.map(v => (Number.isFinite(v) ? v : (fromSession ? NaN : null)));
+    if (clean.some(Number.isFinite)) any = true;
+    out[key] = clean;
+  }
+  return any ? out : null;
+}
+
 /**
  * Collect the full visual state (structure, colors, display settings, style,
  * camera, measurements) — everything EXCEPT window placements, which live in
  * the panel system's own localStorage. Shared by the Share-URL feature and
  * the .crysviz file download (SavePanel).
  */
-export function captureState({ includeFrames = false, includeFields = false } = {}) {
-  const structure = fileBrowser.selectedStructure;
+export function captureState({
+  includeFrames = false, includeFields = false, structure: shown = null, container = null, includeMeasurements = true,
+  physicsList: givenPhysics = null, diskFramesByReference = false,
+} = {}) {
+  // Another row than the selected one (ui/KeepStructures.js keeps every row):
+  // `structure` is the frame it shows and `container` the row's container.
+  // The measurements on screen belong to the selected row only.
+  const structure = shown ?? fileBrowser.selectedStructure;
   if (!structure) return null;
 
   // Volumetric fields are embedded ONLY in the .crysviz file save (includeFields):
@@ -398,7 +439,7 @@ export function captureState({ includeFrames = false, includeFields = false } = 
   });
 
   // Measurements — labels carry the authoritative userData
-  const measurementData = measurements.measureLabels
+  const measurementData = !includeMeasurements ? [] : measurements.measureLabels
     .map((l) => {
       const data = l.userData;
       if (!data?.type) return null;
@@ -432,15 +473,35 @@ export function captureState({ includeFrames = false, includeFields = false } = 
   let frames;
   let selectedFrameIndex;
   let containerSource = null;
+  let eosRecord = null;
+  let containerRuns = /** @type {object[]} */ ([]);
+  let containerSeries = null;
+  let diskFrames = null;
   if (includeFrames) {
-    const activeContainer = structureShip.container?.[fileBrowser.selectedRowIndex];
+    const activeContainer = container ?? structureShip.container?.[fileBrowser.selectedRowIndex];
+    // A trajectory whose frames are in a file on disk (io/diskFrameStore.js),
+    // kept in this browser (ui/KeepStructures.js): the session names the file
+    // instead of copying every frame into it.
+    const byReference = diskFramesByReference && isDiskFrameStore(activeContainer?.store);
     // Through the container seam: a store-backed trajectory serves frame
     // physics from its typed arrays without materialising Structures. The
     // entries carry Spin/Force objects or plain {vector, scaling} records —
     // serializeArrows reads the same fields off both. (A container whose
     // frames live on disk returns a Promise here; the .crysviz save is not
     // wired for that yet and such containers are not constructed today.)
-    const physicsList = activeContainer ? activeContainer.framePhysicsList() : null;
+    const physicsList = byReference ? [] : (givenPhysics ?? (activeContainer ? activeContainer.framePhysicsList() : null));
+    if (physicsList && typeof (/** @type {any} */ (physicsList)).then === 'function') {
+      throw new Error('This trajectory\'s frames are on disk: capture it with captureStateAsync.');
+    }
+    if (byReference) {
+      const last = activeContainer.frameCount - 1;
+      const velocities = activeContainer.frameVelocities?.(last) ?? null;
+      diskFrames = {
+        ...activeContainer.store.describe(),
+        ...(isVelocityList(velocities, activeContainer.store.elementsTable?.[activeContainer.store.meta[last]?.e]?.length ?? -1)
+          ? { velocities: { step: last, values: velocities } } : {}),
+      };
+    }
     const entries = Array.isArray(physicsList) && physicsList.length
       ? physicsList
       : [{
@@ -453,8 +514,10 @@ export function captureState({ includeFrames = false, includeFields = false } = 
         energy: structure.energy,
         stress: structure.stress?.tensor ?? null,
         dataSource: dataSourceOf(structure),
+        velocities: structure.velocities ?? null,
       }];
-    frames = entries.map(frame => ({
+    const lastFrame = entries.length - 1;
+    frames = entries.map((frame, i) => ({
       elements: frame.elements,
       lattice: frame.lattice,
       positions: frame.positions,
@@ -470,10 +533,27 @@ export function captureState({ includeFrames = false, includeFields = false } = 
       ...(Number.isFinite(frame.energy) ? { energy: frame.energy } : {}),
       ...(isStressTensor(frame.stress) ? { stress: frame.stress.map(r => [...r]) } : {}),
       ...(cleanDataSource(frame.dataSource) ? { dataSource: cleanDataSource(frame.dataSource) } : {}),
+      // The MD velocities (Å/fs) of the last frame, so "Continue MD" can go on
+      // from it after the session is opened again (state v2.17+). Only the
+      // last frame: every frame of an MD run has them, and only the tip is
+      // ever continued.
+      ...(i === lastFrame && isVelocityList(frame.velocities, frame.positions.length)
+        ? { velocities: frame.velocities.map(v => [...v]) } : {}),
     }));
+    if (byReference) frames = [];
     selectedFrameIndex = Math.max(0, activeContainer ? activeContainer.frameIndexOf(structure) : 0);
     // Where the file's energies, forces and stress came from ("VASP").
     containerSource = cleanDataSource(activeContainer?.dataSource);
+    // What an MD run or relaxation in the app ran with: time step, ensemble,
+    // thermostat, steps, target pressure, potential, ... (model/runRecords.js).
+    containerRuns = sanitizeRunRecords(activeContainer?.runs);
+    // An EOS trajectory's fit (eos/eosRecord.js), when it still matches the
+    // frames being saved.
+    eosRecord = sanitizeEOSRecord(activeContainer?.eos, frames.length);
+    // The trajectory plot's per-frame series of an MD run or relaxation
+    // (temperature, conserved energy, ...; state v2.17+), which the frames
+    // alone cannot give back.
+    containerSeries = sanitizePlotSeries(activeContainer?.plotSeries, byReference ? activeContainer.frameCount : frames.length);
   }
 
   // The errors read from a CIF (model/cifErrors.js), for the viewed
@@ -485,9 +565,19 @@ export function captureState({ includeFrames = false, includeFields = false } = 
   const viewedSpecies = frames ? null : siteSpeciesRecord(structure.atoms.map(a => a.species));
 
   return {
-    version: '2.16',
+    version: '2.18',
     ...(frames ? { frames, selectedFrameIndex } : {}),
+    // Kept trajectories only (never a downloaded file): the frames file.
+    ...(diskFrames ? { diskFrames } : {}),
     ...(containerSource ? { dataSource: containerSource } : {}),
+    // Optional, .crysviz only: the EOS fit an EOS trajectory carries. Older
+    // versions ignore the key and load the frames.
+    ...(eosRecord ? { eos: eosRecord } : {}),
+    // State v2.17+: the trajectory plot's series (NaN gaps saved as null).
+    ...(containerSeries ? { plotSeries: containerSeries } : {}),
+    // State v2.18+: the trajectory's run records (settings and outcome of each
+    // MD run or relaxation that made it). Absent = none, or an older state.
+    ...(containerRuns.length ? { runs: containerRuns } : {}),
     ...(cifErrors ? { cifErrors } : {}),
     ...(fields ? { fields } : {}),
     // The viewed frame lives in `frames[selectedFrameIndex]` when frames are
@@ -643,6 +733,22 @@ export function captureState({ includeFrames = false, includeFields = false } = 
     },
     measurements: measurementData,
   };
+}
+
+/**
+ * captureState for a row whose frames may be read from a file on disk
+ * (io/diskFrameStore.js): reads them all first. The .crysviz download uses it.
+ * @param {Parameters<typeof captureState>[0]} [opts]
+ */
+export async function captureStateAsync(opts = {}) {
+  let physicsList = null;
+  if (opts.includeFrames) {
+    const container = opts.container ?? structureShip.container?.[fileBrowser.selectedRowIndex];
+    const byReference = opts.diskFramesByReference && isDiskFrameStore(container?.store);
+    if (byReference) await container.store.flush();
+    else physicsList = container ? await container.framePhysicsList() : null;
+  }
+  return captureState({ ...opts, physicsList });
 }
 
 // ---------------------------------------------------------------------------
@@ -963,8 +1069,9 @@ function applyStyleSettings(style) {
   };
   if (style.renderStyle) { general.renderStyle = style.renderStyle; setSelect('renderStyleMenu', style.renderStyle); }
   if (style.renderPipeline) {
-    // Unknown ids fall back to 'forward' inside setActivePipeline.
-    setActivePipeline(style.renderPipeline);
+    // Unknown ids fall back to 'forward' inside setActivePipeline; the active
+    // pipeline is kept when it is the one restored (no rebuild, no redraw).
+    ensureActivePipeline(style.renderPipeline);
     // A restored id may be a hidden pipeline (superseded split/sorted) with no
     // dropdown option — rebuild the option list first so the select can hold it.
     rebuildRenderPipelineMenu();
@@ -1227,6 +1334,80 @@ function restoreAtomOrder(savedStructure, loadedStructure) {
   loadedStructure.elements = reorderedElements;
   loadedStructure.uniqueElements = [...new Set(reorderedElements)];
   return true;
+}
+
+/** No atom of the structure has a colour, opacity or size of its own. */
+function atomsLookAsLoaded(structure) {
+  return structure.atoms.every((a) => a.color === a.defaultColor && a.elementColor === a.defaultColor
+    && (a.opacity ?? 1) === 1 && (a.elementOpacity ?? 1) === 1 && (a.radiusScale ?? 1) === 1);
+}
+
+/** A lattice: three rows of three finite numbers. */
+function isLattice(l) {
+  return Array.isArray(l) && l.length === 3
+    && l.every((row) => Array.isArray(row) && row.length === 3 && row.every(Number.isFinite));
+}
+
+/**
+ * A session's frames as store physics, when every frame is plain: elements,
+ * a lattice, fractional positions, and at most forces without per-arrow
+ * styles, energy, stress, source and (last frame) velocities. Null when one
+ * is not (spins, mixed sites, styled arrows, anything malformed): those take
+ * the full path through Structures.
+ * @param {any[]} frames
+ * @returns {{frames: import('../model/TrajectoryFrameStore.js').FramePhysics[], velocities: Map<number, number[][]>} | null}
+ */
+function plainFramePhysics(frames) {
+  const out = [];
+  const velocities = new Map();
+  for (let i = 0; i < frames.length; i++) {
+    const f = frames[i];
+    const n = Array.isArray(f?.elements) ? f.elements.length : -1;
+    if (n <= 0 || !f.elements.every((e) => typeof e === 'string' && e)) return null;
+    if (!Array.isArray(f.positions) || f.positions.length !== n || !isLattice(f.lattice)) return null;
+    if (f.species || (Array.isArray(f.spins) && f.spins.length)) return null;
+    const positions = new Float64Array(n * 3);
+    for (let a = 0; a < n; a++) {
+      const p = f.positions[a];
+      if (!Array.isArray(p) || p.length !== 3 || !p.every(Number.isFinite)) return null;
+      positions[a * 3] = p[0]; positions[a * 3 + 1] = p[1]; positions[a * 3 + 2] = p[2];
+    }
+    let forces = null;
+    if (Array.isArray(f.forces) && f.forces.length) {
+      if (f.forces.length !== n) return null;
+      forces = new Float64Array(n * 3);
+      for (let a = 0; a < n; a++) {
+        const force = f.forces[a];
+        const v = force?.vector;
+        if (!Array.isArray(v) || v.length !== 3 || !v.every(Number.isFinite)) return null;
+        if (force.color || force.hidden || force.material || (force.scaling != null && force.scaling !== 1)) return null;
+        forces[a * 3] = v[0]; forces[a * 3 + 1] = v[1]; forces[a * 3 + 2] = v[2];
+      }
+    }
+    const source = cleanDataSource(f.dataSource);
+    out.push({
+      elements: f.elements.slice(),
+      spinFrame: { fileSaxis: [0, 0, 1] },
+      lattice: f.lattice.map((row) => [...row]),
+      positions,
+      forces,
+      spinVectors: null,
+      spinRaw: null,
+      energy: Number.isFinite(f.energy) ? f.energy : null,
+      stress: isStressTensor(f.stress) ? f.stress.map((row) => [...row]) : null,
+      ...(source ? { dataSource: source } : {}),
+    });
+    if (isVelocityList(f.velocities, n)) velocities.set(i, f.velocities.map((v) => [...v]));
+  }
+  return { frames: out, velocities };
+}
+
+/** A saved frame's MD velocities (v2.17+, the last frame only), on the
+ *  structure once its atoms are back in the saved order. */
+function applyVelocities(saved, structure) {
+  if (isVelocityList(saved?.velocities, structure.atoms.length)) {
+    structure.velocities = saved.velocities.map((v) => [...v]);
+  }
 }
 
 /** Rebuild the Force/Spin arrow objects saved in a .crysviz frame and attach
@@ -1592,19 +1773,26 @@ function shareProgressScale() {
 /** applySharedState + waitForStateRestoration, each step shown on the
  *  progress overlay first. Throws `failMessage` when the state cannot be
  *  applied. */
-async function applySharedStateWithProgress(state, fileName, failMessage, progress = shareProgressScale()) {
-  const viewed = state.structure ?? (Array.isArray(state.frames) ? state.frames[state.selectedFrameIndex ?? 0] : null);
-  const atoms = viewed?.elements?.length ?? 0;
-  setLoadStep(`Building the structure${atoms ? ` (${atoms.toLocaleString('en-US')} atoms)` : ''}…`, { fraction: progress(0.45) });
-  await nextPaint();
-  if (!applySharedState(state, fileName)) throw new Error(failMessage);
-  const extras = [
-    (general.showPolyhedra || general.completePolyhedra) && 'polyhedra',
-    state.measurements?.length && 'measurements',
-  ].filter(Boolean);
-  setLoadStep(extras.length ? `Drawing the ${extras.join(' and ')}…` : 'Drawing…', { fraction: progress(0.8) });
-  await nextPaint();
-  await waitForStateRestoration();
+async function applySharedStateWithProgress(state, fileName, failMessage, progress = shareProgressScale(), diskStore = null) {
+  // The view is drawn once, when everything is in (render/AnimateModule.js
+  // holdRendering): not after each step, and not the old scene again.
+  const releaseRendering = holdRendering();
+  try {
+    const viewed = state.structure ?? (Array.isArray(state.frames) ? state.frames[state.selectedFrameIndex ?? 0] : null);
+    const atoms = viewed?.elements?.length ?? 0;
+    setLoadStep(`Building the structure${atoms ? ` (${atoms.toLocaleString('en-US')} atoms)` : ''}…`, { fraction: progress(0.45) });
+    await nextPaint();
+    if (!applySharedState(state, fileName, { diskStore })) throw new Error(failMessage);
+    const extras = [
+      (general.showPolyhedra || general.completePolyhedra) && 'polyhedra',
+      state.measurements?.length && 'measurements',
+    ].filter(Boolean);
+    setLoadStep(extras.length ? `Drawing the ${extras.join(' and ')}…` : 'Drawing…', { fraction: progress(0.8) });
+    await nextPaint();
+    await waitForStateRestoration();
+  } finally {
+    releaseRendering();
+  }
 }
 
 /** Boot-time loader for a share link in the page's own URL. */
@@ -1646,21 +1834,21 @@ function applyFrameScalars(frame, structure, fallbackSource = null) {
  * ?state= share-URL loader and the .crysviz file loader.
  * @returns {boolean} whether the state was applied
  */
-export function applySharedState(state, fileName = 'shared.vasp') {
+export function applySharedState(state, fileName = 'shared.vasp', { diskStore = null } = {}) {
   // Polyhedra wait for the restored atom order and styles (one compute, not
   // two: render/PolyhedraModule.js holdPolyhedra). On a failed restore any
   // held request still runs, so the view is not left with stale polyhedra.
   holdPolyhedra();
   let applied = false;
   try {
-    applied = applySharedStateHeld(state, fileName);
+    applied = applySharedStateHeld(state, fileName, diskStore);
     return applied;
   } finally {
     if (releasePolyhedra() && !applied) updatePolyhedra();
   }
 }
 
-function applySharedStateHeld(state, fileName) {
+function applySharedStateHeld(state, fileName, diskStore = null) {
   if (!state?.version?.startsWith('2')) {
     console.warn('State version not supported:', state?.version);
     return false;
@@ -1674,12 +1862,18 @@ function applySharedStateHeld(state, fileName) {
   // files (and the share-URL) carry only `structure`. New .crysviz files omit
   // the redundant top-level `structure` entirely (issue #53) — the viewed frame
   // is frames[selectedFrameIndex]; `viewed` resolves either form.
-  const frames = Array.isArray(state.frames) ? state.frames : null;
-  const multiFrame = !!(frames && frames.length > 1);
+  // A kept trajectory whose frames are in a file on disk, opened by
+  // loadCrysvizFile for ui/KeepStructures.js only (a file or link from
+  // elsewhere never names files in this browser).
+  const disk = diskStore;
+  const frames = disk
+    ? Array.from({ length: disk.frameCount }, () => null)
+    : (Array.isArray(state.frames) ? state.frames : null);
+  const multiFrame = !!disk || !!(frames && frames.length > 1);
   const selectedFrameIndex = frames
     ? Math.min(Math.max(state.selectedFrameIndex ?? 0, 0), frames.length - 1)
     : 0;
-  const viewed = state.structure ?? (frames ? frames[selectedFrameIndex] : null);
+  const viewed = state.structure ?? (disk ? {} : (frames ? frames[selectedFrameIndex] : null));
   if (!viewed) {
     console.warn('State has neither frames nor a structure to load.');
     return false;
@@ -1691,7 +1885,22 @@ function applySharedStateHeld(state, fileName) {
 
   // Load structure (synchronous — triggers updateVisualization internally)
   try {
-    if (multiFrame) {
+    const plain = multiFrame && !disk ? plainFramePhysics(frames) : null;
+    if (disk) {
+      trajectoryContainer = TrajectoryContainer.onStore(fileName, disk);
+      const v = state.diskFrames.velocities;
+      if (v && Number.isInteger(v.step) && v.step >= 0 && v.step < disk.frameCount
+        && isVelocityList(v.values, disk.elementsTable[disk.meta[v.step].e].length)) {
+        trajectoryContainer.setFrameVelocities(v.step, v.values.map((row) => [...row]));
+      }
+      viewedOrdered = true;
+    } else if (plain) {
+      // Plain frames (no spins, mixed sites or styled arrows — an MD run, a
+      // relaxation, most trajectories) go straight into the store, in their
+      // own atom order and full precision; no Structure is built per frame.
+      trajectoryContainer = TrajectoryContainer.fromPhysics(fileName, plain.frames, plain.velocities);
+      viewedOrdered = true;
+    } else if (multiFrame) {
       // Rebuild each frame's Structure, restoring its native atom order (buildPOSCAR
       // groups by element) so per-atom indices stay stable across the trajectory,
       // then re-attach that frame's force/spin arrows (index-aligned to atoms).
@@ -1702,6 +1911,7 @@ function applySharedStateHeld(state, fileName) {
         const ordered = restoreAtomOrder(f, s);
         if (i === selectedFrameIndex) viewedOrdered = ordered;
         applyArrows(f, s);
+        if (ordered) applyVelocities(f, s);
         return s;
       });
       // Multi-frame sessions restore as store-backed trajectories, same as a
@@ -1709,7 +1919,12 @@ function applySharedStateHeld(state, fileName) {
       trajectoryContainer = structures.length > 1
         ? TrajectoryContainer.fromStructures(fileName, structures)
         : new StructureContainer({ fileName, structures });
+    }
+    if (multiFrame) {
       trajectoryContainer.dataSource = cleanDataSource(state.dataSource);
+      // What the runs that made it were run with (v2.18+; model/runRecords.js).
+      const runs = sanitizeRunRecords(state.runs);
+      if (runs.length) trajectoryContainer.runs = runs;
       // Optional per-frame cell-kind labels (altermagnets DB precomputes
       // loaded/conventional/primitive as frames). Order-aligned with `frames`;
       // stashed for widget mode to read. Ignored everywhere else. Validate
@@ -1719,6 +1934,10 @@ function applySharedStateHeld(state, fileName) {
         && state.frameKinds.every((k) => typeof k === 'string')) {
         trajectoryContainer.frameKinds = state.frameKinds.slice();
       }
+      // An EOS trajectory's fit (eos/eosRecord.js); dropped unless it matches
+      // the frames. loadCrysvizFile shows it in the EOS window.
+      const eosRecord = sanitizeEOSRecord(state.eos, frames.length);
+      if (eosRecord) trajectoryContainer.eos = eosRecord;
       initializeUIOnLoad(trajectoryContainer, { restoreStoredPrefs: false });
       // Land on the frame the user was viewing before colors/fields are applied,
       // so `structure` below is that frame (also draws its arrows via the gated
@@ -1765,7 +1984,12 @@ function applySharedStateHeld(state, fileName) {
   if (!multiFrame) {
     viewedOrdered = restoreAtomOrder(viewed, structure);
     applyArrows(viewed, structure);
+    if (viewedOrdered) applyVelocities(viewed, structure);
   }
+  // The trajectory plot's series of an MD run or relaxation (v2.17+).
+  const loadedContainer = trajectoryContainer ?? getContainerForStructure(structure);
+  const series = sanitizePlotSeries(state.plotSeries, loadedContainer?.frameCount ?? 0, { fromSession: true });
+  if (series && loadedContainer) loadedContainer.plotSeries = series;
 
   // The errors read from a CIF, back on their atoms before the measurements
   // below are rebuilt (their labels carry them).
@@ -1783,7 +2007,8 @@ function applySharedStateHeld(state, fileName) {
   applyAtomColors(state.colors, structure);
   // Propagate the restored colors to every other frame so scrubbing the
   // trajectory keeps the saved appearance (indices align — all frames restored).
-  if (multiFrame) trajectoryContainer.flushColorToAllStructures(structure);
+  // (Skipped when the session changed no atom's look: it builds every frame.)
+  if (multiFrame && !atomsLookAsLoaded(structure)) trajectoryContainer.flushColorToAllStructures(structure);
   updateAtoms();
 
   // Volumetric fields embedded in a .crysviz: rebuild + re-attach after the
@@ -1860,10 +2085,60 @@ export async function waitForStateRestoration() {
 }
 
 // ---------------------------------------------------------------------------
+// The view on its own (ui/KeepStructures.js): the global display and style
+// settings, the camera and the measurements on screen, apart from any row.
+// ---------------------------------------------------------------------------
+
+/** The view as it is now: display, style, camera and measurements; null
+ *  when nothing is shown. */
+export function captureViewState() {
+  const state = captureState();
+  if (!state) return null;
+  const { display, style, camera, measurements: measured } = state;
+  return { display, style, camera, measurements: measured };
+}
+
+/**
+ * Bring a captured view back: the display and style settings first, then
+ * `showRow()` (which selects and draws the row the view belongs to), then the
+ * camera and the measurements on that row. Never throws: a view that cannot
+ * be applied leaves the defaults.
+ * @param {any} view from captureViewState
+ * @param {() => void} showRow
+ */
+export async function applyViewState(view, showRow) {
+  const valid = view && typeof view === 'object';
+  try {
+    if (valid) {
+      applyDisplaySettings(view.display);
+      applyStyleSettings(view.style);
+    }
+  } catch (err) { console.warn('Restoring the view settings failed', err); }
+  showRow();
+  if (!valid) return;
+  try {
+    await Promise.all([restoreCamera(view.camera), restoreMeasurements(view.measurements)]);
+  } catch (err) { console.warn('Restoring the camera or measurements failed', err); }
+  // As applySharedState: re-fire the style menus so their dependent controls follow.
+  if (view.style?.renderStyle === 'cel') {
+    document.getElementById('renderStyleMenu')?.dispatchEvent(new Event('change'));
+  }
+  if (view.style?.renderPipeline) {
+    document.getElementById('renderPipelineMenu')?.dispatchEvent(new Event('change'));
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Load from a .crysviz file (the Download menu's save format)
 // ---------------------------------------------------------------------------
 
-export async function loadCrysvizFile(content, fileName = 'file.crysviz') {
+/**
+ * @param {any} content the session's JSON text
+ * @param {string} [fileName]
+ * @param {{ keptFrames?: boolean }} [opts] keptFrames: a session from
+ *   ui/KeepStructures.js, whose trajectory may name its frames file on disk
+ */
+export async function loadCrysvizFile(content, fileName = 'file.crysviz', { keptFrames = false } = {}) {
   const initialContainerCount = structureShip.container.length;
   let state;
   try {
@@ -1874,9 +2149,22 @@ export async function loadCrysvizFile(content, fileName = 'file.crysviz') {
   if (state?.format !== 'crysviz') {
     throw new Error(`${fileName} is not a CrysViz state file.`);
   }
+  // The frames file of a kept trajectory: open it, and read the shown frame
+  // first, so the restore can show it at once.
+  let diskStore = null;
+  if (keptFrames && state.diskFrames) {
+    diskStore = DiskFrameStore.restore(state.diskFrames);
+    try {
+      const shown = Math.min(Math.max(Number(state.selectedFrameIndex) || 0, 0), diskStore.frameCount - 1);
+      await diskStore.getFramePhysics(shown);
+    } catch (error) {
+      await diskStore.dispose({ keep: true });
+      throw new Error(`The frames of ${fileName} could not be read back (${error.message}).`);
+    }
+  }
   try {
     await applySharedStateWithProgress(state, fileName,
-      `Could not apply the state in ${fileName} (unsupported version?).`);
+      `Could not apply the state in ${fileName} (unsupported version?).`, undefined, diskStore);
   } finally {
     finishLoadProgress();
   }
@@ -1894,6 +2182,14 @@ export async function loadCrysvizFile(content, fileName = 'file.crysviz') {
   container.cameraRestored = !!(state.camera?.position && state.camera?.target);
   // Optional embedder-supplied menu links (widget mode only; full app ignores).
   container.menuLinks = validateMenuLinks(state.menuLinks);
+  // An EOS trajectory: its fit opens in the EOS window (not in widget mode,
+  // which has no windows, nor for kept rows restored at start-up, which must
+  // not take the window from what was opened: Show saved EOS brings it).
+  if (container.eos && !keptFrames && !document.body.classList.contains('widget-mode')) {
+    import('./EOSPanel.js')
+      .then((m) => m.showStoredEOS(container))
+      .catch((error) => console.error('Could not show the saved EOS:', error));
+  }
   return container;
 }
 

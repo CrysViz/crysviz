@@ -6,7 +6,7 @@
 //  control. The rest of the singletons should be preserved.
 // .........................................................................................................
 
-import { measurements,app,fileBrowser, general} from '../state/store.js';
+import { measurements,app,fileBrowser, general, groups} from '../state/store.js';
 import {defaultPOSCAR4} from '../defaults/structure_defaults.js'
 
 // import from the old file structure that need to be combined and ported to the new structure
@@ -34,8 +34,11 @@ import {loadFromFilePath} from '../io/index.js';
 import {updateBonds,rebuildBonds,disposeBondsMesh} from '../render/index.js'
 import {updateOverlayBonds,rebuildOverlayBonds} from '../render/index.js'
 import { updateLattice,recomputeLatticeDirs} from '../render/index.js'
-import { updateAsymmetricUnit, updateAsuAtomHighlight } from '../render/index.js'
-import { updatePolyhedra, notifyColorsChanged } from '../render/index.js'
+import {
+  updateAsymmetricUnit, updateAsuAtomHighlight, updateSymmetryElements,
+  refreshAsymmetricUnitIfStale, refreshSymmetryElementsIfStale,
+} from '../render/index.js'
+import { updatePolyhedra, polyhedraInScene, notifyColorsChanged } from '../render/index.js'
 import {rebuildAtoms,updateAtoms,deriveVisibleWrapped} from '../render/index.js';
 import {rebuildOverlayAtoms,updateOverlayAtoms} from '../render/index.js';
 import {updateHydrogenBonds} from '../render/index.js';
@@ -77,6 +80,7 @@ import {setupScene, setupCameraButtons,resizeRenderer, switchCameraType, recente
 } from '../ui/WindowAndSceneControls.js'
 import {initGizmoDrag} from '../ui/GizmoDrag.js'
 import {renderComposition} from '../ui/StructureInfoPanel/General.js';
+import { clearCompositionRowRegistry } from '../ui/StructureInfoPanel/components/CompositionRow.js';
 
 // NOTE: share-related import utils still need to move into the "share" module.
 
@@ -126,6 +130,37 @@ const setStatus = (s) => {
 // ........................................................................................................
 
 
+
+// The Files list emptied (its last row deleted): no structure is selected, and
+// the view must not go on showing the deleted one. Its objects in the scene
+// (atoms, bonds, cell, polyhedra, arrows, labels, measurements) are hidden
+// rather than torn down module by module: the next structure shown rebuilds or
+// updates them as on any switch, and updateVisualization shows them again.
+// Lights and the ground plane stay.
+/** @type {Set<any>} */
+const hiddenWhileEmpty = new Set();
+
+export function clearStructureView() {
+  for (const object of app.scene?.children ?? []) {
+    if (object.isLight || object === groups.groundMesh || !object.visible) continue;
+    object.visible = false;
+    hiddenWhileEmpty.add(object);
+  }
+  // The Structure window's formula and atom rows were the deleted
+  // structure's. Its row updaters go too: they would read the (now absent)
+  // selected structure on the next colour change.
+  clearCompositionRowRegistry();
+  const heading = document.querySelector('#structureToggle h4');
+  if (heading) heading.textContent = 'No structure loaded';
+  const composition = document.getElementById('composition');
+  if (composition) composition.innerHTML = '';
+  requestRender();
+}
+
+function showHiddenWhileEmpty() {
+  for (const object of hiddenWhileEmpty) object.visible = true;
+  hiddenWhileEmpty.clear();
+}
 
 function updateOther() {
   clearMeasureGraphics();
@@ -191,6 +226,9 @@ export function updateVisualization(options = {}) {
   if (!fileBrowser.selectedStructure) {
     return;
   }
+  // A structure again after the Files list was emptied: what clearStructureView
+  // hid comes back before it is updated for this structure.
+  if (hiddenWhileEmpty.size) showHiddenWhileEmpty();
 
   // Every instance-indexed consumer below reads periodic.visibleWrapped, which is
   // derived from periodic.wrapped. Callers that recompute .wrapped themselves
@@ -301,7 +339,16 @@ export function updateVisualization(options = {}) {
     // Unconditional: this is also what drops a wedge whose structure is no
     // longer selected.
     updateAsymmetricUnit();
+    // Same for the symmetry elements (render/SymmetryElementsModule.js).
+    updateSymmetryElements();
   }
+  // Atoms move, go, come and hide without the cell changing (Modify
+  // Structure, Hide mode, delete, a fixed-cell frame, an MD step): the wedge
+  // and the elements stop drawing a symmetry found for other atoms, and come
+  // back if the atoms do (render/symmetryInputs.js). A comparison, not a
+  // rebuild, unless that changed.
+  refreshAsymmetricUnitIfStale();
+  refreshSymmetryElementsIfStale();
   // Atoms can move without the cell changing (Wyckoff editor), so the
   // in-wedge highlight refreshes every pass; it is a no-op while off.
   updateAsuAtomHighlight();
@@ -311,8 +358,13 @@ export function updateVisualization(options = {}) {
   // Polyhedra depend on atoms/bonds/lattice, so refresh them whenever the scene
   // re-renders and the feature is on (persists across structure & frame changes).
   // Also run when "Complete Polyhedra" is on (faces hidden) so the completing atoms are
-  // computed and shown.
-  if (reRenderPolyhedra && (general.showPolyhedra || general.completePolyhedra)) updatePolyhedra();
+  // computed and shown. And while polyhedra are still in the scene with the
+  // feature off, so updatePolyhedra clears them: a .crysviz session, share
+  // link or kept view that turns it off (ui/ShareModule.js applyDisplaySettings)
+  // and the Polyhedron Inspector on close set the flag without the toggle's
+  // handler, and the polyhedra of the structure shown before stayed on screen
+  // over this one and every structure after it.
+  if (reRenderPolyhedra && (general.showPolyhedra || general.completePolyhedra || polyhedraInScene())) updatePolyhedra();
   console.timeEnd("uv:updateOther");
   // Broad safety net: every colour edit path (individual atom/bond/polyhedron,
   // element/category bulk edits, force/length colour-mode switches) ends up
@@ -396,7 +448,7 @@ export async function loadStructure(content, fileName = '', isDefault = false, f
       case 'crysviz':
         // A saved CrysViz session: structure + full visual state (ShareModule).
         // Loads its own structure via parsePOSCAR -> initializeUIOnLoad.
-        structureContainer = await loadCrysvizFile(payload, fileName);
+        structureContainer = await loadCrysvizFile(payload, fileName, { keptFrames: !!options?.keptFrames });
         break;
 
       case 'wavecar':
@@ -495,9 +547,12 @@ export async function loadStructure(content, fileName = '', isDefault = false, f
     }
 
     if (!structureContainer) throw new Error('Structure loader returned no structure container');
-    // The start-up demo: reloading loses nothing the user made, so the reload
-    // guard (ui/LeaveGuard.js) does not count it.
-    if (isDefault) structureContainer.isBootDefault = true;
+    // The start-up demo, and an example from the catalogue (options.example,
+    // io/ExampleCatalog.js), which is one more of the same: reloading loses
+    // nothing the user made, so the reload guard (ui/LeaveGuard.js) does not
+    // count it.
+    const untouchedExample = isDefault || options?.example === true;
+    if (untouchedExample) structureContainer.isBootDefault = true;
 
    revealFeaturePanels();
 
@@ -517,7 +572,9 @@ export async function loadStructure(content, fileName = '', isDefault = false, f
     // the (0,0,0) cell corner. loadCrysvizFile stamps container.cameraRestored.
     const cameraRestored = descriptor.id === 'crysviz'
       && structureContainer?.cameraRestored === true;
-    if (!cameraRestored) {
+    // Nothing selected (the Files list was emptied and the new row could not
+    // be selected, e.g. with the Files window closed): no structure to fit.
+    if (!cameraRestored && fileBrowser.selectedStructure) {
       // The first structure ever shown gets a fresh fit-to-structure camera;
       // later loads/switches keep the user's rotation and zoom, only
       // re-centering on the new structure (see `cameraFitted`).
@@ -539,9 +596,9 @@ export async function loadStructure(content, fileName = '', isDefault = false, f
       showLoadWarningModal({ fileName, message: warnings[0] });
     }
 
-    // The start-up example as loaded (with its saved preferences): the reload
-    // guard (ui/LeaveGuard.js) holds a reload once it differs from this.
-    if (isDefault) structureContainer.bootSignature = exampleSignature(structureContainer);
+    // The example as loaded (the start-up one with its saved preferences):
+    // the reload guard (ui/LeaveGuard.js) holds a reload once it differs from this.
+    if (untouchedExample) structureContainer.bootSignature = exampleSignature(structureContainer);
 
     return { ok: true, container: structureContainer, name: fileName, format: format || undefined };
   } catch (error) {
@@ -582,13 +639,15 @@ async function loadDefaultStructure() {
 
 /**
  * @param {any} browserHostController
- * @param {{ structureFirst?: boolean }} [options] structureFirst (a first
+ * @param {{ structureFirst?: boolean, keep?: boolean }} [options] structureFirst (a first
  *   start-up in this browser, host/early.js): when the start-up only shows
  *   the example structure, draw it before the windows are downloaded and
  *   built (initFullAppChrome); a share link or a #load-… file still gets the
- *   windows first, as its loading may use them.
+ *   windows first, as its loading may use them. keep (the full app, not the
+ *   embed): restoreKept loads the structures kept in this browser
+ *   (ui/KeepStructures.js).
  */
-export async function initializeCore(browserHostController, { structureFirst = false } = {}) {
+export async function initializeCore(browserHostController, { structureFirst = false, keep = false } = {}) {
   browserHostController.configure({
     loadStructure,
     selectStructure,
@@ -624,6 +683,22 @@ export async function initializeCore(browserHostController, { structureFirst = f
   })());
   if (!structureFirst) await windowsReady();
   return {
+    // The structures kept in this browser (Settings ▸ Storage ▸ Keep
+    // structures after reload). behind: after a share link or file to open,
+    // which stays the one shown. Resolves to how many came back; 0 when
+    // keeping is off.
+    restoreKept: async ({ behind = false } = {}) => {
+      if (!keep) return 0;
+      const { isKeepEnabled, restoreKeptStructures } = await import('../ui/KeepStructures.js');
+      if (!isKeepEnabled()) {
+        await restoreKeptStructures({ loadStructure });
+        return 0;
+      }
+      await windowsReady();
+      const restored = await restoreKeptStructures({ loadStructure, behind });
+      if (restored && !behind) browserHostController.emitLoaded(getContainerForStructure(getActiveStructure()));
+      return restored;
+    },
     loadShared: async () => {
       await windowsReady();
       const result = await loadSharedStructure();

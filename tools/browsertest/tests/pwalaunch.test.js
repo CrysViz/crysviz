@@ -26,7 +26,9 @@ const STATE = async () => {
     // moment a consumer is set; later launches go to that consumer.
     const queued = [{ files: [{ getFile: async () => new File([cif], 'NaCl.cif') }] }];
     let consumer = null;
-    window.launchQueue = {
+    // Chromium has a launchQueue of its own (an accessor on Window): a plain
+    // assignment is ignored, so the fake goes on the window itself.
+    Object.defineProperty(window, 'launchQueue', { configurable: true, value: {
       setConsumer(fn) {
         consumer = fn;
         while (queued.length) {
@@ -34,7 +36,7 @@ const STATE = async () => {
           setTimeout(() => consumer(params), 0);
         }
       },
-    };
+    } });
     window.__launchAgain = (name, text) => consumer?.({ files: [{ getFile: async () => new File([text], name) }] });
   }, CIF);
   await page.goto(process.env.CRYSVIZ_URL, { waitUntil: 'load' });

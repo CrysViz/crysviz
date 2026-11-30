@@ -8,6 +8,7 @@
 // call the same commit logic after running AtomCollisionCheck.js.
 
 import { Atom, Structure, StructureContainer } from '../../model/index.js';
+import { filesTableBody } from '../filesTable.js';
 import { fileBrowser, structureShip } from '../../state/store.js';
 import { createRow, selectLastAddedRow } from '../FileBrowswerPanel.js';
 import { generateID } from '../../utils/index.js';
@@ -522,7 +523,7 @@ function registerNewStructure(structure, fileName = 'new_structure') {
   structureShip.container.push(container);
 
   const row = createRow({ name: fileName, traj: 1, step: 1 });
-  document.querySelector('#objectTable tbody').appendChild(row);
+  filesTableBody()?.appendChild(row);
   fileBrowser.fileData.push({ name: fileName, traj: 1, step: 1 });
   selectLastAddedRow(); // selects the row and triggers a render
   recenterCamera();
@@ -542,7 +543,7 @@ export function createTrajectoryFromFrames(frames, fileName = 'ordered_structure
   structureShip.container.push(container);
 
   const row = createRow({ name: fileName, traj: frames.length, step: 1 });
-  document.querySelector('#objectTable tbody').appendChild(row);
+  filesTableBody()?.appendChild(row);
   fileBrowser.fileData.push({ name: fileName, traj: frames.length, step: 1 });
   selectLastAddedRow();
   recenterCamera();

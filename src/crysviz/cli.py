@@ -9,7 +9,7 @@ import traceback
 from typing import Sequence
 
 from . import __version__
-from ._server import CrysVizServer
+from ._server import PREFERRED_PORT, CrysVizServer
 from ._sources import prepare_sources
 from ._windowing import create_native_window
 
@@ -19,7 +19,10 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--version", action="version", version=f"crysviz {__version__}")
     parser.add_argument("--browser", action="store_true", help="open in the system browser")
     parser.add_argument("--no-open", action="store_true", help="serve without opening a browser")
-    parser.add_argument("--port", type=_port, default=0, metavar="PORT", help="loopback port (default: 0)")
+    parser.add_argument(
+        "--port", type=_port, default=None, metavar="PORT",
+        help=f"loopback port; 0 takes any free port (default: {PREFERRED_PORT}, or any free port when it is taken)",
+    )
     parser.add_argument("--gui", choices=("gtk", "qt", "cef"), help="pywebview GUI backend")
     parser.add_argument("--debug", action="store_true", help="enable launcher diagnostics")
     parser.add_argument("files", nargs="*", metavar="FILE")
@@ -99,7 +102,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     except KeyboardInterrupt:
         return 0
     except OSError as error:
-        print(f"crysviz: could not start loopback server on port {args.port}: {error}", file=sys.stderr)
+        where = f" on port {args.port}" if args.port is not None else ""
+        print(f"crysviz: could not start loopback server{where}: {error}", file=sys.stderr)
         if args.debug:
             traceback.print_exc()
         return 1

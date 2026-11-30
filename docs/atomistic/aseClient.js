@@ -1,12 +1,13 @@
 /**
- * The ASE compute server (backend/server.py) as a calculator. `ASERunner` has
+ * An MLIP server (crysviz-mlip-server, src/crysviz/mlip_server/) as a calculator. `ASERunner` has
  * the surface of MLIPRunner / WorkerMLIPRunner (init, modelInfo, compute,
  * destroy, supportsStress, offThread), so EFS, relaxation, MD, EOS and phonons
  * run with whatever ASE calculator the server holds (MACE, PET-MAD in PyTorch,
  * Orb, SevenNet, ...) exactly as they do with the in-browser potentials.
  *
- * A server may offer several models (protocol 3: `models` in info, `select`
- * to load one); setModel() picks which one compute() uses.
+ * A server may offer several models (`models` in info, `select` to load one);
+ * setModel() picks which one compute() uses. The protocol is described in
+ * src/crysviz/mlip_server/_app.py.
  *
  * One Socket.IO request per evaluation, answered through the acknowledgement:
  * atomic numbers, positions and forces travel as binary arrays, so a step
@@ -17,9 +18,8 @@ import { loadSocketIO } from '../external/socket.io-loader.js';
 import { SYMBOLS } from '../io/ulm.js';
 
 export const DEFAULT_ASE_URL = 'http://localhost:5001';
-// Protocol 3 added several models per server; a protocol 2 server (one model)
-// still works.
-const PROTOCOLS = [2, 3];
+// Protocol 3 (several models per server) is what crysviz-mlip-server speaks.
+const PROTOCOL = 3;
 const CONNECT_TIMEOUT_MS = 3000;
 // Loading a model can mean downloading its weights first.
 const SELECT_TIMEOUT_MS = 20 * 60 * 1000;
@@ -41,14 +41,14 @@ export class ASERunner {
     this.url = options.url || DEFAULT_ASE_URL;
     /** { name, element_list } once connected; element_list[i] has Z = i + 1. */
     this.modelInfo = null;
-    /** The server's info reply: models, default, device, dtype, threads. */
+    /** The server's info reply: models, default, device, dtype. */
     this.serverInfo = null;
     /**
-     * Models the server offers: { id, label, loaded, elements, dtype, error }.
-     * @type {{ id: string, label: string, loaded: boolean, elements: string[]|null, dtype: string|null, error?: string|null }[]}
+     * Models the server offers: { id, label, loaded, elements, device, dtype, error }.
+     * @type {{ id: string, label: string, loaded: boolean, elements: string[]|null, device?: string|null, dtype: string|null, error?: string|null }[]}
      */
     this.models = [];
-    /** The model compute() uses (an id of `models`; null on a protocol 2 server). @type {string|null} */
+    /** The model compute() uses (an id of `models`). @type {string|null} */
     this.modelId = null;
     /** Elements the current model has parameters for, when the server knows. @type {string[]|null} */
     this.modelElements = null;
@@ -82,7 +82,7 @@ export class ASERunner {
       socket.once('connect', resolve);
       socket.once('connect_error', (/** @type {Error} */ error) => {
         reject(new Error(`no ASE server at ${this.url} (${error.message || error}). `
-          + 'Start it with: python backend/server.py'));
+          + 'Start it with: crysviz-mlip-server'));
       });
     }).catch((error) => {
       socket.close();
@@ -94,27 +94,26 @@ export class ASERunner {
       this.onDisconnect?.(reason);
     });
     const info = await socket.timeout(CONNECT_TIMEOUT_MS * 10).emitWithAck('info');
-    if (!info || info.server !== 'crysviz-ase') {
+    if (!info || info.server !== 'crysviz-ase' || !Array.isArray(info.models) || !info.models.length) {
       this.destroy();
-      throw new Error(`${this.url} is not a CrysViz ASE server`);
+      throw new Error(`${this.url} is not a CrysViz MLIP server`);
     }
-    if (!PROTOCOLS.includes(info.protocol)) {
+    if (info.protocol !== PROTOCOL) {
       this.destroy();
-      throw new Error(`the ASE server at ${this.url} speaks protocol ${info.protocol}, this page ${PROTOCOLS.join(' or ')}: `
-        + 'update backend/server.py and the page to the same version');
+      throw new Error(`the MLIP server at ${this.url} speaks protocol ${info.protocol}, this page ${PROTOCOL}: `
+        + 'install the same crysviz version as the page');
     }
     this.serverInfo = info;
-    this.models = Array.isArray(info.models) ? info.models
-      : [{ id: '', label: info.model, loaded: true, elements: info.elements ?? null, dtype: info.dtype }];
-    this.modelId = info.protocol >= 3 ? info.default : null;
-    this._adopt(this.models.find((m) => m.id === (this.modelId ?? '')) || this.models[0]);
+    this.models = info.models;
+    this.modelId = info.default;
+    this._adopt(this.models.find((m) => m.id === this.modelId) || this.models[0]);
     return this.modelInfo;
   }
 
   /** The current model as modelInfo (name for status lines, every element). */
   _adopt(model) {
     this.modelInfo = {
-      name: `${model.label} (${this.serverInfo.device}, ${model.dtype || this.serverInfo.dtype})`,
+      name: `${model.label} (${model.device || this.serverInfo.device}, ${model.dtype || this.serverInfo.dtype})`,
       // Every element, as for PET-MAD: the server (or compute's check of the
       // model's own list) says which it cannot do.
       element_list: SYMBOLS.slice(1),
@@ -129,7 +128,7 @@ export class ASERunner {
    */
   async setModel(id) {
     if (!this.connected || !this.serverInfo) throw new Error('ASE server not connected');
-    if (this.modelId === null || id === this.modelId) return this.modelInfo;
+    if (id === this.modelId) return this.modelInfo;
     if (!this.models.some((m) => m.id === id)) {
       throw new Error(`the ASE server at ${this.url} does not offer ${id}; it offers ${this.models.map((m) => m.id).join(', ')}`);
     }
@@ -168,8 +167,7 @@ export class ASERunner {
     const cell = [...lattice[0], ...lattice[1], ...lattice[2]];
     const t0 = performance.now();
     /** @type {Record<string, any>} */
-    const request = { numbers: numbers.buffer, positions: flat.buffer, cell, pbc: true, stress: true };
-    if (this.modelId !== null) request.model = this.modelId;
+    const request = { model: this.modelId, numbers: numbers.buffer, positions: flat.buffer, cell, pbc: true, stress: true };
     const reply = await this._socket.timeout(COMPUTE_TIMEOUT_MS).emitWithAck('compute', request);
     if (!reply || reply.error) throw new Error(`ASE server: ${reply?.error || 'no answer'}`);
     const f = new Float64Array(reply.forces);

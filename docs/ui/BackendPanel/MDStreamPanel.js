@@ -26,12 +26,17 @@
  */
 
 import { fileBrowser, structureShip, general, groups } from '../../state/store.js';
+import { filesTableBody } from '../filesTable.js';
 import { Structure } from '../../model/index.js';
 import { StructureContainer } from '../../model/index.js';
 import { Atom } from '../../model/index.js';
 import { Force } from '../../model/index.js';
 import { updateForces, removeForces } from '../../render/index.js';
-import { updateLattice, updateAsymmetricUnit, updateAsuAtomHighlight } from '../../render/index.js';
+import {
+  updateLattice, updateAsymmetricUnit, updateAsuAtomHighlight, updateSymmetryElements,
+  refreshAsymmetricUnitIfStale, refreshSymmetryElementsIfStale, symmetryElementsModel,
+  isAsymmetricUnitVisible, isAsymmetricUnitStale,
+} from '../../render/index.js';
 import { rebuildAtoms } from '../../render/index.js';
 import { refreshAtomColors } from '../../render/index.js';
 import { reapplyAtomForceColors } from '../ColorPanel.js';
@@ -209,6 +214,18 @@ function fastUpdatePositions(cartPositions, lattice, elements, forces) {
     liveStructure.lattice = lattice.map(r => [...r]);
     updateLattice();
   }
+  // The asymmetric unit and the symmetry elements compare what moyo read -
+  // the atoms' own positions - with the atoms now (render/symmetryInputs.js),
+  // and this path moves only the meshes. So while either is held for this
+  // structure the frame's positions go into the atoms as well (a Recompute
+  // then analyses the frame on screen), and both stop drawing on a frame
+  // that has moved; a changed cell drops them.
+  if (symmetryElementsModel() || isAsymmetricUnitVisible() || isAsymmetricUnitStale()) {
+    const frac = cartToFracWrapped(cartPositions, lattice);
+    liveStructure.atoms.forEach((atom, i) => { atom.position = frac[i]; });
+  }
+  refreshAsymmetricUnitIfStale();
+  refreshSymmetryElementsIfStale();
   updateAsuAtomHighlight();
 
   // Forces: needed for the force ARROWS (forcesActive) and/or for force-based
@@ -266,13 +283,14 @@ function fullRebuild(nAtoms, lattice, cartPositions, elements, forces) {
     liveContainer.structures = [liveStructure];
     structureShip.container.push(liveContainer);
     const row = createRow({ name: 'live_md', traj: 1, step: 1 });
-    document.querySelector('#objectTable tbody').appendChild(row);
+    filesTableBody()?.appendChild(row);
     fileBrowser.fileData.push({ name: 'live_md', traj: 1, step: 1 });
     selectLastAddedRow();
   } else {
     liveContainer.structures[0] = liveStructure;
     fileBrowser.selectedStructure = liveStructure;
     updateAsymmetricUnit();
+    updateSymmetryElements();
   }
 
   // Temporarily disable periodic images and bonds so the mesh has exactly N instances

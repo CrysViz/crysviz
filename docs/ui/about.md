@@ -76,6 +76,7 @@ Software used in our projects, e.g., as part of this website, and otherwise for 
 ## External libraries
 - [Three.js](https://threejs.org/) for the WebGL rendering pipeline, with rendering pipelines options built on [three-wboit](https://github.com/stevinz/three-wboit), [three-depthpeeling-demo](https://github.com/gkjohnson/three-depthpeeling-demo), [THREE.js-RayTracing-Renderer](https://github.com/erichlof/THREE.js-RayTracing-Renderer), [THREE.js-PathTracing-Renderer](https://github.com/erichlof/THREE.js-PathTracing-Renderer).
 - Symmetry analysis is based on [moyo](https://github.com/spglib/moyo).
+- Video export writes its MP4 and WebM files with [Mediabunny](https://github.com/Vanilagy/mediabunny) (MPL-2.0).
 - ON-the-fly relaxations and moleceular dynamics uses [NEP-CPU](https://github.com/brucefan1983/NEP_CPU) and the NEP89 weigths from [GPUMD](https://github.com/brucefan1983/GPUMD).
 
 ## Other credits

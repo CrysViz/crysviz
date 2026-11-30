@@ -22,6 +22,7 @@
  */
 
 import { general, fileBrowser, structureShip } from '../state/store.js';
+import { filesTableRows } from '../ui/filesTable.js';
 import { webgpuUnsupportedReason } from '../external/mlip_wasm/mlip_runner.js';
 import { measureGpuRoundTrip, measureCanvasReadback, measureDispatchCost } from './gpuRoundTrip.js';
 import { SLOW_MAP_MS } from '../external/mlip_wasm/canvas_readback.js';
@@ -284,7 +285,7 @@ async function waitFor(predicate, timeoutMs, stepMs = 50) {
 }
 
 function tableRows() {
-  return /** @type {HTMLElement[]} */ (Array.from(document.querySelectorAll('#objectTable tbody tr')));
+  return /** @type {HTMLElement[]} */ (filesTableRows());
 }
 
 /** Remove file-list rows added since `keep` rows were there (newest first). */

@@ -71,6 +71,110 @@ async function planLoad(est) {
   return null;
 }
 
+/**
+ * Memory a saved MD or relaxation frame takes: its positions and forces
+ * (2 × 3 doubles per atom, model/TrajectoryFrameStore.js) and about a
+ * kilobyte for the cell, the stress, its plot values and the record. The
+ * velocities are kept on the trajectory's last frame only.
+ */
+export function runFrameBytes(atoms) {
+  return Math.max(0, atoms) * 48 + 1024;
+}
+
+/** Bytes a frame of an MD run takes in a file (io/diskFrameStore.js): positions and forces. */
+function runFrameFileBytes(atoms) {
+  return Math.max(0, atoms) * 48;
+}
+
+/**
+ * The memory an MD run's frames would take against the trajectory memory
+ * limit, without asking (MCP/Python run_md, host/commands.js): whether it
+ * fits, the bytes, the limit, and the smallest save stride that fits (null
+ * when none does).
+ * @param {{ atoms: number, steps: number, saveStride: number, existingFrames?: number }} run
+ * @returns {{ fits: boolean, bytes: number, limitGiB: number, fitStride: number | null }}
+ */
+export function checkRunMemory({ atoms, steps, saveStride, existingFrames = 1 }) {
+  const limitGiB = trajectoryMemoryGiB();
+  const budget = limitGiB * GIB;
+  const perFrame = runFrameBytes(atoms);
+  const bytes = (existingFrames + Math.floor(steps / saveStride) + 1) * perFrame;
+  if (!(steps > 0) || !(atoms > 0) || bytes <= budget) return { fits: true, bytes, limitGiB, fitStride: saveStride };
+  const room = Math.floor(budget / perFrame) - existingFrames - 1;
+  const fitStride = room >= 1 ? Math.max(saveStride + 1, Math.ceil(steps / room)) : null;
+  return { fits: false, bytes, limitGiB, fitStride: fitStride !== null && fitStride <= steps ? fitStride : null };
+}
+
+/**
+ * Before an MD run: the frames it will save, held against the trajectory
+ * memory limit (Settings ▸ Memory), as a file load is. Resolves to how to
+ * run — the save stride (the one asked for when everything fits) and whether
+ * the frames go to a file on disk (io/diskFrameStore.js) instead of memory —
+ * or null when the user cancels.
+ * @param {{ atoms: number, steps: number, saveStride: number, existingFrames?: number,
+ *   onDisk?: boolean, diskFree?: number | null }} run
+ *   existingFrames: frames the trajectory already has (Continue MD grows it);
+ *   onDisk: they are in a file already (the run goes on there);
+ *   diskFree: bytes the browser storage still has for this site (null: none
+ *   to offer, e.g. no file storage here)
+ * @returns {Promise<{ saveStride: number, disk: boolean } | null>}
+ */
+export async function planRunMemory({ atoms, steps, saveStride, existingFrames = 1, onDisk = false, diskFree = null }) {
+  const limitGiB = trajectoryMemoryGiB();
+  const budget = limitGiB * GIB;
+  const perFrame = runFrameBytes(atoms);
+  const framesFor = (stride) => Math.floor(steps / stride) + 1;
+  const bytesFor = (stride) => (existingFrames + framesFor(stride)) * perFrame;
+  const fileBytes = (existingFrames + framesFor(saveStride)) * runFrameFileBytes(atoms);
+  if (onDisk) return { saveStride, disk: true };
+  if (!(steps > 0) || !(atoms > 0) || bytesFor(saveStride) <= budget) return { saveStride, disk: false };
+  const room = Math.floor(budget / perFrame) - existingFrames - 1;
+  const fitStride = room >= 1 ? Math.max(saveStride + 1, Math.ceil(steps / room)) : null;
+  const raiseGiB = Math.min(TRAJECTORY_MEMORY_MAX_GIB,
+    Math.ceil(bytesFor(saveStride) / GIB / TRAJECTORY_MEMORY_STEP_GIB) * TRAJECTORY_MEMORY_STEP_GIB);
+  const frames = (n) => `${n.toLocaleString()} frame${n === 1 ? '' : 's'}`;
+  const choices = [];
+  // Room on disk with a margin: the browser's estimate is approximate.
+  if (Number.isFinite(diskFree) && diskFree > fileBytes * 1.2) {
+    choices.push({
+      value: 'disk', id: 'runMemDisk', label: 'Keep the frames on disk',
+      description: `about ${formatBytes(fileBytes)} in the browser's file storage on this device `
+        + `(${formatBytes(diskFree)} free), read back as you look at them; memory keeps a few kB a frame`,
+    });
+  }
+  if (fitStride !== null && fitStride <= steps) {
+    choices.push({
+      value: 'stride', id: 'runMemStride', label: `Save every ${ordinal(fitStride)} step`,
+      description: `${frames(framesFor(fitStride))}, about ${formatBytes(bytesFor(fitStride))}`,
+    });
+  }
+  if (bytesFor(saveStride) <= TRAJECTORY_MEMORY_MAX_GIB * GIB) {
+    choices.push({
+      value: 'raise', id: 'runMemRaise', label: `Save every ${ordinal(saveStride)} step, and raise the limit to ${raiseGiB} GiB`,
+      description: `about ${formatBytes(bytesFor(saveStride))}`,
+    });
+  }
+  choices.push(
+    { value: 'all', id: 'runMemAll', label: `Save every ${ordinal(saveStride)} step, this time`, description: `about ${formatBytes(bytesFor(saveStride))}; the limit stays ${limitGiB} GiB` },
+    { value: null, id: 'runMemCancel', label: 'Cancel' },
+  );
+  const choice = await choiceDialog(
+    `Saving every ${ordinal(saveStride)} of ${steps.toLocaleString()} steps keeps ${frames(framesFor(saveStride))} of `
+    + `${atoms.toLocaleString()} atoms${existingFrames > 1 ? ` (with the ${frames(existingFrames)} the trajectory has)` : ''}: `
+    + `about ${formatBytes(bytesFor(saveStride))} in memory, above the trajectory memory limit of ${limitGiB} GiB `
+    + '(Settings ▸ Memory). A tab that runs out of memory loses everything in it.',
+    { title: 'MD run above the memory limit', choices, cancelValue: null });
+  if (choice === 'disk') return { saveStride, disk: true };
+  if (choice === 'stride') return { saveStride: /** @type {number} */ (fitStride), disk: false };
+  if (choice === 'raise') {
+    setPanelPref('trajectoryMemoryGiB', raiseGiB);
+    document.dispatchEvent(new CustomEvent('crysviz:trajectory-memory-changed', { detail: { gib: raiseGiB } }));
+    return { saveStride, disk: false };
+  }
+  if (choice === 'all') return { saveStride, disk: false };
+  return null;
+}
+
 /** Register the planner (the full app; embeds load everything). */
 export function installTrajectoryMemoryLimit() {
   setTrajectoryLoadPlanner(planLoad);

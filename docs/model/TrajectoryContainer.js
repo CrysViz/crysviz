@@ -77,7 +77,7 @@ export const MOTION_MAX_STEP = 1.0;
  * (same composition), in Å, measured in `b`'s cell.
  * @param {FramePhysics} a @param {FramePhysics} b
  */
-function maxDisplacement(a, b) {
+export function maxDisplacement(a, b) {
   const [[ax, ay, az], [bx, by, bz], [cx, cy, cz]] = b.lattice;
   const pa = a.positions, pb = b.positions;
   let maxSq = 0;
@@ -217,6 +217,62 @@ export class TrajectoryContainer extends StructureContainer {
   }
 
   /**
+   * A trajectory over a given frame source (io/diskFrameStore.js: frames in
+   * a file), with `structures` appended to it first (a run's seed frame).
+   * @param {string} fileName
+   * @param {any} store
+   * @param {Structure[]} [structures]
+   * @returns {TrajectoryContainer}
+   */
+  static onStore(fileName, store, structures = []) {
+    const container = new TrajectoryContainer({ fileName, store });
+    for (const structure of structures) container.appendFrame(structure);
+    return container;
+  }
+
+  /**
+   * Move every frame into another source (a run continued onto disk:
+   * io/diskFrameStore.js), keeping the per-frame records. The live frame is
+   * left as it is; it shows the same physics from the new source.
+   * @param {any} store an empty frame source
+   */
+  moveFramesTo(store) {
+    for (let i = 0; i < this.frameCount; i++) {
+      const ph = this.store.getFramePhysics(i);
+      if (isPending(ph)) throw new Error('moveFramesTo: frames must be in memory');
+      store.append({ ...ph });
+    }
+    this.store = store;
+    this._motionProfile = null;
+  }
+
+  /**
+   * A trajectory straight from frame physics (a .crysviz session's plain
+   * frames, ui/ShareModule.js): no Structure is built per frame. Frames of
+   * equal composition share one elements array. `velocities`: the MD
+   * velocities of the frames that have them (the last one).
+   * @param {string} fileName
+   * @param {FramePhysics[]} frames
+   * @param {Map<number, number[][]>} [velocities]
+   * @returns {TrajectoryContainer}
+   */
+  static fromPhysics(fileName, frames, velocities = new Map()) {
+    /** @type {Map<string, string[]>} */
+    const interned = new Map();
+    for (const ph of frames) {
+      const key = ph.elements.join('\0');
+      const shared = interned.get(key);
+      if (shared) ph.elements = shared;
+      else interned.set(key, ph.elements);
+    }
+    const container = new TrajectoryContainer({ fileName, store: new TrajectoryFrameStore({ frames }) });
+    for (const [step, v] of velocities) {
+      if (step >= 0 && step < frames.length) container._frameStyles.set(step, { attached: { velocities: v } });
+    }
+    return container;
+  }
+
+  /**
    * Append one frame — the live-run path (MD/relax steps, symmetrised
    * variants): pack the physics, keep only the deviations, drop the
    * Structure. The sparse `structures` array grows so every length-only
@@ -225,6 +281,11 @@ export class TrajectoryContainer extends StructureContainer {
    * @returns {number} the new frame's index
    */
   appendFrame(structure) {
+    // Frames kept in a file whose row was deleted (io/diskFrameStore.js
+    // dispose): nothing more is kept, and reading the last frame back below
+    // would fail.
+    const disk = /** @type {any} */ (this.store);
+    if (disk.closing || disk.closed) return this.frameCount - 1;
     const ph = TrajectoryFrameStore.packStructure(structure);
     const prev = this.frameCount ? this.store.getFramePhysics(this.frameCount - 1) : null;
     if (prev && sameElements(prev.elements, ph.elements)) ph.elements = prev.elements;
@@ -247,6 +308,37 @@ export class TrajectoryContainer extends StructureContainer {
     return this.store.frameCount;
   }
 
+  /** Frame `step`'s MD velocities (the shown Structure's, or its record's), or null. @param {number} step */
+  frameVelocities(step) {
+    if (step === this._liveStep && this._live) return this._live.velocities ?? null;
+    return /** @type {any} */ (this._frameStyles.get(step))?.attached?.velocities ?? null;
+  }
+
+  /** Give frame `step` MD velocities (a kept trajectory read back). @param {number} step @param {number[][]} velocities */
+  setFrameVelocities(step, velocities) {
+    const rec = /** @type {any} */ (this._frameStyles.get(step) ?? {});
+    rec.attached = { ...(rec.attached ?? {}), velocities };
+    this._frameStyles.set(step, rec);
+    if (step === this._liveStep && this._live) this._live.velocities = velocities;
+  }
+
+  /**
+   * Drop frame `step`'s MD velocities from its record. Only a trajectory's
+   * last frame needs them (Continue MD goes on from there), and kept on every
+   * frame they are about half of what an MD frame takes. Also off the shown
+   * Structure when it shows that frame (Continue MD starts from the shown
+   * tip, on a copy), or leaving the frame would park them back.
+   * @param {number} step
+   */
+  dropFrameVelocities(step) {
+    if (step === this._liveStep && this._live) this._live.velocities = null;
+    const rec = /** @type {any} */ (this._frameStyles.get(step));
+    if (!rec?.attached?.velocities) return;
+    delete rec.attached.velocities;
+    if (!Object.keys(rec.attached).length) delete rec.attached;
+    if (!Object.keys(rec).length) this._frameStyles.delete(step);
+  }
+
   /**
    * Is this one system in motion ('trajectory': fixed composition, no atom
    * moves more than MOTION_MAX_STEP between consecutive frames) or a set of
@@ -259,6 +351,13 @@ export class TrajectoryContainer extends StructureContainer {
    */
   motionProfile() {
     const frames = this.frameCount;
+    // A source that knows how its frames move (io/diskFrameStore.js measures
+    // it as frames are appended) answers without reading every frame back.
+    const hint = /** @type {any} */ (this.store).motionHint?.();
+    if (hint) {
+      this._motionProfile = { kind: hint.kind, maxStep: hint.maxStep, frames };
+      return this._motionProfile;
+    }
     const cached = this._motionProfile;
     if (cached?.frames === frames) return cached;
     // Appending frames never turns a dataset back into motion.
@@ -645,6 +744,50 @@ export class TrajectoryContainer extends StructureContainer {
   }
 
   /**
+   * What the user changed on this trajectory, for ui/KeepStructures.js to
+   * tell when it must be stored again — without materialising frames, and
+   * without moving when another frame is shown:
+   *   digest: per frame with changes, their extent (how many atoms, arrows,
+   *     style tables, ...), the shown frame's taken live (its record is only
+   *     written when the frame is left);
+   *   live: the shown frame's changes in full (velocities and other attached
+   *     data left out), to catch an edit that keeps the extent, such as a new
+   *     colour on an atom already coloured; `step` says which frame that is.
+   * @returns {{ digest: string, live: string, step: number }}
+   */
+  editFingerprint() {
+    const extent = (/** @type {any} */ rec) => (rec
+      ? [rec.atoms?.size ?? 0, rec.spins?.size ?? 0, rec.forces?.size ?? 0,
+        Object.keys(rec.dicts ?? {}).join(','), rec.lattice ? 'L' : '', rec.polyhedraSettings ? 'P' : '',
+        rec.attached?.planes?.length ?? 0, rec.attached?.volumetricFields ? 'F' : ''].join(':')
+      : '');
+    /** @type {any} */
+    let live = null;
+    if (this._live && this._liveStep >= 0) {
+      const ph = this.store.getFramePhysics(this._liveStep);
+      if (!isPending(ph)) live = extractFrameStyles(this._live, /** @type {FramePhysics} */ (ph));
+    }
+    /** @type {[number, string][]} */
+    const parts = [];
+    for (const [step, rec] of this._frameStyles) {
+      if (step === this._liveStep) continue;
+      const e = extent(rec);
+      if (e && e !== '0:0:0::::0:') parts.push([step, e]);
+    }
+    const liveExtent = extent(live);
+    if (liveExtent && liveExtent !== '0:0:0::::0:') parts.push([this._liveStep, liveExtent]);
+    parts.sort((a, b) => a[0] - b[0]);
+    const liveText = live
+      ? JSON.stringify({ ...live, attached: undefined },
+        (_key, value) => (value instanceof Map ? [...value.entries()] : value))
+      : '';
+    // The trajectory-wide styles (category colours, materials, polyhedra
+    // settings) are not per frame: their state, in full, is part of it.
+    const shared = JSON.stringify(this.sharedStyles() ?? null);
+    return { digest: `${parts.map(([step, e]) => `${step}=${e}`).join(';')}|shared=${shared}`, live: liveText, step: this._liveStep };
+  }
+
+  /**
    * Serialisation reads physics straight from the store; a frame's stored
    * position/lattice edits (and the live frame's current state, parked
    * first) take precedence so a user's edits serialise faithfully.
@@ -718,6 +861,7 @@ export class TrajectoryContainer extends StructureContainer {
       energy: Number.isFinite(ph.energy) ? ph.energy : null,
       stress: ph.stress ? ph.stress.map(r => [...r]) : null,
       dataSource: ph.dataSource ?? null,
+      velocities: /** @type {any} */ (rec)?.attached?.velocities ?? null,
     };
   }
 }

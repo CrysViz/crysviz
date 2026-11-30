@@ -30,14 +30,21 @@ qt = ["pywebview[qt]>=6.2,<7"]
 gtk = ["pywebview[gtk]>=6.2,<7"]
 # crysviz-mcp, the local MCP server (src/crysviz/_mcp.py).
 mcp = ["mcp>=2.3,<3"]
+# crysviz.eos, the EOS fits and checks without a viewer (docs/eos/eos_analysis.py).
+eos = ["numpy>=1.24", "scipy>=1.10"]
+# crysviz-mlip-server, ASE calculators for the Atomistic window (src/crysviz/mlip_server/).
+mlip-server = ["ase>=3.23", "numpy>=1.24", "flask>=3", "flask-socketio>=5.3", "simple-websocket>=1.0"]
+# The same with MACE, the default model.
+mace = ["crysviz[mlip-server]", "mace-torch"]
 
 [project.scripts]
 crysviz = "crysviz.cli:main"
 crysviz-mcp = "crysviz._mcp:main"
+crysviz-mlip-server = "crysviz.mlip_server.__main__:main"
 
 [tool.setuptools]
 package-dir = { "" = "src", "crysviz.web" = "docs" }
-packages = ["crysviz", "crysviz.web"]
+packages = ["crysviz", "crysviz.mlip_server", "crysviz.web"]
 include-package-data = false
 
 [tool.setuptools.package-data]

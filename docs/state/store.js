@@ -140,6 +140,10 @@ export const groups = {
   // atoms that move (MD playback), so it is refreshed in place — rewriting
   // instance matrices and `count` — instead of being rebuilt with the group.
   asuHaloMesh: null,
+  // Symmetry elements of the detected space group in the cell - planes, axes,
+  // inversion points (render/SymmetryElementsModule.js). One child group per
+  // element, so a highlight can restyle one without a rebuild.
+  symmetryElementsGroup: null,
 };
 
 
@@ -228,6 +232,12 @@ export const general = {
   // Wedge face opacity (Symmetry panel slider). The outline stays opaque —
   // dropping this to 0 leaves a readable wireframe rather than nothing.
   asuOpacity:0.22,
+  // Symmetry-element plane fill opacity (Symmetry panel slider); outlines,
+  // axes and points stay opaque.
+  symmetryPlaneOpacity:0.16,
+  // Symmetry-element colours by family, mirrored from the --symel-* tokens
+  // by ui/ThemeManager.js like asuColor ({mirror, glide, axis, inversion}).
+  symmetryElementColors:null,
   defaultBackgroundColor:null,
   useDefaultColors:true,
   // "Element Materials Map" (Visual → Colors): per-species tracer-material

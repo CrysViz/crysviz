@@ -162,8 +162,6 @@
   /* Wyckoff-locked active tab fill. The gradient carries --info-tint (dark
      navy here) as bold text, so it must stay PALE — the old #a99bcc/#8e7fb0
      mid-lavenders measured ~2.6:1 under it. */
-  --locked-grad-1: #ccc4ec;
-  --locked-grad-2: #b3aade;
   /* Wyckoff/symmetry rings and borders (badge border, locked ring, sym-link
      underline, forced-notice). The base sky-blue (91 168 255) is tuned for
      the default dark panels and glares on cream; both tiers follow this

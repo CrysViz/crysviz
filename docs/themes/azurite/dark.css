@@ -89,8 +89,6 @@
   --locked-badge-bg: rgba(122, 138, 224, 0.35);
   /* Wyckoff-locked active tab fill — carries the base near-white --info-tint
      as bold text; the lighter #7a8ae0 stop dropped it below 3:1. */
-  --locked-grad-1: #3f4cae;
-  --locked-grad-2: #5a69c8;
   /* Wyckoff/symmetry rings and borders follow the palette's azure instead of
      the base sky-blue — see the note in fluorite/light.css. */
   --blue-accent-rgb: 124 163 232;

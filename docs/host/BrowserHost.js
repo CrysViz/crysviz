@@ -533,7 +533,10 @@ export async function bootstrapAuthoritative(deps) {
         });
         if (!result.ok) throw Object.assign(new Error(result.error.message), result.error);
       }
-      if (inputs.length === 0) {
+      // The structures kept in this browser (opt-in) come back after the
+      // host's files, behind them: the last file stays the one shown.
+      const kept = (await initialized?.restoreKept?.({ behind: inputs.length > 0 })) || 0;
+      if (inputs.length === 0 && !kept) {
         const loadDefault = initialized?.loadDefault || deps.loadDefault;
         if (typeof loadDefault !== 'function') {
           throw commandError('DEFAULT_LOAD_UNAVAILABLE', 'The built-in default structure loader is unavailable');
@@ -559,6 +562,10 @@ export async function bootstrapAuthoritative(deps) {
   const loadShared = initialized?.loadShared || deps.loadShared;
   const loadHash = initialized?.loadHash || deps.loadHash;
   const loadDefault = initialized?.loadDefault || deps.loadDefault;
+  // The structures kept in this browser (opt-in) come back after a share link
+  // or a file to open, behind it: what the link opened is drawn first and
+  // stays the one shown. Without one, they replace the example structure.
+  const restoreKept = (behind) => initialized?.restoreKept?.({ behind }) ?? Promise.resolve(0);
 
   // Share links: #z= / #q= in the fragment, or one of the pre-#144 query forms
   // (?z= deflated, ?state= plain, ?e= encrypted). ShareModule owns them all and
@@ -568,15 +575,23 @@ export async function bootstrapAuthoritative(deps) {
   if (SHARE_FRAGMENT.test(window.location.hash)
     || query.has('state') || query.has('z') || query.has('e')) {
     const result = await loadShared();
+    await restoreKept(!!result);
     if (!result) throw commandError('SHARED_STATE_FAILED', 'Shared state was present but could not be loaded');
     return { source: 'shared' };
   }
   if (LOAD_HASH_RE.test(window.location.hash)) {
     const result = await loadHash();
-    if (result === 'cancelled') throw commandError('LOAD_CANCELLED', 'Load cancelled by the user');
-    if (!result) throw commandError('HASH_LOAD_FAILED', 'The load hash was present but could not be loaded');
-    return { source: 'hash' };
+    // 'fell-back' (io/FileURLLoader.js LOAD_FELL_BACK): an #example= link
+    // that could not be opened. Its error is on screen; the start-up goes on
+    // below as without a hash, so the viewer still works.
+    if (result !== 'fell-back') {
+      await restoreKept(result === true);
+      if (result === 'cancelled') throw commandError('LOAD_CANCELLED', 'Load cancelled by the user');
+      if (!result) throw commandError('HASH_LOAD_FAILED', 'The load hash was present but could not be loaded');
+      return { source: 'hash' };
+    }
   }
+  if (await restoreKept(false)) return { source: 'kept' };
   await loadDefault();
   return { source: 'default' };
 }

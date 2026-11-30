@@ -706,6 +706,18 @@ input.atomistic-input-sm:is([type="text"], [type="url"])::placeholder {
   cursor: pointer;
 }
 
+/* The link to examples/mlip_servers beside the ASE server controls (tokens as .sym-link). */
+.atomistic-ase-examples {
+  color: var(--accent-fg, var(--info-bright));
+  font-size: var(--fs-base);
+  text-decoration: none;
+  border-bottom: 1px dotted rgb(var(--blue-accent-rgb) / 0.5);
+}
+
+.atomistic-ase-examples:hover {
+  border-bottom-style: solid;
+}
+
 .atomistic-inline-toggle {
   display: flex;
   align-items: center;

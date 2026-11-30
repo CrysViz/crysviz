@@ -66,7 +66,13 @@ export function autoArrowRange(values, isLog) {
  */
 export function ensureArrowRanges(structure) {
   const container = structure ? (getContainerForStructure(structure) ?? structure) : null;
-  if (!container) return false;
+  if (!container) {
+    // No structure (the Files list emptied): the ranges belong to none, and
+    // the deleted one is not held.
+    owner.force = null;
+    owner.spin = null;
+    return false;
+  }
   let changed = false;
   for (const kind of /** @type {Array<'force'|'spin'>} */ (['force', 'spin'])) {
     if (owner[kind] === container) continue;

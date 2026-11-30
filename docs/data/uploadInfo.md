@@ -1,7 +1,7 @@
 # Opening files
 
 
-The most important information is that CrysViz is mainly a static html page using the resources from your computer. Nothing leaves your computer unless you connect a compute server yourself (ASE in the Atomistic window). This means that the structures you open are stored in the temporary browser storage on **your computer**. Reloading the website will remove the data. Clearing browser history will make sure no data is left.
+The most important information is that CrysViz is mainly a static html page using the resources from your computer. Nothing leaves your computer unless you connect a compute server yourself (ASE in the Atomistic window). This means that the structures you open are stored in the temporary browser storage on **your computer**. Reloading the website will remove the data. Clearing browser history will make sure no data is left. With `?experimental` on the address, **Settings ▸ Storage ▸ Keep structures after reload** (off until you turn it on) keeps them in the browser's private file storage on this device instead.
 
 Currently it is possible to view the following file types: 
 
@@ -45,6 +45,18 @@ Currently it is possible to view the following file types:
     - `geometry.in`: structure and magnetism (`initial_moment`, collinear or non-collinear). A non-periodic geometry loads as a molecule in a centered box.
     - `aims.out` output: the full relaxation/MD trajectory with per-frame energy and forces, plus per-atom spin moments when the Mulliken analysis is present.
 
+## Examples
+
+**Browse examples →**, under the file buttons, opens a gallery of ready-made CrysViz sessions:
+structure, colours, camera and data such as trajectories or fields. Choosing one opens it as a
+new, selected row, exactly as its `.crysviz` file would from **Open**: the structures already
+loaded stay, its display settings and camera replace the current ones. An example you have not
+changed does not count for the reload warning. Searching for *examples* (Ctrl+F) opens the
+gallery too.
+
+To open one at start-up, add `#example=<id>` to the address, e.g.
+`https://crysviz.org/#example=ybco-polyhedra` (the ids are in `examples/catalog.json`).
+
 ## Selection menu (≡)
 
 The ≡ button at the top left of the structure list acts on the rows whose boxes are ticked:
@@ -82,6 +94,15 @@ positions (space group and one row per crystallographic orbit, from the active W
 symmetry analysis at a tight tolerance (1e-5 Å); the space group links to its symdata page, and the copied text also carries each orbit's
 site symmetry). Select any text to copy it, or use a block's ⧉ to copy that block. The ✎ opens
 the same Modify Structure panel as the pen in the Structure window.
+
+A trajectory made by an MD run or a relaxation in the Atomistic window has a second tab, **Run**:
+what each run that made it was run with and how it ended. For MD: the steps, ensemble (NVT, or NPT
+with the cell's volume free), potential (the calculator), time step, temperature or annealing
+schedule, the thermostat and its coupling time, and for NPT the target pressure and the barostat
+with its coupling time. For a relaxation: the steps, whether it converged, the potential and the
+tolerances and target pressure. Both list the atom count, the Wyckoff lock and the CrysViz version.
+A trajectory grown with Continue MD lists each run; ⧉ copies one. `.crysviz` sessions keep these
+settings.
 
 For a CIF loaded with its **errors** (standard uncertainties), the lattice vectors' components,
 the cell parameters and the volume are written with them, `a = 5.4307(2) Å` (a component's error

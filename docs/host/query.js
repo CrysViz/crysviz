@@ -538,7 +538,7 @@ export function frameIndices(count, frames) {
  */
 export async function exportStructure(args) {
   const format = args?.format;
-  if (!['cif', 'poscar', 'extxyz'].includes(format)) throw commandError('INVALID_ARGS', 'export_structure.format must be cif, poscar or extxyz');
+  if (!['cif', 'poscar', 'extxyz', 'crysviz'].includes(format)) throw commandError('INVALID_ARGS', 'export_structure.format must be cif, poscar, extxyz or crysviz');
   const active = getActiveStructure();
   let container = active ? getContainerForStructure(active) : null;
   if (args.structure !== undefined) {
@@ -550,6 +550,26 @@ export async function exportStructure(args) {
   const shownFrame = container && active ? container.structures.indexOf(active) : -1;
   const save = await import('../ui/SavePanel.js');
   const base = { format, structure: container ? getContainerId(container) : null, name: container ? String(container.fileName) : null };
+  if (format === 'crysviz') {
+    // A .crysviz session, as Download ▸ CrysViz writes it: every frame of the
+    // row on show with its look, and an EOS trajectory's fit (`eos`).
+    if (args.frames !== undefined || args.frame !== undefined) {
+      throw commandError('INVALID_ARGS', 'export_structure crysviz writes every frame of the row; frames and frame are for the other formats');
+    }
+    const activeContainer = active ? getContainerForStructure(active) : null;
+    if (!active || (args.structure !== undefined && container !== activeContainer)) {
+      throw commandError('INVALID_ARGS', 'export_structure crysviz saves the row on show, as the Download menu does; select_structure it first');
+    }
+    // Async: a trajectory may read its frames back from disk (io/diskFrameStore.js).
+    const { captureStateAsync } = await import('../ui/ShareModule.js');
+    const state = await captureStateAsync({ includeFrames: true, includeFields: true });
+    if (!state) throw commandError('NO_ACTIVE_STRUCTURE', 'No active structure');
+    return {
+      ...base, text: JSON.stringify({ format: 'crysviz', ...state }, null, 2),
+      frames: state.frames?.length ?? 1, atomCount: active.atoms.length, sameOrder: true,
+      ...(state.eos ? { eos: { form: state.eos.formLabel, points: state.eos.points.volumes.length, reference: !!state.eos.reference } } : {}),
+    };
+  }
   if (format === 'extxyz') {
     if (args.frames !== undefined && args.frame !== undefined) throw commandError('INVALID_ARGS', 'export_structure takes frames or frame, not both');
     const indices = frameIndices(count, args.frame !== undefined ? [args.frame] : args.frames);

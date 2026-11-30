@@ -259,11 +259,16 @@ class Viewer:
 
     Constructing this object is side-effect-free. :meth:`start` creates the
     private child process; all browser mutations are then serialized there.
+
+    ``calculator`` (an ASE calculator, a spec such as ``"mace"``, or what
+    :class:`crysviz.mlip_server.Server` takes) is served to the window while it is open
+    and chosen as its ASE potential, so ``run_relax(potential="ase")`` and the other runs
+    compute with it. Needs ``crysviz[mlip-server]``.
     """
 
     def __init__(self, sources: Sequence[object] = (), *, startup_timeout: float = DEFAULT_STARTUP_TIMEOUT,
                  command_timeout: float = DEFAULT_COMMAND_TIMEOUT, gui: str | None = None, debug: bool = False,
-                 download_dir: str | os.PathLike[str] | None = None):
+                 download_dir: str | os.PathLike[str] | None = None, calculator: object = None):
         if startup_timeout <= 0 or command_timeout <= 0:
             raise ValueError("timeouts must be positive")
         if gui not in {None, "gtk", "qt", "cef"}:
@@ -297,6 +302,8 @@ class Viewer:
         # order; without it the window downloads them itself (its own Save dialog).
         self._download_dir = None if download_dir is None else Path(download_dir).expanduser()
         self._saved_files: list[str] = []
+        self._calculator = calculator
+        self._mlip_server: Any | None = None
 
     def __enter__(self) -> "Viewer":
         return self.start()
@@ -378,12 +385,19 @@ class Viewer:
             self._wait_for_startup()
             return self
         try:
+            if self._calculator is not None:
+                # Started first, so a calculator that cannot load fails before a window opens.
+                from .mlip_server import Server
+
+                self._mlip_server = Server(self._calculator, port=0).start()
             self._launch()
             with self._lock:
                 self._ensure_event_worker_locked()
             self._reader = threading.Thread(target=self._reader_loop, name="crysviz-ipc", daemon=True)
             self._reader.start()
             self._wait_for_startup()
+            if self._mlip_server is not None:
+                self._command("connect_ase", {"url": self._mlip_server.url})
             return self
         except BaseException as error:
             if isinstance(error, ViewerError):
@@ -1037,15 +1051,17 @@ class Viewer:
     def export_structure(self, path: str | os.PathLike[str], *, format: str, frames: str | Sequence[int] | None = None,
                          structure: str | None = None, frame: int | None = None) -> dict[str, Any]:
         """Write a structure file at ``path``: ``"cif"`` or ``"poscar"`` (one frame, as the Save
-        window does) or ``"extxyz"`` (``frames``: ``"all"``, the default, or frame indices).
-        ``structure`` and ``frame`` pick a row and frame other than the one on show.
+        window does), ``"extxyz"`` (``frames``: ``"all"``, the default, or frame indices) or
+        ``"crysviz"`` (a CrysViz session of the row on show, every frame, with the EOS fit of a
+        ``build_eos_trajectory`` row; reopen it with ``load``).
+        ``structure`` and ``frame`` pick a row and frame other than the one on show (not for crysviz).
 
         Returns the browser's result: ``atomCount`` (atoms in the file), ``frames``,
         ``sameOrder`` and, when a POSCAR reorders atoms, ``order`` (file atom ``k`` is CrysViz
         atom ``order[k]``), plus ``warning`` when POSCAR drops partial occupancy.
         """
-        if format not in {"cif", "poscar", "extxyz"}:
-            raise ValueError("format must be cif, poscar or extxyz")
+        if format not in {"cif", "poscar", "extxyz", "crysviz"}:
+            raise ValueError("format must be cif, poscar, extxyz or crysviz")
         args: dict[str, object] = {"format": format}
         if frames is not None:
             if frames != "all" and (isinstance(frames, (str, bytes)) or not isinstance(frames, Sequence)):
@@ -1102,6 +1118,7 @@ class Viewer:
             pending, self._pending = tuple(self._pending.values()), {}
             connection, self._connection = self._connection, None
             process, self._process = self._process, None
+            mlip_server, self._mlip_server = self._mlip_server, None
         for waiter in pending:
             waiter.put(error)
         if emit_closed:
@@ -1116,6 +1133,8 @@ class Viewer:
                 pass
         if process is not None:
             _terminate_process(process)
+        if mlip_server is not None:
+            mlip_server.close()
 
 
 def show(sources: Sequence[object] | object = (), **kwargs: object) -> Viewer:

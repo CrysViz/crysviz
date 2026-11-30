@@ -7,9 +7,12 @@ import { registerPanel, resetAllPanels, refreshPanelAvailability, revealPanel, g
 import { handleStructurePanelToggle, setStructurePanelOpen } from '../StructureInfoPanel/General.js';
 import { general, fileBrowser, structureShip } from '../../state/store.js';
 import { clearLocalData } from '../../state/structurePrefs.js';
+import { buildKeepStructuresSettings } from '../KeepStructures.js';
+import { isExperimentalMode } from '../../debug/experimentalMode.js';
 import { initFileListResize } from '../FileBrowswerPanel.js';
 import { updateForces, removeForces, updateSpins, removeSpins, updateField, toggleFieldVisibility, setPolyEdgeWidth, requestRender, setAxisStepButtonsMode } from '../../render/index.js';
 import { addCameraPanel } from '../CameraPanel.js';
+import { initAxisStepAngle, axisStepMenuItem } from '../AxisStepAngle.js';
 import { addColorPanel } from '../ColorPanel.js';
 import { collapseAllAtomExpansions } from '../WindowAndSceneControls.js';
 import { updateForceSpinWarning } from '../ForceSpinWarningBanner.js';
@@ -17,7 +20,7 @@ import { addTrajectoryPlayer, removeTrajectoryPlayer, isLivePlotActive } from '.
 import { addComparisonOverlayPanel, removeComparisonOverlayPanel } from '../ComparisonOverlayPanel.js';
 import { addForcePanel, removeForcePanel } from '../ForcePanel.js';
 import { addSpinPanel, removeSpinPanel } from '../SpinPanel.js';
-import { addFieldPanel, fieldBrowser } from '../FieldPanel.js';
+import { addFieldPanel, removeFieldPanel, fieldBrowser } from '../FieldPanel.js';
 import { addPlanesPanel, removePlanesPanel, setPlanesVisible, planesData } from '../PlanesPanel.js';
 import { addBondPanel, removeBondPanel } from '../BondPanel.js';
 import { createToggleRow } from '../ToggleSwitch.js';
@@ -44,6 +47,7 @@ import { structureHasFractionalOccupancy } from '../DisorderWarningBanner.js';
 import { addFocusRegionsPanel, removeFocusRegionsPanel } from '../FocusRegionsPanel.js';
 import { isDebugMode } from '../../debug/debugMode.js';
 import { registerDebugPanel } from '../DebugPanel.js';
+import { buildShowroomPanel, onShowroomClosed, SHOWROOM_PANEL_ID } from '../ShowroomPanel.js';
 
 import { getFontScale, setFontScale, FONT_SCALE_MIN, FONT_SCALE_MAX } from '../FontScaleModule.js';
 import {
@@ -333,24 +337,28 @@ export function registerDefaultPanels() {
       const el = document.getElementById('cameraTools');
       if (el) body.appendChild(el);
     },
-    // Radio-style choices for the View window's step-rotate arrows.
+    // Radio-style choices for the View window's step-rotate arrows, then the
+    // step angle they turn by (ui/AxisStepAngle.js).
     menuSections: () => {
       const current = getPanelPref('axisStepButtons');
       const mode = current === 'on' || current === 'off' ? current : 'longpress';
       return [{
         title: 'Stepwise buttons',
         items: [
-          { label: 'On', value: 'on' },
-          { label: 'Off', value: 'off' },
-          { label: 'Long press', value: 'longpress' },
-        ].map(({ label, value }) => ({
-          label,
-          checked: mode === value,
-          onSelect: () => {
-            setPanelPref('axisStepButtons', value);
-            setAxisStepButtonsMode(value);
-          },
-        })),
+          ...[
+            { label: 'On', value: 'on' },
+            { label: 'Off', value: 'off' },
+            { label: 'Long press', value: 'longpress' },
+          ].map(({ label, value }) => ({
+            label,
+            checked: mode === value,
+            onSelect: () => {
+              setPanelPref('axisStepButtons', value);
+              setAxisStepButtonsMode(value);
+            },
+          })),
+          axisStepMenuItem(),
+        ],
       }];
     },
     // Base position (dock hidden) clears the dock-unhide menu button
@@ -362,6 +370,8 @@ export function registerDefaultPanels() {
   // setupScene wired the handlers earlier under the default mode; apply the
   // stored preference now that panel preferences have been loaded.
   setAxisStepButtonsMode(getPanelPref('axisStepButtons'));
+  // ...and the stored step angle, with the toolbar field that edits it.
+  initAxisStepAngle();
   // Same for the collapsed-bar handle style (Settings > "Always show small
   // drag handles") — a body class the CSS keys off.
   document.body.classList.toggle('cv-small-drag-handles', !!getPanelPref('smallDragHandles'));
@@ -596,6 +606,10 @@ export function registerDefaultPanels() {
     // Field meshes are managed by the Features "Show Volumetric Field" toggle
     // and the row/step switch logic (FileBrowswerPanel), not by panel teardown.
     buildContent(body) { addFieldPanel(body.id); },
+    // The field list subscribes to its catalog: torn down with the window
+    // (a structure without fields selected, its row deleted), or it kept the
+    // last catalog — and its fields' grids — alive.
+    onDestroyContent() { removeFieldPanel(); },
     defaults: { dock: 'left', order: 50, collapsed: true },
   });
 
@@ -658,7 +672,10 @@ export function registerDefaultPanels() {
     id: 'symmetry',
     title: 'Symmetry',
     store: { category: 'Structure', blurb: 'Space-group detection and symmetrisation, running in your browser (Moyo).' },
-    keywords: ['space group', 'spglib', 'moyo', 'primitive', 'conventional', 'symmetrize', 'symmetrise', 'wyckoff'],
+    keywords: ['space group', 'spglib', 'moyo', 'primitive', 'conventional', 'symmetrize', 'symmetrise', 'wyckoff',
+      'symmetry elements', 'mirror plane', 'glide plane', 'rotation axis', 'screw axis', 'inversion centre',
+      'graphical symbols of symmetry elements', 'symmetry symbols', 'full symbol', 'symmetry direction',
+      'space-group diagram', 'view down an axis'],
     lifecycle: 'rebuild',
     hiddenUntilStructure: true,
     infoMd: './data/symmetryInfo.md',
@@ -822,8 +839,8 @@ export function registerDefaultPanels() {
   registerPanel({
     id: 'eos',
     title: 'EOS Fitting',
-    store: { category: 'Analysis', blurb: 'Fit an equation of state to energy–volume data.' },
-    keywords: ['equation of state', 'birch', 'murnaghan', 'vinet', 'bulk modulus', 'volume', 'pressure', 'fit'],
+    store: { category: 'Analysis', blurb: 'Fit an equation of state to loaded relaxations, a trajectory or energy–volume data.' },
+    keywords: ['equation of state', 'birch', 'murnaghan', 'vinet', 'bulk modulus', 'volume', 'pressure', 'fit', 'relaxations', 'checked structures'],
     lifecycle: 'rebuild',
     hiddenUntilStructure: true,
     infoMd: './data/eosInfo.md',
@@ -920,6 +937,23 @@ export function registerDefaultPanels() {
     defaults: { dock: 'right', closed: true, order: 95 },
   });
 
+  // Showroom: presentation videos (360° turntable, free recording). A small
+  // floating window that starts closed; Download ▸ Video… and the search
+  // open it (ui/ShowroomPanel.js openShowroom).
+  registerPanel({
+    id: SHOWROOM_PANEL_ID,
+    title: 'Showroom',
+    keywords: ['video', 'movie', 'mp4', 'webm', 'rotate', 'turntable', 'spin', 'presentation', 'showroom',
+      'record', 'screen recording', 'animation'],
+    lifecycle: 'persistent',
+    closable: true,
+    closeMode: 'hide',
+    infoMd: './data/showroomInfo.md',
+    buildContent(body) { buildShowroomPanel(body); },
+    onClosed() { onShowroomClosed(); },
+    defaults: { dock: false, closed: true, collapsed: false, barCollapsed: false, anchor: { right: 20, top: 150 } },
+  });
+
   registerPanel({
     id: 'customSettings',
     title: 'Custom User Settings',
@@ -934,7 +968,7 @@ export function registerDefaultPanels() {
   registerPanel({
     id: 'settings',
     title: 'Settings',
-    keywords: ['preferences', 'reset ui', 'font size', 'gpu memory', 'clear data', 'drag'],
+    keywords: ['preferences', 'reset ui', 'font size', 'gpu memory', 'clear data', 'drag', 'keep structures', 'storage', 'reload'],
     lifecycle: 'persistent',
     hiddenUntilStructure: true,
     infoMd: './data/storageInfo.md',
@@ -994,6 +1028,10 @@ export function registerDefaultPanels() {
       const caveatInput = /** @type {HTMLInputElement|null} */ (caveatRow.querySelector('input'));
       if (caveatInput) onPotentialChange(() => { caveatInput.checked = isPotentialCaveatCollapsed(); });
       body.appendChild(warnGroup);
+      // Storage: keep the loaded structures across reloads (opt-in,
+      // ui/KeepStructures.js), with what is kept and how much. Experimental
+      // for now: only with ?experimental on the address.
+      if (isExperimentalMode()) buildKeepStructuresSettings(body);
       // Graphics: GPU memory the PNG export may allocate for its render
       // surface (render/ImageExportModule.js reads it live). WebGL cannot
       // query real GPU memory, so this is the user's promise about their

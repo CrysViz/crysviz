@@ -218,6 +218,23 @@ test('run_eos reports the EOS window fit as named numbers', async () => {
   assert.deepEqual(fit.energyVolume, { E0: -10.8, V0: 40.9, B0GPa: 97.6, B0Prime: 4.2, rms: 0.0001 });
   assert.equal(fit.pressureVolume.failed, 'not-converged');
   assert.equal(eosFitSummary({ evResult: null, pvResult: { params: [1, 2, 3], fitStats: { rms: 0 } } }).energyVolume, null);
+  assert.equal(fit.form, 'Birch–Murnaghan (3rd order)', 'a fit without a form is the default, BM3');
+  assert.equal(fit.eos, 'bm3');
+});
+
+test('run_eos names the equation of state, and BM2\'s held B0\'', async () => {
+  const { eosFitSummary } = await import('../../docs/host/commands.js');
+  const bm2 = eosFitSummary({
+    evResult: { params: [-10.8, 40.9, 97.6, 4], fitStats: { rms: 1e-4 }, form: 'bm2', fixed: [false, false, false, true] },
+    pvResult: { params: [40.8, 98.1, 4], fitStats: { rms: 0.02 }, form: 'bm2', fixed: [false, false, true] },
+  });
+  assert.equal(bm2.form, 'Birch–Murnaghan (2nd order)');
+  assert.equal(bm2.eos, 'bm2');
+  assert.equal(bm2.energyVolume.B0PrimeFixed, true);
+  assert.equal(bm2.pressureVolume.B0PrimeFixed, true);
+  const vinet = eosFitSummary({ evResult: { params: [-10.8, 40.9, 97.6, 4.6], fitStats: { rms: 1e-4 }, form: 'vinet', fixed: [false, false, false, false] }, pvResult: null });
+  assert.equal(vinet.form, 'Vinet');
+  assert.equal(vinet.energyVolume.B0PrimeFixed, undefined);
 });
 
 test('structure revision: atoms, species and the cell; not positions, not colours', async () => {

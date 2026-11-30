@@ -390,6 +390,17 @@
      with. It reads against both the light and dark scenes, which is why no
      palette needs to restate it. */
   --asu-color: #a05cd6;
+  /* Symmetry elements (render/SymmetryElementsModule.js), mirrored into
+     three.js by ThemeManager like --asu-color: one hue per kind, each clear of
+     the wedge's violet, the axis legend's red/green/blue and --tool-active's
+     orange, at a mid lightness that reads on the light and the dark scenes
+     alike. Mirror and glide planes are related hues (both planes) that still
+     tell apart side by side; the dashed outline does the rest. The Symmetry
+     panel's list swatches use the same tokens. */
+  --symel-mirror-color: #1a9aa6;
+  --symel-glide-color: #3a9a55;
+  --symel-axis-color: #d23f7a;
+  --symel-inversion-color: #c2850f;
   /* Background-color picker dot (styles.css .background-dot) border — dark on
      this theme's light-ish scene, for the same contrast reason --lattice-color
      is dark here. Used to be a raw `@media (prefers-color-scheme: dark)` rule
@@ -484,9 +495,6 @@
   --row-selected-bg: rgba(100, 150, 255, 0.12);
   --locked-bg: rgba(25, 55, 110, 0.28);       /* the Wyckoff "locked" surface */
   --locked-badge-bg: rgba(32, 77, 160, 0.35);
-  --locked-grad-1: #1c5fb8;
-  --locked-grad-2: #2493ff;
-  --locked-btn-fg: #f5fbff;  /* text on that gradient: the Symmetry window's Wyckoff button */
 
   /* ---- The About modal ----------------------------------------------------
      A surface of its own (green-tinted, unlike every other panel), so it needs
@@ -539,8 +547,8 @@
      --------------------------------------------------------------------------
      These used to be literals in docs/styles/, each with a css_guard allowlist
      row saying it must not follow the theme. A fixed colour does not need a
-     literal for that: it needs a token no palette overrides, the way
-     --locked-grad-1/2 already work. Do NOT override these in a palette; if
+     literal for that: it needs a token no palette overrides. Do NOT
+     override these in a palette; if
      one of them should follow the theme, give it a themed role instead.
      ========================================================================== */
   --md-stream-ok-rgb: 76 175 80;      /* MD-stream "connected" dot + glow */

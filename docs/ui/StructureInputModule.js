@@ -134,6 +134,7 @@ export function setupStructureInput({ onLoadStructure, setStatus }) {
   const pasteTextButton = document.getElementById('pasteTextButton');
   const downloadButton = document.getElementById('downloadButton');
   const downloadMenu = document.getElementById('downloadMenu');
+  const examplesButton = document.getElementById('examplesButton');
 
   if (typeof onLoadStructure !== 'function') {
     throw new Error('setupStructureInput requires an onLoadStructure callback');
@@ -372,6 +373,17 @@ export function setupStructureInput({ onLoadStructure, setStatus }) {
     // A fixed-position menu can't track the button — close it if the layout moves.
     window.addEventListener('resize', closeDownloadMenu);
   }
+
+  // ---- Browse examples →: the gallery of curated sessions
+  //      (ui/ExamplesCatalog.js), fetched on first use — most sessions never
+  //      open it. Focus goes back to the link when it closes (named here: a
+  //      click does not focus a button in every browser). ----
+
+  examplesButton?.addEventListener('click', () => {
+    import('./ExamplesCatalog.js')
+      .then((m) => m.openExamplesCatalog({ returnFocus: examplesButton }))
+      .catch((error) => console.error('Could not open the examples:', error));
+  });
 
   // ---- Drag & drop: the Files window and the 3D view are drop targets ----
 

@@ -225,10 +225,19 @@ export const CONCEPTS = [
     'paste structure', 'paste poscar', 'paste cif', 'paste coordinates', 'paste from clipboard', 'type structure',
     'optimade', 'materials project id', 'fetch structure from database',
   ] },
+  { to: { action: 'Examples' }, phrases: [
+    'example structures', 'example files', 'sample files', 'sample structures', 'demo structures', 'example sessions',
+    'try an example', 'example gallery', 'showcase structures', 'what can crysviz do',
+  ] },
   { to: { control: 'downloadButton' }, phrases: ['export structure', 'save structure', 'convert format', 'file conversion', 'write file'] },
   { to: { control: 'saveImageButton' }, phrases: [
     'screenshot', 'snapshot', 'export image', 'save picture', 'save as image', 'render image', 'png', 'svg',
     'vector graphics', 'transparent png', 'figure', 'publication figure', 'journal figure', 'high resolution image', 'high dpi',
+  ] },
+  { to: { panel: 'showroom' }, phrases: [
+    'export video', 'save video', 'record video', 'video export', 'screen recording', 'screen capture video',
+    'rotating structure', 'rotation movie', 'turntable animation', 'spinning crystal', 'presentation video',
+    'powerpoint video', 'keynote video', 'animated rotation',
   ] },
   { to: { control: 'saveButton' }, phrases: ['export poscar', 'save poscar', 'write poscar', 'vasp format', 'vasp input', 'contcar'] },
   { to: { control: 'saveCifButton' }, phrases: ['export cif', 'save cif', 'write cif'] },
@@ -355,6 +364,8 @@ export const CONCEPTS = [
   { to: { control: 'resetUiButton' }, phrases: ['reset layout', 'reset windows', 'default layout', 'windows in a mess'] },
   { to: { control: 'clearLocalDataButton' }, phrases: ['clear cache', 'forget settings', 'reset everything', 'factory reset', 'delete stored data'] },
   { to: { control: 'disableLeaveWarningToggle' }, phrases: ['reload warning', 'leave site warning', 'stop asking before reload'] },
+  // Keep structures (Settings ▸ Storage) is experimental for now (?experimental):
+  // its switch is not built without the flag, so no search target yet.
   { to: { control: 'disableRaytraceWarningToggle' }, phrases: ['ray tracing warning'] },
   { to: { control: 'collapsePotentialCaveatToggle' }, phrases: [
     'hide mlip warning', 'collapse accuracy warning', 'hide accuracy warning', 'machine learned potential warning',

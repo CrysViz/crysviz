@@ -68,6 +68,10 @@ class _FakeViewer:
         if self.fail_next is not None:
             error, self.fail_next = self.fail_next, None
             raise error
+        if format == "crysviz":
+            Path(path).write_text('{"format": "crysviz", "version": "2.16", "frames": [], "eos": {"version": 1}}')
+            return {"format": format, "structure": "s2", "name": "eos_bm3_x", "frames": 5, "atomCount": 2, "sameOrder": True,
+                    "eos": {"form": "Birch–Murnaghan (3rd order)", "points": 5, "reference": False}, "attachment": "text"}
         if format == "extxyz":
             Path(path).write_text("1\nLattice=\"1 0 0 0 1 0 0 0 1\" Properties=species:S:1:pos:R:3\nH 0 0 0\n")
             return {"format": format, "structure": "s1", "name": "md", "frames": 1, "atomCount": 1, "sameOrder": True,
@@ -172,6 +176,24 @@ class ToolLayerTests(unittest.TestCase):
         self.assertEqual(_FakeViewer.instances[0].calls[-1][1], {"format": "extxyz", "frames": "all", "structure": "s1", "frame": None})
         with self.assertRaises(ToolError):
             self.tools.call("export_structure", {"format": "extxyz", "filename": "../x"})
+
+    def test_export_structure_crysviz_saves_a_session_with_its_eos(self):
+        out = json.loads(self.tools.call("export_structure", {"format": "crysviz", "filename": "eos-run"})[0]["text"])
+        target = self.export / "eos-run.crysviz"
+        self.assertEqual(Path(out["path"]), target.resolve())
+        self.assertEqual(json.loads(target.read_text())["format"], "crysviz")
+        self.assertEqual((out["frames"], out["eos"]["points"]), (5, 5))
+        self.assertNotIn("attachment", out)
+        self.assertEqual(_FakeViewer.instances[0].calls[-1][1], {"format": "crysviz", "frames": None, "structure": None, "frame": None})
+        default = json.loads(self.tools.call("export_structure", {"format": "crysviz"})[0]["text"])
+        self.assertTrue(default["path"].endswith("structure.crysviz"))
+
+    def test_build_eos_trajectory_is_a_write_tool_taking_a_name(self):
+        tool = self.tools.tools["build_eos_trajectory"]
+        self.assertEqual(tool["tier"], "write")
+        self.assertEqual(tool["schema"]["properties"]["name"]["type"], "string")
+        self.assertIn("export_structure format crysviz", tool["description"])
+        self.assertIn("crysviz", self.tools.tools["export_structure"]["schema"]["properties"]["format"]["enum"])
 
     def test_export_structure_writes_into_export_folder_with_order_file(self):
         out = json.loads(self.tools.call("export_structure", {"format": "poscar", "filename": "graphite"})[0]["text"])

@@ -10,7 +10,7 @@ import {
   getContainerId,
   getContainers,
 } from '../state/structures.js';
-import { app, general } from '../state/store.js';
+import { app, general, structureShip, fileBrowser } from '../state/store.js';
 import { atomIds, structureRevision } from '../model/structureRevision.js';
 import { assertNoJob, cancelJob, jobView, listJobs, startJob, waitJob } from './jobs.js';
 import { cartToFractional, fracToCartPoint } from '../math/index.js';
@@ -18,6 +18,8 @@ import { findVoidCentres } from '../render/voidSearch.js';
 import { clickControl, getControl, listWindows, readWindow, searchControls, setControl } from './controls.js';
 import { apply, exportStructure, find, getBonding, resolveTargets, savedUserSelections, selectionOrigin, userPick, userSelection } from './query.js';
 import * as tools from './structureTools.js';
+import { EOS_FORMS, DEFAULT_EOS_FORM, eosForm } from '../eos/eosMath.js';
+import { eosRecordToFit } from '../eos/eosRecord.js';
 
 export const PIPELINE_IDS = new Set(['depthpeel', 'wboit', 'forward', 'raytrace', 'pathtrace', 'split-atoms', 'sorted-atoms']);
 
@@ -291,8 +293,8 @@ export const ERROR_KINDS = Object.freeze({
   NOTHING_TO_ORDER: 'outcome', CONTROL_DISABLED: 'outcome', CONTROL_UNAVAILABLE: 'outcome',
   NO_ACTIVE_STRUCTURE: 'outcome', NO_LATTICE: 'outcome', DISORDERED: 'outcome', NO_PHONONS: 'outcome',
   NO_EIGENVECTORS: 'outcome', NO_FIELD: 'outcome', TOO_LARGE: 'outcome', LOAD_CANCELLED: 'outcome',
-  NO_MODE: 'outcome', PNG_CAPTURE_IN_PROGRESS: 'outcome', POTENTIAL_TOO_MANY_ATOMS: 'outcome', POTENTIAL_UNAVAILABLE: 'outcome',
-  SYMMETRY_UNAVAILABLE: 'outcome', NOTHING_TO_REVERT: 'outcome',
+  NO_MODE: 'outcome', PNG_CAPTURE_IN_PROGRESS: 'outcome', VIDEO_RECORDING_IN_PROGRESS: 'outcome', POTENTIAL_TOO_MANY_ATOMS: 'outcome', POTENTIAL_UNAVAILABLE: 'outcome',
+  SYMMETRY_UNAVAILABLE: 'outcome', NOTHING_TO_REVERT: 'outcome', NO_EOS_FIT: 'outcome', MEMORY_LIMIT: 'outcome',
   // errors: a wrong call
   INVALID_ARGS: 'error', INVALID_ELEMENT: 'error', INVALID_REQUEST: 'error', UNKNOWN_COMMAND: 'error',
   NOT_A_CONTROL: 'error', NOT_SETTABLE: 'error', CONTROL_NOT_FOUND: 'error', SELECTION_NOT_FOUND: 'error',
@@ -697,6 +699,8 @@ export function relaxJobResult(params, potential, result) {
     steps: result.steps,
     converged: result.converged,
     stopped: result.stopped,
+    // Its row was deleted while it ran (which stops it): the trajectory is gone.
+    ...(result.removed ? { trajectoryDeleted: true } : {}),
     fmax: round(result.maxForce),
     energy: round(result.energyEv),
     energyPerAtom: round(result.energyPerAtomEv),
@@ -711,6 +715,7 @@ export function mdJobResult(potential, result) {
     trajectory: trajectoryOf(result.container, result.frames),
     finalStep: result.finalStep,
     stopped: result.stopped,
+    ...(result.removed ? { trajectoryDeleted: true } : {}),
   };
 }
 
@@ -756,7 +761,7 @@ function potentialRequest(input, name) {
 function assertPotentialAvailable(atomistic, potential) {
   if (potential === 'ase' && !atomistic.aseConnected()) {
     throw commandError('POTENTIAL_UNAVAILABLE',
-      'The ASE server is not connected: start python backend/server.py and press Connect in the Atomistic window');
+      'The ASE server is not connected: start crysviz-mlip-server, then connect_ase (or Connect in the Atomistic window)');
   }
 }
 
@@ -821,11 +826,15 @@ export function eosReliability(scan, ev) {
 export function eosFitSummary({ evResult, pvResult }) {
   const named = (r, keys) => (r ? {
     ...Object.fromEntries(keys.map((k, i) => [k, round(r.params[i])])),
+    // B0' held by the form (2nd-order Birch–Murnaghan: 4), not fitted.
+    ...(r.fixed?.at(-1) ? { B0PrimeFixed: true } : {}),
     ...(r.failed ? { failed: r.failed } : {}),
     rms: r.fitStats ? round(r.fitStats.rms) : null,
   } : null);
+  const formId = evResult?.form ?? pvResult?.form ?? DEFAULT_EOS_FORM;
   return {
-    form: 'Birch–Murnaghan (3rd order)',
+    form: eosForm(formId).label,
+    eos: EOS_FORMS[formId] ? formId : DEFAULT_EOS_FORM,
     energyVolume: named(evResult, ['E0', 'V0', 'B0GPa', 'B0Prime']),
     pressureVolume: named(pvResult, ['V0', 'B0GPa', 'B0Prime']),
   };
@@ -1144,6 +1153,25 @@ export const COMMAND_HANDLERS = Object.freeze({
     return tools.buildPhononFrames(args);
   },
 
+  async build_eos_trajectory(args) {
+    requireOptionalArgs(args, 'build_eos_trajectory');
+    const name = args?.name;
+    if (name !== undefined && !(typeof name === 'string' && name.trim() && name.length <= 120)) {
+      throw commandError('INVALID_ARGS', 'build_eos_trajectory.name must be a non-empty string of up to 120 characters');
+    }
+    assertNoJob();
+    const panel = await import('../ui/EOSPanel.js');
+    const why = panel.eosTrajectoryUnavailable();
+    if (why) throw commandError('NO_EOS_FIT', why);
+    const container = await panel.createEOSTrajectory(name);
+    const n = container.frameCount ?? container.structures.length;
+    const fit = eosRecordToFit(container.eos, n);
+    return {
+      ...rowEnvelope(container),
+      eos: { ...eosFitSummary(fit), points: n, reference: fit.reference ? fit.reference.points.volumes.length : null },
+    };
+  },
+
   // ---- view and display ----------------------------------------------------------------
 
   set_view(args, { deps }) {
@@ -1226,6 +1254,30 @@ export const COMMAND_HANDLERS = Object.freeze({
     const symmetryAsked = symmetryRequest(input, 'run_md');
     const { atomistic, symmetry } = await calculatorPrecheck(potentialRequest(input, 'run_md'), symmetryAsked);
     const structure = getActiveStructure();
+    // The frames it would keep, against Settings ▸ Memory, as the MD window
+    // asks before a run (ui/TrajectoryMemoryLimit.js); here it is refused,
+    // with the save stride that fits. Continue MD grows the trajectory.
+    {
+      const { checkRunMemory } = await import('../ui/TrajectoryMemoryLimit.js');
+      const { isDiskFrameStore } = await import('../io/diskFrameStore.js');
+      const container = structureShip.container[fileBrowser.selectedRowIndex];
+      const tip = container?.structures?.[container.structures.length - 1] === structure && !!structure?.velocities;
+      // Continuing a trajectory whose frames are on disk (?experimental): the
+      // run goes on there, costing memory a few hundred bytes a frame.
+      const onDisk = tip && isDiskFrameStore(container?.store);
+      const existingFrames = tip ? container.frameCount : 1;
+      const memory = checkRunMemory({ atoms: structure?.atoms?.length ?? 0, steps, saveStride, existingFrames });
+      if (!onDisk && !memory.fits) {
+        const gib = (memory.bytes / 2 ** 30).toFixed(1);
+        const already = checkRunMemory({ atoms: structure?.atoms?.length ?? 0, steps: 0, saveStride: 1, existingFrames });
+        const way = memory.fitStride ? `; saveStride ${memory.fitStride} fits`
+          : (!already.fits || already.bytes >= memory.limitGiB * 2 ** 30
+            ? '; the trajectory alone is at the limit: raise it (Settings ▸ Memory) to continue it'
+            : '; fewer steps are needed');
+        throw commandError('MEMORY_LIMIT', `Saving every ${saveStride} of ${steps} steps would keep about ${gib} GiB of frames, `
+          + `above the trajectory memory limit of ${memory.limitGiB} GiB (Settings ▸ Memory)${way}`);
+      }
+    }
     const { recommendedTimestepFs } = await import('../atomistic/MD.js');
     const job = startJob('md', async (job) => {
       job.progress = { text: 'getting the potential ready' };
@@ -1322,6 +1374,9 @@ export const COMMAND_HANDLERS = Object.freeze({
     if (!byVolume && !(isFiniteNumber(pMinGPa) && isFiniteNumber(pMaxGPa) && pMinGPa < pMaxGPa)) {
       throw commandError('INVALID_ARGS', 'run_eos needs pMinGPa < pMaxGPa, or volumeRangePct');
     }
+    if (input.eos !== undefined && !Object.hasOwn(EOS_FORMS, input.eos)) {
+      throw commandError('INVALID_ARGS', `run_eos.eos must be one of ${Object.keys(EOS_FORMS).join(', ')}`);
+    }
     const waitS = waitSeconds(input, 'run_eos');
     const symmetryAsked = symmetryRequest(input, 'run_eos');
     // Every scan point relaxes the atoms through the relaxer, which keeps a locked structure's group.
@@ -1331,6 +1386,7 @@ export const COMMAND_HANDLERS = Object.freeze({
       const { scan, fit, potential } = await computeEOS({
         nPoints, pMinGPa, pMaxGPa, fmaxTol: input.fmax ?? 0.01, maxSteps: input.maxSteps ?? 200,
         ...(byVolume ? { volumeRangePct: input.volumeRangePct } : {}),
+        ...(input.eos !== undefined ? { form: input.eos } : {}),
       }, {
         onProgress: (text) => { job.progress = { text }; },
         shouldStop: () => job.cancelled,
@@ -1397,6 +1453,16 @@ export const COMMAND_HANDLERS = Object.freeze({
 
   cancel_job(args) {
     return cancelJob(requireArgs(args, 'cancel_job').jobId);
+  },
+
+  async connect_ase(args) {
+    requireOptionalArgs(args, 'connect_ase');
+    const atomistic = await import('../ui/BackendPanel/AtomisticPanels.js');
+    try {
+      return await atomistic.connectASE(args?.url);
+    } catch (error) {
+      throw commandError('POTENTIAL_UNAVAILABLE', error.message || String(error));
+    }
   },
 
   // ---- files: load, save_image (Python adds path/text and the managed upload) ---------

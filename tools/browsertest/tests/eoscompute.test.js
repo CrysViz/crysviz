@@ -214,7 +214,7 @@ const H = require('../harness');
   H.check('data markers carry point-index customdata',
     Array.isArray(ui.customdata) && ui.customdata.length === 7 && ui.customdata[3] === 3,
     JSON.stringify(ui.customdata));
-  H.check('the fit actually completed', ui.status === 'Fit complete.' && ui.resultsShown
+  H.check('the fit actually completed', /^Fit complete\./.test(ui.status) && ui.resultsShown
     && ui.evV0Text.length > 0, `status "${ui.status}" V0 "${ui.evV0Text}"`);
   H.check('re-running the scan replaces its file-browser row (exactly one)',
     ui.scanRows.length === 1 && ui.scanRows[0] === 'eos_nep_YBCO', JSON.stringify(ui.names));

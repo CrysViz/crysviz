@@ -12,6 +12,7 @@
 // (render/FastFrameModule.js) — no topology rebuild per frame.
 
 import { Structure, Atom, StructureContainer } from '../model/index.js';
+import { filesTableRows } from '../ui/filesTable.js';
 import { fileBrowser, structureShip, general, measurements } from '../state/store.js';
 import { updateAllMeasurements } from '../render/MeasurementModule.js';
 import { fitCameraToCurrentStructure } from '../ui/WindowAndSceneControls.js';
@@ -378,7 +379,7 @@ function rebuildDisplayed() {
     const container = phononState.container;
     container.structures[0] = structure;
     container.fileName = rowName();
-    const row = document.querySelectorAll('#objectTable tbody tr')[idx];
+    const row = filesTableRows()[idx];
     if (row) updateRow(row, { name: container.fileName, traj: 1, step: 1 });
     selectStructure(idx, 0);
   } else {

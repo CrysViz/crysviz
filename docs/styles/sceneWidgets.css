@@ -1013,22 +1013,31 @@ input[type="checkbox"].cv-tiny-toggle:checked {
   flex-direction: column;
   gap: var(--sp-1);
   margin-top: var(--sp-2);
+  min-width: 0;
 }
 
 .cv-colorpicker-input-row {
   display: flex;
   align-items: center;
   gap: var(--sp-1);
+  min-width: 0;
 }
 
 .cv-colorpicker-input-label {
   font-size: var(--fs-base);
   color: var(--ink-3);
   min-width: 30px;
+  flex: none;
 }
 
+/* The RGB and HEX boxes take what the row leaves beside the label. An input
+   is ~20 characters wide by default and a flex item does not shrink below
+   that, so they ran ~90 px past the picker's right edge. */
 .cv-colorpicker-input-field {
-  flex: 1;
+  flex: 1 1 0;
+  width: 0;
+  min-width: 0;
+  box-sizing: border-box;
   padding: 2px var(--sp-1);
   font-size: var(--fs-base);
 }

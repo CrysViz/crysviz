@@ -758,8 +758,7 @@ with it — a toggle's palette is now exactly `--switch-off` /
 | `--row-selected-bg` | `rgba(100, 150, 255, 0.12)` | selected table-row wash | `controlPanel.css` `.planes-row-selected` |
 | `--locked-bg` | `rgba(25, 55, 110, 0.28)` | the Wyckoff "locked" surface | `structureInfoPanel.css` `.segmented-control.wyckoff-locked` |
 | `--locked-badge-bg` | `rgba(32, 77, 160, 0.35)` | that surface's badge gradient, first stop — the second stop stays `--blue-accent-fill-rgb`, the two stops being from different families | `structureInfoPanel.css` `.si-wyckoff-badge` |
-| `--locked-grad-1` | `#1c5fb8` | locked active-button gradient, dark stop | `structureInfoPanel.css` `.segmented-control.wyckoff-locked button.active` |
-| `--locked-grad-2` | `#2493ff` | same gradient, light stop | `structureInfoPanel.css` `.segmented-control.wyckoff-locked button.active` |
+| ~~`--locked-grad-1/2`~~ | retired | the locked active-button gradient; the locked segment and the Symmetry window's Wyckoff button now wear the theme's accent (`.theme-symmetry` while locked), like every other on-state | — |
 
 ### The About modal
 
@@ -998,7 +997,7 @@ token each, with the old value. Unlike the fixed block above, these sit in
 | `--tile-inverted-bg` / `-fg` | `#ffffff` / `#000000` | an overridden radius tile, inverted (orange is already a category colour there) | `sceneWidgets.css` `.cv-cus-radius-tile.is-overridden` |
 | `--row-highlight-bar` | `#ffb347` | left bar of the selected Structure-window row | `structureInfoPanel.css` `.individual-*-row.is-highlighted` |
 | `--tile-absent` | `#444` | bond-pair picker: an element the structure lacks | `analysisPanels.css` `.pt-tile:disabled` |
-| `--locked-btn-fg` | `#f5fbff` | text on the `--locked-grad` gradient of the Symmetry window's Wyckoff button | `symmetryPanel.css` `.sym-card .calcButton.sym-wyckoff-on` |
+| ~~`--locked-btn-fg`~~ | retired | was the text on the `--locked-grad` gradient; the Wyckoff button now uses `--fg-1` on the theme's accent | — |
 
 Added to the fixed block, because they float over the viewport like the
 remove button: `--measure-preview-bg` (`rgba(255, 255, 255, 0.8)`, the

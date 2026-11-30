@@ -16,6 +16,7 @@ import {
   setArrowRange, setArrowColorScale, arrowMagnitudes, keepModeFrames,
 } from '../phonon/phononSession.js';
 import { createColorSwatch } from './SwatchColorPicker.js';
+import { filesTableBody } from './filesTable.js';
 import { isExperimentalMode } from '../debug/experimentalMode.js';
 import { createColorBar } from './ColorBarWidget.js';
 import { registerColorBarSource } from './ColorBarRegistry.js';
@@ -97,7 +98,7 @@ function modeTag() {
 
 /** Register (or replace, on a re-run) the scan frames as one trajectory row. */
 function registerScanRow(frames, potential, dims) {
-  const tbody = document.querySelector('#objectTable tbody');
+  const tbody = filesTableBody();
   if (!tbody) return null;
   const name = `modemap_${potential}_${phononState.sourceName}_${modeTag()}_${dims.join('x')}`;
   if (scanRow && scanRow.isConnected) {

@@ -363,6 +363,26 @@ body.cv-small-drag-handles .cv-panel.cv-bar-collapsed:not(.cv-compact) > .cv-pan
   cursor: default;
 }
 
+/* A row that is not a button ({ element } items, e.g. the View window's
+   step-angle input): lined up with the items' text, past the checkmark
+   gutter. Its label undoes the global form `label` block. */
+.cv-panel-menu-row {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: var(--sp-1) var(--sp-3) var(--sp-1) 22px;
+  font-size: var(--fs-md);
+  color: var(--panel-fg);
+}
+
+.cv-panel-menu-row label {
+  display: inline;
+  margin: 0;
+  color: inherit;
+  font-size: inherit;
+  font-weight: var(--fw-normal);
+}
+
 /* Thin separator before an untitled section (e.g. the Close item). */
 .cv-panel-menu-sep {
   height: 1px;

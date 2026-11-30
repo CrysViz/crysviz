@@ -56,7 +56,12 @@ const H = require('../harness');
     await new Promise((r) => setTimeout(r, 700));
     /** @type {HTMLElement} */ (
       document.getElementById('blh-card__All_Pairs').querySelector('.blh-collapse-toggle')).click();
-    await new Promise((r) => setTimeout(r, 700));
+    // Its first chart loads Plotly (about a second on a busy machine): wait
+    // for the draw, up to 10 s.
+    for (let i = 0; i < 100; i++) {
+      await new Promise((r) => setTimeout(r, 100));
+      if (document.getElementById('bondLengthHistogramPlot__All_Pairs')?.children.length) break;
+    }
     const host = document.getElementById('bondLengthHistogramPlot__All_Pairs');
     const afterRebuild = {
       bondKeys: Object.keys(bondLengths).length,
