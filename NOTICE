@@ -112,3 +112,42 @@ Third-Party Libraries and Attribution:
      at https://github.com/Vanilagy/mediabunny (npm: mediabunny@1.66.0).
      Packs the Showroom window's H.264 video into an MP4 file, or its VP9/VP8
      video into a WebM file when H.264 encoding is unavailable.
+
+12. mlip.cpp
+   - Repository: https://github.com/peterspackman/mlip.cpp
+   - License: BSD-3-Clause
+   - Copyright: Peter Spackman
+   - See docs/external/mlip_wasm/LICENSE for the full license text.
+   - Compiled, with local patches, into the WASM modules of the in-browser
+     PET-MAD potential (docs/external/mlip_wasm/cpu, cpu-mt and gpu).
+
+13. ggml
+   - Repository: https://github.com/ggml-org/ggml (built from the
+     peterspackman/ggml fork)
+   - License: MIT
+   - Copyright: The ggml authors; tinyBLAS (src/ggml-cpu/llamafile/sgemm.cpp)
+     Mozilla Foundation
+   - See docs/external/mlip_wasm/LICENSE-ggml for the full license text.
+   - Compiled, with local patches, into the same WASM modules.
+
+14. nlohmann/json
+   - Repository: https://github.com/nlohmann/json
+   - License: MIT
+   - Copyright: Niels Lohmann
+   - See docs/external/mlip_wasm/LICENSE-nlohmann-json for the full license text.
+   - Version 3.11.3, compiled into the same WASM modules.
+
+15. Dawn (emdawnwebgpu, WebGPU bindings for Emscripten)
+   - Repository: https://dawn.googlesource.com/dawn
+   - License: BSD-3-Clause (C++ headers); the JavaScript part, from
+     Emscripten, MIT or University of Illinois/NCSA
+   - Copyright: The Dawn & Tint Authors; Emscripten authors
+   - See docs/external/mlip_wasm/LICENSE-emdawnwebgpu for the full license texts.
+   - Part of the GPU build of the PET-MAD module (docs/external/mlip_wasm/gpu).
+
+16. PET-MAD weights (not included)
+   - Repository: https://huggingface.co/peterspackman/mlip-gguf (GGUF
+     conversions of https://huggingface.co/lab-cosmo/upet)
+   - License: BSD-3-Clause
+   - Not shipped with CrysViz: the app downloads them from Hugging Face when
+     PET-MAD is first used, or the user loads a local .gguf file.
