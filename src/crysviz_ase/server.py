@@ -33,6 +33,7 @@ Events (all answered through the Socket.IO acknowledgement):
     getSpacegroup  (httk_symgen, optional)
 """
 import argparse
+import os
 import socket
 import sys
 import threading
@@ -59,11 +60,25 @@ def parse_args(argv=None):
     p.add_argument("--device", default="auto", help="auto (cuda, then mps, then cpu), cpu, cuda, mps")
     p.add_argument("--dtype", default="float32", choices=["float32", "float64"],
                    help="model precision where the model lets you choose; float32 is about twice as fast")
-    p.add_argument("--threads", type=int, default=0, help="PyTorch CPU threads (default: PyTorch's choice)")
+    p.add_argument("--threads", type=int, default=0,
+                   help="CPU threads: PyTorch's, OpenMP's (xTB, NEP) and TensorFlow's (GRACE); default: theirs")
     p.add_argument("--host", default="127.0.0.1",
                    help="interface to listen on; 0.0.0.0 exposes the server (no authentication) to the network")
     p.add_argument("--port", type=int, default=5001)
     return p.parse_args(argv)
+
+
+def apply_threads(n):
+    """--threads: PyTorch's where it is installed; OpenMP (xTB, NEP) and
+    TensorFlow (GRACE) read the variables when they load, after this. It used
+    to import torch unasked, so a server without PyTorch failed on --threads."""
+    for variable in ("OMP_NUM_THREADS", "TF_NUM_INTRAOP_THREADS"):
+        os.environ[variable] = str(n)
+    try:
+        import torch
+    except ImportError:
+        return
+    torch.set_num_threads(n)
 
 
 def torch_threads():
@@ -269,8 +284,7 @@ def main(argv=None):
             print(f"error: {error}", file=sys.stderr)
             return 2
     if args.threads > 0:
-        import torch
-        torch.set_num_threads(args.threads)
+        apply_threads(args.threads)
     pool = ModelPool(specs, crysviz_ase.pick_device(args.device), args.dtype)
     # The default model loads now (so a broken install shows at start); the
     # others on first use unless --preload.

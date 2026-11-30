@@ -157,6 +157,26 @@ class StartupLineTests(unittest.TestCase):
 
 
 @unittest.skipUnless(crysviz_ase._has_module("flask_socketio"), "needs flask-socketio")
+class ThreadsTests(unittest.TestCase):
+    """--threads: also for a server without PyTorch (xTB, NEP, GRACE)."""
+
+    def test_threads_set_the_variables_and_need_no_pytorch(self):
+        import builtins
+        from unittest import mock
+
+        from crysviz_ase import server
+        real_import = builtins.__import__
+
+        def no_torch(name, *args, **kwargs):
+            if name == "torch":
+                raise ImportError("No module named 'torch'")
+            return real_import(name, *args, **kwargs)
+
+        with mock.patch.dict(os.environ), mock.patch("builtins.__import__", no_torch):
+            server.apply_threads(3)
+            self.assertEqual((os.environ["OMP_NUM_THREADS"], os.environ["TF_NUM_INTRAOP_THREADS"]), ("3", "3"))
+
+
 class ProtocolTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

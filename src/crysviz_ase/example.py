@@ -204,16 +204,7 @@ class Example:
         parser.add_argument("--dry-run", nargs="?", const="emt", choices=("emt", "lj"),
                             help="serve ASE's EMT (or lj) in place of the model: tests the server and "
                                  "CrysViz without the model's package or weights")
-        parser.add_argument("--threads", type=int, default=0,
-                            help="CPU threads: PyTorch's, OpenMP's (xTB, NEP) and TensorFlow's (GRACE)")
         args, rest = parser.parse_known_args(argv)
-        if args.threads > 0:
-            # crysviz-ase sets PyTorch's threads (and needs PyTorch for
-            # it); the packages without PyTorch read these when they load.
-            for variable in ("OMP_NUM_THREADS", "TF_NUM_INTRAOP_THREADS"):
-                os.environ[variable] = str(args.threads)
-            if _has_module("torch"):
-                rest += ["--threads", str(args.threads)]
         if args.check:
             ok, report = self.check()
             print(report)
