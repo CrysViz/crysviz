@@ -29,6 +29,11 @@
 // The symbol is the conventional cell's, so its plane letters are matched
 // against each plane's conventional letter (conventionalSymbol): in a Pbnm
 // cell the a of P 2_1/n 2_1/m 2_1/a is the plane its own axes call b ⊥ [100].
+// A part may be drawn along any direction of its position's set (Table
+// 2.1.3.1, equivalentDirections), its letter carried along (equivalentLetter):
+// the frame of a supercell can turn [100] onto [010], where the b of
+// P4/m 2_1/b 2/m is the a-glide ⊥ [010]; a cell with less symmetry than the
+// crystal can hold the part along one of them only.
 //
 // Pure arithmetic: node imports it (tools/unittest/symmetryelements.test.mjs).
 
@@ -201,22 +206,139 @@ export function directionInCell(direction, P) {
   return v;
 }
 
-/**
- * The same symmetry direction as the cell's operations see it, written as the
- * tables write it when the cell allows: a supercell whose frame swaps a and b
- * of a tetragonal cell puts the symbol's [100] on the cell's [010], an
- * equivalent direction - and its own [100] is one too.
- * @param {number[]} direction in the cell
- * @param {number[]} wanted the conventional direction
- * @param {Array<{rotation: number[]}>} operations the cell's, row-major
- */
-function preferredDirection(direction, wanted, operations) {
-  if (direction.every((c, k) => c === wanted[k])) return direction;
-  for (const { rotation: W } of operations) {
-    const v = [0, 1, 2].map((i) => W[3 * i] * direction[0] + W[3 * i + 1] * direction[1] + W[3 * i + 2] * direction[2]);
-    if (v.every((c, k) => c === wanted[k]) || v.every((c, k) => -c === wanted[k])) return [...wanted];
+// --- the equivalent directions of a position ----------------------------------
+
+const IDENTITY = [1, 0, 0, 0, 1, 0, 0, 0, 1];
+
+function mul3(a, b) {
+  return [0, 1, 2].flatMap((i) => [0, 1, 2].map((j) => a[3 * i] * b[j] + a[3 * i + 1] * b[3 + j] + a[3 * i + 2] * b[6 + j]));
+}
+
+function apply3(m, v) {
+  return [0, 1, 2].map((i) => m[3 * i] * v[0] + m[3 * i + 1] * v[1] + m[3 * i + 2] * v[2]);
+}
+
+/** The finite group the row-major integer matrices generate. */
+function generate(generators) {
+  const out = new Map([[IDENTITY.join(), IDENTITY]]);
+  for (let grew = true; grew;) {
+    grew = false;
+    for (const a of [...out.values()]) {
+      for (const b of generators) {
+        const c = mul3(a, b);
+        if (!out.has(c.join())) { out.set(c.join(), c); grew = true; }
+      }
+    }
   }
-  return direction;
+  return [...out.values()];
+}
+
+/**
+ * Rotations every space group of a crystal system holds, in its conventional
+ * axes: what takes one symmetry direction of a position of the symbol to the
+ * others of its set (ITA Table 2.1.3.1), and its plane letter with it.
+ *   cubic       23: the 3-folds along <111> and the 2-folds along the axes
+ *   tetragonal  4 (or -4, the same on directions) about [001]
+ *   hexagonal, trigonal  3 about [001], hexagonal axes
+ * The sets come out as the table's: [100]~[010] and [1-10]~[110] (tetragonal),
+ * [100]~[010]~[110] and [1-10]~[120]~[210] (hexagonal), the four <111> and the
+ * six <110> (cubic), and [001]~[100]~[010] taken cyclically - which is how a
+ * group without 4-folds (Pa-3) carries a ⊥ [001] over to b ⊥ [100] and
+ * c ⊥ [010]. Each system's subgroup is in every group of it, so a letter is
+ * mapped the way the group itself maps it.
+ */
+const SYSTEM_ROTATIONS = {
+  cubic: generate([[0, 0, 1, 1, 0, 0, 0, 1, 0], [-1, 0, 0, 0, -1, 0, 0, 0, 1], [-1, 0, 0, 0, 1, 0, 0, 0, -1]]),
+  tetragonal: generate([[0, -1, 0, 1, 0, 0, 0, 0, 1]]),
+  trigonal: generate([[0, -1, 0, 1, -1, 0, 0, 0, 1]]),
+  hexagonal: generate([[0, -1, 0, 1, -1, 0, 0, 0, 1]]),
+};
+
+/**
+ * The rotations of 432: in a cubic group with 4-folds (or -4s, which move
+ * directions and letters alike) about the axes, these too take the planes of
+ * one direction of a set to another - a ⊥ [001] of Ia-3d to b and c ⊥ [100],
+ * and to b ⊥ [001] itself.
+ */
+const CUBIC_FOURFOLD_ROTATIONS = generate([[0, 0, 1, 1, 0, 0, 0, 1, 0], [0, -1, 0, 1, 0, 0, 0, 0, 1]]);
+
+/** An integer direction with its first non-zero component positive: [0-10] is [010]. */
+function canonicalDirection(v) {
+  const sign = (v.find((c) => c !== 0) ?? 1) < 0 ? -1 : 1;
+  return v.map((c) => sign * c + 0);
+}
+
+/**
+ * The directions of a position's set, in the conventional cell, each with the
+ * rotation M that takes the symbol's direction there: the symbol's own first.
+ * @param {number[]} direction the symbol's (symbolDirections)
+ * @param {number} number space-group number
+ * @returns {Array<{direction: number[], rotation: number[]}>}
+ */
+export function equivalentDirections(direction, number) {
+  const out = [];
+  for (const M of SYSTEM_ROTATIONS[crystalSystem(number)] ?? [IDENTITY]) {
+    const d = canonicalDirection(apply3(M, direction));
+    if (!out.some((e) => e.direction.every((c, k) => c === d[k]))) out.push({ direction: d, rotation: M });
+  }
+  return out;
+}
+
+/**
+ * A plane letter of the symbol as the plane it names reads along an
+ * equivalent direction, M taking one to the other: an axial glide moves with
+ * its axis (b ⊥ [100] of P4/mbm is a ⊥ [010]; a ⊥ [001] of Pa-3 is b ⊥ [100]),
+ * m, n, d, e, g stay. In hexagonal axes the letters are those of the
+ * hexagonal rule, one for every plane of an equivalent set, so they stay too.
+ * @param {string} letter
+ * @param {number[]} M row-major, conventional axes
+ * @param {number} number
+ */
+export function equivalentLetter(letter, M, number) {
+  const axis = 'abc'.indexOf(letter);
+  const system = crystalSystem(number);
+  if (axis < 0 || system === 'trigonal' || system === 'hexagonal') return letter;
+  const image = [0, 1, 2].findIndex((r) => M[3 * r + axis] !== 0);
+  return image < 0 ? letter : 'abc'[image];
+}
+
+/**
+ * Every letter the symbol's plane takes along one direction of its set: the
+ * one equivalentLetter gives for the system's rotation, and in a cubic group
+ * with 4-folds about the axes (its first position 4, 4_n or -4) those of the
+ * other rotations of 432 that take the direction there - each of them is an
+ * operation of the group, so each image is a copy of the same element.
+ * @param {string} letter
+ * @param {number[]} from the symbol's direction, conventional
+ * @param {{conventional: number[], rotation: number[]}} candidate
+ * @param {number} number
+ * @returns {string[]}
+ */
+function equivalentLetters(letter, from, candidate, number) {
+  const letters = new Set([equivalentLetter(letter, candidate.rotation, number)]);
+  const first = splitSymbol(fullSymbol(number) ?? '').parts[0] ?? '';
+  if (crystalSystem(number) === 'cubic' && first.includes('4')) {
+    for (const M of CUBIC_FOURFOLD_ROTATIONS) {
+      const d = canonicalDirection(apply3(M, from));
+      if (d.every((c, k) => c === candidate.conventional[k])) letters.add(equivalentLetter(letter, M, number));
+    }
+  }
+  return [...letters];
+}
+
+/**
+ * The cell directions a part may be drawn along, in order of preference: the
+ * direction as the tables write it ([100] of the cell when it is one of the
+ * set: a frame that swapped a and b of a tetragonal cell), the symbol's own
+ * direction taken into the cell, then the rest of its set.
+ * @returns {Array<{direction: number[], conventional: number[], rotation: number[]}>}
+ */
+function candidateDirections(direction, number, P) {
+  const all = equivalentDirections(direction, number)
+    .map((e) => ({ direction: directionInCell(e.direction, P), conventional: e.direction, rotation: e.rotation }));
+  const literal = all.findIndex((c) => c.direction.every((v, k) => v === direction[k]));
+  if (literal <= 0) return all;
+  return [all[literal], ...all.filter((_, k) => k !== literal)];
 }
 
 /** Whether two lattice directions are (anti)parallel in Cartesian space. */
@@ -292,8 +414,12 @@ export function isAlongDirection(element, direction, lattice) {
  * @property {string} text        the position as the full symbol writes it, e.g. '4_2/m', '-3', '1'
  * @property {string | null} axis  its axis symbol ('4_2', '-3', ...), or null
  * @property {string | null} plane its plane letter, or null
- * @property {number[] | null} direction  its symmetry direction in the elements' cell
- * @property {number[] | null} conventionalDirection  the same in the conventional cell
+ * @property {number[] | null} direction  its symmetry direction in the elements' cell:
+ *   the symbol's, or another of its set (equivalentDirections) when the cell's
+ *   frame put the part there, or holds it only there
+ * @property {number[] | null} conventionalDirection  the symbol's direction of this
+ *   position in the conventional cell ([100] of the tetragonal second position,
+ *   whichever of [100] and [010] `direction` is)
  * @property {string[]} ids       the elements drawn for it: its axis (and a rotoinversion's
  *   proper axis) and its plane, one copy each, nearest the cell centre
  * @property {string[]} copies    every copy in the cell of what `ids` draws: the same
@@ -301,7 +427,9 @@ export function isAlongDirection(element, direction, lattice) {
  *   points), what hovering the part lights in a view that draws the whole cell
  * @property {string[]} along     everything along its direction: axes and rotoinversions
  *   along it, planes containing it, every copy in the cell (empty without a direction)
- * @property {string[]} missing   what the symbol names but the elements lack (an unknown frame)
+ * @property {string[]} missing   what the symbol names but the elements lack along
+ *   `direction`, the direction of the set that lacks the fewest (a cell with less
+ *   symmetry than the crystal, an unknown frame); empty when one holds it all
  */
 
 /**
@@ -322,68 +450,35 @@ export function isAlongDirection(element, direction, lattice) {
  * @param {number[] | null} [options.conventional]  x_conv = P x for a cell that is
  *   not the conventional one (the elements are in its axes); null: they are
  * @param {string} [options.short]  moyo's symbol, used only for a number the table lacks
- * @param {Array<{rotation: number[]}>} [options.operations]  the cell's own, row-major:
- *   with them a direction the frame put on an equivalent one is written as the tables do
+ * @param {Array<{rotation: number[]}>} [options.operations]  no longer read: the
+ *   directions a part may take are its set's (equivalentDirections)
  * @returns {SymbolView}
  */
-export function symbolView(elements, { number, lattice, conventional = null, short = '', operations = [] }) {
+export function symbolView(elements, { number, lattice, conventional = null, short = '' }) {
   const { lattice: letter, parts: texts } = splitSymbol(fullSymbol(number) ?? short);
   const directions = symbolDirections(number);
   const parts = texts.map((text, k) => {
     const { axis, plane } = parseSymbolPart(text);
     const conventionalDirection = directions[k] ?? null;
-    const direction = conventionalDirection
-      ? preferredDirection(directionInCell(conventionalDirection, conventional), conventionalDirection, operations)
-      : null;
-    /** @type {string[]} */
-    const ids = [];
-    /** @type {string[]} */
-    const missing = [];
-    /** @type {any[]} */
-    const copies = [];
-    const along = (e) => !!direction && isAlongDirection(e, direction, lattice);
-    if (axis === '-1') {
-      const centres = elements.filter((e) => e.symbol === '-1' || (e.kind === 'rotoinversion' && e.centre));
-      const centre = nearestCentre(centres, lattice);
-      if (centre) {
-        ids.push(centre.id);
-        copies.push(...centres.filter((e) => e.symbol === centre.symbol));
-      } else {
-        missing.push(axis);
-      }
-    } else if (axis) {
-      const axes = elements.filter((e) => e.symbol === axis && e.family !== 'planes' && along(e));
-      const found = nearestCentre(axes, lattice);
-      if (found) {
-        ids.push(found.id);
-        copies.push(...axes);
-        // A rotoinversion's point with its proper axis through it, so the line shows.
-        const proper = ROTOINVERSION_AXIS[axis];
-        if (proper) {
-          const lines = elements.filter((e) => e.symbol === proper && along(e));
-          const line = nearestCentre(lines.filter((e) => passesThrough(e, found.point, lattice)), lattice);
-          if (line) ids.push(line.id);
-          copies.push(...lines.filter((e) => axes.some((a) => passesThrough(e, a.point, lattice))));
-        }
-      } else {
-        missing.push(axis);
-      }
+    // Along the first direction of the position's set that holds all the part
+    // names; failing that (a cell with less symmetry than the crystal), the one
+    // that lacks the fewest of it.
+    const candidates = conventionalDirection
+      ? candidateDirections(conventionalDirection, number, conventional)
+      : [{ direction: null, conventional: null, rotation: IDENTITY }];
+    // A C-centred monoclinic lattice has more than one standard cell (c' = c + a
+    // keeps the C), and they give the glide planes at y = 0 and y = ¼ of C2/c
+    // the letters c and n the other way round: there a plane the cell itself
+    // names with the symbol's letter is the part too.
+    const ownLetters = crystalSystem(number) === 'monoclinic';
+    let best = null;
+    for (const candidate of candidates) {
+      const letters = plane ? equivalentLetters(plane, conventionalDirection, candidate, number) : null;
+      const pick = pickPart(elements, axis, plane, letters, candidate.direction, lattice, ownLetters);
+      if (!best || pick.missing.length < best.missing.length) best = pick;
+      if (!pick.missing.length) break;
     }
-    if (plane) {
-      const planes = elements.filter((e) => e.family === 'planes' && direction
-        && parallel(e.direction, direction, lattice));
-      // Exactly the symbol's letter, read where the symbol is (the conventional
-      // cell): a plane of another letter is another element, so none of it is
-      // missing rather than stood in for.
-      const named = planes.filter((e) => (e.conventionalSymbol ?? e.symbol) === plane);
-      const found = nearestCentre(named, lattice);
-      if (found) {
-        ids.push(found.id);
-        copies.push(...named);
-      } else {
-        missing.push(plane);
-      }
-    }
+    const { direction, ids, copies, missing } = best;
     const alongIds = direction ? elementsAlong(elements, direction, lattice) : [];
     return {
       text, axis, plane, direction, conventionalDirection, ids,
@@ -391,6 +486,79 @@ export function symbolView(elements, { number, lattice, conventional = null, sho
     };
   });
   return { lattice: letter, full: [letter, ...texts].join(' '), parts, ids: [...new Set(parts.flatMap((p) => p.ids))] };
+}
+
+/**
+ * One part of the symbol along one direction of the cell: its axis and its
+ * plane, the copy of each nearest the cell centre (`ids`), every copy
+ * (`copies`), and what of it the elements lack along that direction.
+ * @param {any[]} elements
+ * @param {string | null} axis
+ * @param {string | null} plane the symbol's plane letter
+ * @param {string[] | null} letters what that plane is called along this
+ *   direction, read in the conventional cell (equivalentLetters)
+ * @param {number[] | null} direction in the elements' cell
+ * @param {number[][]} lattice
+ * @param {boolean} ownLetters a plane whose own letter is the symbol's counts too
+ * @returns {{direction: number[] | null, ids: string[], copies: any[], missing: string[]}}
+ *   missing: as the symbol writes it
+ */
+function pickPart(elements, axis, plane, letters, direction, lattice, ownLetters) {
+  /** @type {string[]} */
+  const ids = [];
+  /** @type {string[]} */
+  const missing = [];
+  /** @type {any[]} */
+  const copies = [];
+  const along = (e) => !!direction && isAlongDirection(e, direction, lattice);
+  if (axis === '-1') {
+    const centres = elements.filter((e) => e.symbol === '-1' || (e.kind === 'rotoinversion' && e.centre));
+    const centre = nearestCentre(centres, lattice);
+    if (centre) {
+      ids.push(centre.id);
+      copies.push(...centres.filter((e) => e.symbol === centre.symbol));
+    } else {
+      missing.push(axis);
+    }
+  } else if (axis) {
+    const axes = elements.filter((e) => e.symbol === axis && e.family !== 'planes' && along(e));
+    const found = nearestCentre(axes, lattice);
+    if (found) {
+      ids.push(found.id);
+      copies.push(...axes);
+      // A rotoinversion's point with its proper axis through it, so the line shows.
+      const proper = ROTOINVERSION_AXIS[axis];
+      if (proper) {
+        const lines = elements.filter((e) => e.symbol === proper && along(e));
+        const line = nearestCentre(lines.filter((e) => passesThrough(e, found.point, lattice)), lattice);
+        if (line) ids.push(line.id);
+        copies.push(...lines.filter((e) => axes.some((a) => passesThrough(e, a.point, lattice))));
+      }
+    } else {
+      missing.push(axis);
+    }
+  }
+  if (plane) {
+    const planes = elements.filter((e) => e.family === 'planes' && direction
+      && parallel(e.direction, direction, lattice));
+    // Exactly the symbol's letter, read where the symbol is (the conventional
+    // cell) and carried to this direction: a plane of another letter is
+    // another element, so none of it is missing rather than stood in for.
+    const named = planes.filter((e) => letters.includes(e.conventionalSymbol ?? e.symbol)
+      || (ownLetters && e.symbol === plane));
+    // Of equivalent copies, those the cell names as the symbol does (an a ⊥
+    // [001] of Ia-3d, not the b ⊥ [001] its 4-fold makes of it).
+    const same = named.filter((e) => e.symbol === plane);
+    const shown = same.length ? same : named;
+    const found = nearestCentre(shown, lattice);
+    if (found) {
+      ids.push(found.id);
+      copies.push(...shown);
+    } else {
+      missing.push(plane);
+    }
+  }
+  return { direction, ids, copies, missing };
 }
 
 /**

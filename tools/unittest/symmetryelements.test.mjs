@@ -11,6 +11,7 @@ import { readFileSync } from 'node:fs';
 import {
   symmetryElementsInCell, groupByLatticeTranslation, countByFamily, rowMajorOperations,
   rotationType, centringVectors, formatFraction, operationToXyz, conventionalTransform, lettersInOwnAxes,
+  isometryOperations, letterAxes,
 } from '../../docs/ui/BackendPanel/symmetryElements.js';
 import {
   SYMMETRY_SYMBOLS, GLYPH_HALF, symbolMeaning, symbolGlyph, symbolGlyphSvg, symbolLabel, sortSymbols,
@@ -18,7 +19,7 @@ import {
 } from '../../docs/render/symmetrySymbols.js';
 import {
   FULL_SYMBOLS, fullSymbol, parseSymbolPart, splitSymbol, symbolDirections, symbolView, directionInCell,
-  elementsAlong, isAlongDirection, crystalSystem,
+  elementsAlong, isAlongDirection, crystalSystem, equivalentDirections, equivalentLetter,
 } from '../../docs/ui/BackendPanel/symmetrySymbol.js';
 
 // --- a small group generator --------------------------------------------
@@ -1034,12 +1035,20 @@ test('I4cm and I4/mcm: the m across [1-10] is the mirror at x-y=±½, not the e-
 });
 
 test('a part whose letter the cell lacks is missing, not stood in for by another plane', () => {
-  // I4/mcm's elements without its mirrors across [1-10]: the m is missing,
-  // the e-planes left there do not stand in for it.
-  const elements = symmetryElementsInCell(I4mcm).filter((e) => !(e.symbol === 'm' && e.plane.h.join() === '1,-1,0'));
+  // I4/mcm's elements without its mirrors across [1-10] and [110]: the m is
+  // missing, the e-planes left there do not stand in for it.
+  const diagonal = (e) => e.symbol === 'm' && ['1,-1,0', '1,1,0'].includes(e.plane.h.join());
+  const elements = symmetryElementsInCell(I4mcm).filter((e) => !diagonal(e));
   const view = symbolView(elements, { number: 140, lattice: CELLS.tetragonal });
   assert.deepEqual(view.parts[2].missing, ['m']);
   assert.ok(view.parts[2].ids.every((id) => elements.find((e) => e.id === id).family !== 'planes'));
+  // Without those across [1-10] only, the mirrors across [110], the other
+  // direction of the set, hold the part.
+  const fewer = symmetryElementsInCell(I4mcm).filter((e) => !(e.symbol === 'm' && e.plane.h.join() === '1,-1,0'));
+  const other = symbolView(fewer, { number: 140, lattice: CELLS.tetragonal });
+  assert.deepEqual(other.parts[2].missing, []);
+  assert.deepEqual(other.parts[2].direction, [1, 1, 0]);
+  assert.deepEqual(other.parts[2].conventionalDirection, [1, -1, 0]);
 });
 
 test('every group in the tables finds what its full symbol names', () => {
@@ -1187,4 +1196,260 @@ test('a supercell that keeps no 3-fold still reads hexagonal letters in the conv
   assert.ok(glides.some((e) => e.symbol === 'b'), glides.map((e) => e.text).join(' | '));
   assert.ok(glides.every((e) => ['b', 'c', 'n'].includes(e.symbol)), glides.map((e) => e.text).join(' | '));
   assertElementsFixed(els);
+});
+
+// --- drawn in another cell: frames, parts along equivalent directions -------
+
+const TABLES = JSON.parse(readFileSync(new URL('../../docs/data/symmetry_basics.json', import.meta.url), 'utf8'));
+
+/** The reference setting's operations of space group `number`, from the symmetry data. */
+function tableGroup(number) {
+  return TABLES.spacegroups.find((g) => g.is_reference_setting && Number(g.it_number) === number)
+    .symops_xyz.map(parseXyz);
+}
+
+const mul3 = (a, b) => [0, 1, 2].flatMap((i) => [0, 1, 2].map((j) => a[3 * i] * b[j] + a[3 * i + 1] * b[3 + j]
+  + a[3 * i + 2] * b[6 + j]));
+
+/**
+ * The crystal's operations in the cell x_conv = P x, as moyo gives them: those
+ * integral there, with every lattice translation the cell holds (conventional
+ * translations 0..reach along each axis reach them all for a reach-fold cell).
+ */
+function cellOps(ops, P, inverse, reach = 1) {
+  const apply = (m, v) => [0, 1, 2].map((i) => m[3 * i] * v[0] + m[3 * i + 1] * v[1] + m[3 * i + 2] * v[2]);
+  const out = new Map();
+  for (const { rotation, translation } of ops) {
+    const raw = mul3(inverse, mul3(rotation, P));
+    if (!raw.every((v) => near(v, Math.round(v), 1e-9))) continue;
+    const W = raw.map((v) => Math.round(v) + 0);
+    for (let x = 0; x <= reach; x += 1) {
+      for (let y = 0; y <= reach; y += 1) {
+        for (let z = 0; z <= reach; z += 1) {
+          const t = apply(inverse, translation.map((v, k) => v + [x, y, z][k])).map((v) => wrap(Math.round(v * 1e9) / 1e9));
+          const key = `${W.join()}|${t.map((v) => Math.round(v * 720) % 720).join()}`;
+          out.set(key, { rotation: W, translation: t });
+        }
+      }
+    }
+  }
+  return [...out.values()];
+}
+
+/** The plane a part draws. */
+const partPlane = (v, k) => v.byId.get(v.view.parts[k].ids.find((id) => v.byId.get(id).family === 'planes'));
+
+test('equivalent directions of a position and the letter each gives its plane', () => {
+  const dirs = (d, n) => equivalentDirections(d, n).map((e) => e.direction.join(''));
+  assert.deepEqual(dirs([1, 0, 0], 127), ['100', '010']);
+  assert.deepEqual(dirs([1, -1, 0], 127), ['1-10', '110']);
+  assert.deepEqual(dirs([0, 0, 1], 205).sort(), ['001', '010', '100']);
+  assert.equal(dirs([1, 1, 1], 225).length, 4);
+  assert.equal(dirs([1, -1, 0], 225).length, 6);
+  assert.deepEqual(dirs([1, 0, 0], 194).sort(), ['010', '100', '110']);
+  assert.deepEqual(dirs([1, -1, 0], 194).sort(), ['1-10', '120', '210']);
+  assert.deepEqual(dirs([1, 0, 0], 62), ['100'], 'orthorhombic: none but itself');
+  const to = (d, n, target) => equivalentDirections(d, n).find((e) => e.direction.join('') === target).rotation;
+  assert.equal(equivalentLetter('b', to([1, 0, 0], 127, '010'), 127), 'a', 'P4/mbm: b ⊥ [100] is a ⊥ [010]');
+  assert.equal(equivalentLetter('a', to([0, 0, 1], 205, '100'), 205), 'b', 'Pa-3: a ⊥ [001] is b ⊥ [100]');
+  assert.equal(equivalentLetter('a', to([0, 0, 1], 205, '010'), 205), 'c', 'and c ⊥ [010]');
+  assert.equal(equivalentLetter('c', to([1, -1, 0], 226, '011'), 226), 'a', 'Fm-3c: c ⊥ [1-10] is a ⊥ [01-1]');
+  assert.equal(equivalentLetter('n', to([1, 0, 0], 125, '010'), 125), 'n');
+  assert.equal(equivalentLetter('b', to([1, 0, 0], 186, '110'), 186), 'b', 'hexagonal rule: one letter per set');
+});
+
+test('a cell holding the whole group finds every part, whatever turn its frame gives the axes', () => {
+  const complete = (v) => v.view.parts.every((p) => p.missing.length === 0);
+  const missing = (v) => JSON.stringify(v.view.parts.map((p) => p.missing));
+  // Pa-3 with the conventional frame turned a -> b -> c (moyo's, for pyrite
+  // with its origin moved): the a of 2_1/a is drawn across [001], as the
+  // tables write it, where the frame reads it as c ⊥ [010].
+  const Pa3 = tableGroup(205);
+  const turn = [0, 1, 0, 0, 0, 1, 1, 0, 0];
+  const pyrite = viewOf(cellOps(Pa3, turn, [0, 0, 1, 1, 0, 0, 0, 1, 0]), 205, { conventional: turn, lattice: CELLS.cubic });
+  assert.ok(complete(pyrite), missing(pyrite));
+  assert.deepEqual(pyrite.view.parts[0].direction, [0, 0, 1]);
+  assert.deepEqual(pyrite.view.parts[0].conventionalDirection, [0, 0, 1]);
+  const a = partPlane(pyrite, 0);
+  assert.equal(a.symbol, 'a');
+  assert.equal(a.conventionalSymbol, 'c');
+  assert.ok(pyrite.view.parts[0].copies.map((id) => pyrite.byId.get(id)).filter((e) => e.family === 'planes')
+    .every((e) => e.symbol === 'a'));
+
+  // P4/mbm as a 2x2x2 supercell whose frame swaps a and b and turns c: the
+  // b of 2_1/b is the plane across [100] on screen, a ⊥ [010] in the frame.
+  const S = [0, 2, 0, 2, 0, 0, 0, 0, -2];
+  const big = viewOf(cellOps(tableGroup(127), S, [0, 0.5, 0, 0.5, 0, 0, 0, 0, -0.5]), 127,
+    { conventional: S, lattice: [[10.2, 0, 0], [0, 10.2, 0], [0, 0, 14.4]] });
+  assert.ok(complete(big), missing(big));
+  assert.deepEqual(big.view.parts.map((p) => p.direction), [[0, 0, 1], [1, 0, 0], [1, -1, 0]]);
+  assert.equal(partPlane(big, 1).symbol, 'b');
+  assert.equal(partPlane(big, 1).conventionalSymbol, 'a');
+  const screw = big.view.parts[1].ids.find((id) => big.byId.get(id).family === 'axes');
+  assert.equal(big.byId.get(screw).text.split(' at ')[0], '2₁ ∥ [100]');
+  assert.ok(big.view.parts[1].along.includes(screw), 'its direction view follows it');
+
+  // Fm-3c in its primitive cell with the frame turned: the c of 2/c is an a
+  // across [01-1] of the frame.
+  const FP = [0, 0.5, 0.5, 0.5, 0, 0.5, 0.5, 0.5, 0];
+  const turned = mul3([0, 0, 1, 1, 0, 0, 0, 1, 0], FP);
+  const fm3c = viewOf(cellOps(tableGroup(226), FP, [-1, 1, 1, 1, -1, 1, 1, 1, -1]), 226,
+    { conventional: turned, lattice: [[0, 2.5, 2.5], [2.5, 0, 2.5], [2.5, 2.5, 0]] });
+  assert.ok(complete(fm3c), missing(fm3c));
+
+  // Ia-3d with a turned frame: the a ⊥ [001] on screen, not the b its 4-fold
+  // makes of it.
+  const Q = [0, 0, 1, 0, -1, 0, 1, 0, 0];
+  const garnet = viewOf(cellOps(Ia3d, Q, Q), 230, { conventional: Q, lattice: CELLS.cubic });
+  assert.ok(complete(garnet), missing(garnet));
+  assert.deepEqual(garnet.view.parts[0].direction, [0, 0, 1]);
+  assert.equal(partPlane(garnet, 0).symbol, 'a');
+});
+
+test('a cell with less symmetry finds a part along any direction of its set, and lacks only what none holds', () => {
+  // NaCl-type Fm-3m as a 2x1x1 supercell: the 4-fold along the long axis is
+  // left, the 3-folds are not, the 2/m across [1-10] is there across [011].
+  const S = [2, 0, 0, 0, 1, 0, 0, 0, 1];
+  const nacl = viewOf(cellOps(Fm3m, S, [0.5, 0, 0, 0, 1, 0, 0, 0, 1]), 225,
+    { conventional: S, lattice: [[11.28, 0, 0], [0, 5.64, 0], [0, 0, 5.64]] });
+  assert.deepEqual(nacl.view.parts.map((p) => p.missing), [[], ['-3'], []]);
+  assert.deepEqual(nacl.view.parts[0].direction, [1, 0, 0]);
+  assert.deepEqual(nacl.view.parts[0].conventionalDirection, [0, 0, 1]);
+  assert.equal(nacl.view.parts[2].direction[0], 0, 'across [011] or [01-1]');
+  assert.deepEqual(nacl.picks[0].map((t) => t.split(' at ')[0]), ['4 ∥ [100]', 'm ⊥ [100]']);
+  // Mg-type P6_3/mmc as a 2x1x1 supercell: no 6_3 left; 2/m along [010] and
+  // 2/c along [110] of the cell, the other directions of their sets.
+  const hcp = viewOf(cellOps(P63mmc, S, [0.5, 0, 0, 0, 1, 0, 0, 0, 1]), 194,
+    { conventional: S, lattice: [[6.42, 0, 0], [-1.605, 2.78, 0], [0, 0, 5.21]] });
+  assert.deepEqual(hcp.view.parts.map((p) => p.missing), [['6_3'], [], []]);
+  assert.deepEqual(hcp.view.parts[1].direction, [0, 1, 0]);
+  assert.deepEqual(hcp.view.parts[2].direction, [1, 1, 0]);
+});
+
+test('a hexagonal crystal reads its planes by the hexagonal rule in any cell, when the caller says so', () => {
+  // Wurtzite-type P6_3mc in the orthohexagonal cell a+b, -a+b: the cell keeps
+  // only operations that are signed permutations in hexagonal axes, so the
+  // rotations left cannot tell it is hexagonal.
+  const P = [1, -1, 0, 1, 1, 0, 0, 0, 1];
+  const ops = cellOps(tableGroup(186), P, [0.5, 0.5, 0, -0.5, 0.5, 0, 0, 0, 1]);
+  const letters = (els) => [...new Set(of(els, (e) => e.family === 'planes').map((e) => e.symbol))].sort().join(' ');
+  assert.ok(letters(symmetryElementsInCell(ops, { conventional: P })).includes('g'), 'the guess fails here');
+  const els = symmetryElementsInCell(ops, { conventional: P, hexagonal: true });
+  assert.equal(letters(els), 'b c m n');
+  assert.ok(of(els, (e) => e.family === 'planes').every((e) => e.symbol === e.conventionalSymbol));
+  assertElementsFixed(els);
+  const lattice = [[1.625, 2.8146, 0], [-4.875, 2.8146, 0], [0, 0, 5.2]];
+  const view = symbolView(els, { number: 186, lattice, conventional: P });
+  assert.deepEqual(view.parts.map((p) => p.missing), [['6_3'], [], []]);
+  // A conventional cell is unchanged by the option.
+  const p6mm = symmetryElementsInCell(P6mm, { hexagonal: true });
+  assert.deepEqual(p6mm.map((e) => e.text), symmetryElementsInCell(P6mm).map((e) => e.text));
+});
+
+test('a supercell reads its letters in a conventional cell with the axes on screen', () => {
+  const lettersByNormal = (els) => [...new Set(of(els, (e) => e.family === 'planes')
+    .map((e) => `${e.symbol} ⊥ ${e.direction.join('')}`))].sort();
+  // Pyrite-type Pa-3 as a 2x2x2 supercell in moyo's turned frame: the planes
+  // are named as on screen, a ⊥ [001] with a quarter of the supercell's a.
+  const Pa3 = tableGroup(205);
+  const P = [0, 2, 0, 0, 0, 2, 2, 0, 0];
+  const ops = cellOps(Pa3, P, [0, 0, 0.5, 0.5, 0, 0, 0, 0.5, 0]);
+  assert.deepEqual(letterAxes(P, ops), { frame: 'reduced', divisions: [2, 2, 2] });
+  const els = symmetryElementsInCell(ops, { conventional: P });
+  assert.deepEqual(lettersByNormal(els), ['a ⊥ 001', 'b ⊥ 100', 'c ⊥ 010']);
+  const a = of(els, (e) => e.symbol === 'a');
+  assert.ok(a.every((e) => nearVec(e.glide.map(Math.abs), [0.25, 0, 0]) && e.conventionalSymbol === 'c'));
+  assertElementsFixed(els);
+  // The same crystal, its supercell drawn in moyo's frame axes, or in the
+  // conventional cell, names its planes the same way.
+  assert.deepEqual(lettersByNormal(symmetryElementsInCell(Pa3)), ['a ⊥ 001', 'b ⊥ 100', 'c ⊥ 010']);
+  // A cell that divides into no conventional cell keeps the conventional
+  // frame's letters: a primitive cell, an orthohexagonal supercell.
+  assert.equal(letterAxes([0, 0.5, 0.5, 0.5, 0, 0.5, 0.5, 0.5, 0], cellOps(Fm3m, [0, 0.5, 0.5, 0.5, 0, 0.5, 0.5, 0.5, 0],
+    [-1, 1, 1, 1, -1, 1, 1, 1, -1])).frame, 'conventional');
+  assert.equal(letterAxes([1, 1, 0, 0, 2, 0, 0, 0, 1], cellOps(P6mm, [1, 1, 0, 0, 2, 0, 0, 0, 1],
+    [1, -0.5, 0, 0, 0.5, 0, 0, 0, 1])).frame, 'conventional');
+  assert.equal(letterAxes(null, Pnma).frame, 'own');
+  // C2/c as a 2x1x2 supercell whose frame is another C-centred cell of the
+  // lattice, (a, b, c + a) - moyo's can be as oblique - where the planes at
+  // y = 0 and y = ¼ swap their letters c and n. On screen they keep those of
+  // the cell the supercell divides into: c at y = 0 (a quarter of the long c),
+  // n at y = ¼; the frame's letters stay their conventionalSymbol.
+  const C2c = tableGroup(15);
+  const N = [2, 0, 0, 0, 1, 0, 0, 0, 2];
+  const M = mul3([1, 0, -1, 0, 1, 0, 0, 0, 1], N);
+  const mono = symmetryElementsInCell(cellOps(C2c, N, [0.5, 0, 0, 0, 1, 0, 0, 0, 0.5]), { conventional: M });
+  const at = (y) => of(mono, (e) => e.kind === 'glide' && e.locus === `y=${y}`);
+  assert.ok(at('0').length && at('0').every((e) => e.symbol === 'c' && e.conventionalSymbol === 'n'
+    && nearVec(e.glide.map(Math.abs), [0, 0, 0.25])), at('0').map((e) => `${e.text} (${e.glide})`).join(' | '));
+  assert.ok(at('¼').length && at('¼').every((e) => e.symbol === 'n' && e.conventionalSymbol === 'c'));
+  assertElementsFixed(mono);
+  // The part 2/c is drawn with the plane the cell itself calls c.
+  const view = symbolView(mono, { number: 15, lattice: [[10.2, 0, 0], [0, 6.3, 0], [-4.2, 0, 13.8]], conventional: M });
+  assert.deepEqual(view.parts[1].missing, []);
+  assert.equal(mono.find((e) => e.id === view.parts[1].ids.find((id) => id.startsWith('P|'))).symbol, 'c');
+});
+
+test('glides read in another frame are their shortest vector; a supercell\'s fractions stay exact', () => {
+  // R-3m and R-3c in the rhombohedral cell: no (1, -½, -½) or (3/2, 0, 0).
+  const R = [2 / 3, -1 / 3, -1 / 3, 1 / 3, 1 / 3, -2 / 3, 1 / 3, 1 / 3, 1 / 3];
+  const Rinv = [1, 0, 1, -1, 1, 1, 0, -1, 1];
+  for (const ops of [R3m, tableGroup(167)]) {
+    const els = symmetryElementsInCell(inOtherCell(ops, R, Rinv), { conventional: R });
+    const planes = of(els, (e) => e.kind === 'glide');
+    assert.ok(planes.length > 0);
+    for (const e of planes) {
+      assert.ok(e.glides.every((g) => g.every((c) => Math.abs(c) <= 0.5 + 1e-9)), `${e.text}: ${e.glides.join(' & ')}`);
+    }
+    assertElementsFixed(els);
+  }
+  const rhombic = symmetryElementsInCell(inOtherCell(R3m, R, Rinv), { conventional: R });
+  assert.ok(of(rhombic, (e) => e.symbol === 'b').every((e) => e.glide.filter((c) => Math.abs(c) > 1e-9).length === 2));
+  // Ninths and eighteenths of a 3x3x1 supercell are fractions, not 0.1111.
+  assert.equal(formatFraction(1 / 9), '1/9');
+  assert.equal(formatFraction(-1 / 18), '-1/18');
+  assert.equal(formatFraction(5 / 18, { unicode: false }), '5/18');
+  assert.equal(formatFraction(1 / 36), '1/36');
+  assert.equal(formatFraction(0.5), '½');
+  assert.equal(formatFraction(3 / 8), '⅜');
+  assert.equal(formatFraction(0.1371), '0.1371', 'no fraction made up for an arbitrary decimal');
+  assert.equal(formatFraction(1 / 3 + 5e-5), '⅓', 'the tables\' own denominators through some noise');
+  assert.notEqual(formatFraction(1 / 9 + 5e-5), '1/9', 'the others only when nearly exact');
+  const S = [3, 0, 0, 0, 3, 0, 0, 0, 1];
+  const p3 = symmetryElementsInCell(cellOps(tableGroup(143), S, [1 / 3, 0, 0, 0, 1 / 3, 0, 0, 0, 1], 2), { conventional: S });
+  const loci = p3.map((e) => e.locus);
+  assert.ok(loci.includes('x=1/9, y=2/9'), loci.join(' | '));
+  assert.ok(!loci.some((l) => /\d\.\d/.test(l)), loci.filter((l) => /\d\.\d/.test(l)).join(' | '));
+  assertElementsFixed(p3);
+});
+
+test('operations that are no isometry of the cell are dropped and draw nothing', () => {
+  const hex = CELLS.hexagonal;
+  const identity = { rotation: [1, 0, 0, 0, 1, 0, 0, 0, 1], translation: [0, 0, 0] };
+  const threefold = { rotation: parseXyz('-y,x-y,z').rotation, translation: [0, 0, 0] };
+  // An involution that is no isometry (moyo's for a 3x2x1 hexagonal supercell),
+  // a singular matrix and a det-2 one.
+  const involution = { rotation: [-1, 0, 0, -2, 1, 0, 0, 0, -1], translation: [0, 0, 0] };
+  const singular = { rotation: [1, 0, 0, 0, 0, 0, 0, 0, 1], translation: [0, 0, 0] };
+  const double = { rotation: [2, 0, 0, 0, 1, 0, 0, 0, 1], translation: [0, 0, 0] };
+  assert.deepEqual(isometryOperations([identity, threefold, involution, singular, double], hex), [identity, threefold]);
+  assert.deepEqual(isometryOperations([identity, involution], hex, { tolerance: 1e-6 }), [identity]);
+  assert.equal(isometryOperations(P6mm, hex).length, P6mm.length, 'the group itself stays whole');
+  // Off by a little (a lattice slightly off hexagonal) is still an isometry.
+  const nearlyHex = [[4.001, 0, 0], [-2, 2 * Math.sqrt(3), 0], [0, 0, 6.5]];
+  assert.equal(isometryOperations(P6mm, nearlyHex).length, P6mm.length);
+  // rotationType: det and trace alone would take a shear for the identity and
+  // [1,1,0, 0,1,0, 0,0,-1] for a mirror.
+  assert.equal(rotationType([1, 1, 0, 0, 1, 0, 0, 0, 1]), null);
+  assert.equal(rotationType([1, 1, 0, 0, 1, 0, 0, 0, -1]), null);
+  assert.equal(rotationType(involution.rotation), 2, 'an involution of the integers, though no isometry');
+  // Such a mirror slipped in draws nothing; the involution is dropped when the
+  // lattice is known.
+  const ids = (els) => els.map((e) => e.id).join(' ');
+  const shear = { rotation: [1, 1, 0, 0, 1, 0, 0, 0, -1], translation: [0, 0, 0] };
+  assert.equal(ids(symmetryElementsInCell([...Pnma, shear])), ids(symmetryElementsInCell(Pnma)));
+  const lattice = CELLS.orthorhombic;
+  const stray = { ...involution, translation: [0.3, 0, 0.1] };
+  assert.notEqual(ids(symmetryElementsInCell([...Pnma, stray])), ids(symmetryElementsInCell(Pnma)), 'a 2-fold that is none');
+  assert.equal(ids(symmetryElementsInCell([...Pnma, stray], { lattice })), ids(symmetryElementsInCell(Pnma)));
 });

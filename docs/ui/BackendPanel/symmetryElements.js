@@ -35,9 +35,10 @@
 // centring vectors and so tile the elements through it - with the map to the
 // conventional cell. Directions and positions are in the cell's own axes, and
 // so are the glide letters of another setting of the same lattice (Pbnm's
-// b ⊥ [100]); a supercell's or a primitive cell's are read in the
-// conventional cell (lettersInOwnAxes, conventionalFrame). Each plane also
-// carries its conventional cell's letter, which the symbol is written in.
+// b ⊥ [100]); a supercell that divides into conventional cells reads them in
+// such a cell with the axes on screen, any other cell in the conventional
+// cell (letterAxes, letterFrames). Each plane also carries its conventional
+// cell's letter, which the symbol is written in.
 
 /**
  * A Seitz operation in the cell's fractional coordinates.
@@ -62,8 +63,9 @@
  *   c/2 and (a+b)/2), one otherwise; null for axes and points
  * @property {string|null} conventionalSymbol a plane's letter read in the
  *   conventional cell, the one the space-group symbol is written in: `symbol`
- *   unless the cell is another setting whose own axes name it differently
- *   (lettersInOwnAxes); null for axes and points
+ *   unless the cell is another setting whose own axes name it differently, or
+ *   a supercell read in a conventional cell with the axes on screen while the
+ *   conventional cell has them turned (letterAxes); null for axes and points
  * @property {number[]|null} direction integer axis direction, or the plane
  *   normal as a lattice direction; null for -1
  * @property {{h: number[], d: number}|null} plane  h . x = d (planes)
@@ -223,18 +225,26 @@ const VULGAR = {
   '1/8': '⅛', '3/8': '⅜', '5/8': '⅝', '7/8': '⅞',
 };
 
+/** The denominators of a cell's coordinates: a group's own, and those an n×n×n supercell divides them into. */
+const CRYSTALLOGRAPHIC_DENOMINATORS = new Set([1, 2, 3, 4, 6, 8, 12, 24]);
+const DENOMINATORS = [...Array.from({ length: 24 }, (_, i) => i + 1), 36, 48, 72];
+
 /**
- * A coordinate as a fraction - ½, ¼, 1/12 - when it is one with a
- * crystallographic denominator, else a short decimal.
+ * A coordinate as a fraction - ½, ¼, 1/12 - when it is one with a small
+ * denominator, else a short decimal. The tables' own denominators (2, 3, 4,
+ * 6, 8, 12, 24) are read through the noise a symmetry search leaves on its
+ * translations; the others - 1/9 and 1/18 of a 3×1×1 supercell, 1/10 of a
+ * 5×1×1 one - only when nearly exact, so an arbitrary decimal is not passed
+ * off as one.
  * @param {number} x
  * @param {{unicode?: boolean}} [options] unicode: vulgar-fraction glyphs (½)
  *   rather than "1/2"
  * @returns {string}
  */
 export function formatFraction(x, { unicode = true } = {}) {
-  for (const den of [1, 2, 3, 4, 6, 8, 12, 24]) {
+  for (const den of DENOMINATORS) {
     const num = Math.round(x * den);
-    if (Math.abs(num / den - x) > 1e-4) continue;
+    if (Math.abs(num / den - x) > (CRYSTALLOGRAPHIC_DENOMINATORS.has(den) ? 1e-4 : 1e-5)) continue;
     if (num === 0) return '0';
     const g = gcd(num, den);
     const n = Math.abs(num) / g;
@@ -357,16 +367,71 @@ export function rowMajorOperations(operations) {
 /**
  * The rotation type of W: 1, 2, 3, 4, 6 for a proper rotation, -1, -2 (a
  * mirror), -3, -4, -6 for an improper one; null for a matrix that is not a
- * crystallographic rotation.
+ * crystallographic rotation. Determinant and trace alone would let through
+ * matrices that are none - a shear has det 1 and trace 3 - so W must also
+ * return to the identity after as many steps as its type says.
  * @param {number[]} W row-major
  * @returns {number|null}
  */
 export function rotationType(W) {
+  if (!W || W.length !== 9 || !W.every((v) => nearlyInteger(v, 1e-6))) return null;
   const det = Math.round(det3(W));
   const trace = Math.round(W[0] + W[4] + W[8]);
-  if (det === 1) return ({ 3: 1, '-1': 2, 0: 3, 1: 4, 2: 6 })[trace] ?? null;
-  if (det === -1) return ({ '-3': -1, 1: -2, 0: -3, '-1': -4, '-2': -6 })[trace] ?? null;
-  return null;
+  let type = null;
+  if (det === 1) type = ({ 3: 1, '-1': 2, 0: 3, 1: 4, 2: 6 })[trace] ?? null;
+  else if (det === -1) type = ({ '-3': -1, 1: -2, 0: -3, '-1': -4, '-2': -6 })[trace] ?? null;
+  if (type === null) return null;
+  let power = W;
+  for (let k = 1; k < ORDER[type]; k += 1) power = mul3(power, W);
+  return power.every((v, k) => Math.abs(v - IDENTITY[k]) < 1e-6) ? type : null;
+}
+
+/** The metric G = L L^T of a cell with rows a, b, c, flat row-major. */
+function metricOf(lattice) {
+  return [0, 1, 2].flatMap((i) => [0, 1, 2].map((j) => dot3(lattice[i], lattice[j])));
+}
+
+/**
+ * Whether W (row-major, fractional, in the cell's basis) is an isometry of
+ * the metric G: an integer matrix with det W = ±1 and W^T G W = G, each entry
+ * within `tolerance` relative to sqrt(G_ii G_jj).
+ */
+function isIsometry(W, G, tolerance) {
+  if (W?.length !== 9 || !W.every((v) => nearlyInteger(v, 1e-6))) return false;
+  if (Math.abs(Math.abs(det3(W)) - 1) > 1e-6) return false;
+  const transposed = [W[0], W[3], W[6], W[1], W[4], W[7], W[2], W[5], W[8]];
+  const image = mul3(transposed, mul3(G, W));
+  for (let i = 0; i < 3; i += 1) {
+    for (let j = 0; j < 3; j += 1) {
+      const scale = Math.sqrt(Math.abs(G[4 * i] * G[4 * j])) || 1;
+      if (Math.abs(image[3 * i + j] - G[3 * i + j]) > tolerance * scale) return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * The operations that are symmetries of the cell's lattice at all: those whose
+ * rotation W (row-major, fractional, in the cell's basis) has det W = ±1 and
+ * keeps the metric, W^T G W = G with G = L L^T (L: rows a, b, c), within a
+ * relative tolerance. A symmetry search can hand back rounded matrices that
+ * are none for a cell whose lattice lacks part of the crystal's symmetry (a
+ * 3×2×1 supercell of a hexagonal crystal): singular ones, det ±2, or
+ * unimodular ones that are no isometry ([-1,0,0, -2,1,0, 0,0,-1] is even an
+ * involution). Filter them out before conventionalTransform and
+ * symmetryElementsInCell, or the elements of operations the crystal does not
+ * have are drawn.
+ * @param {SeitzOperation[]} operations row-major
+ * @param {number[][]} lattice rows a, b, c of the cell (Cartesian)
+ * @param {{tolerance?: number}} [options] tolerance: relative, on each entry
+ *   of the metric (default 1e-2; a wrong matrix misses by order 1)
+ * @returns {SeitzOperation[]}
+ */
+export function isometryOperations(operations, lattice, { tolerance = 1e-2 } = {}) {
+  const list = operations ?? [];
+  if (!lattice || lattice.length !== 3) return [...list];
+  const G = metricOf(lattice);
+  return list.filter(({ rotation }) => isIsometry(rotation, G, tolerance));
 }
 
 /**
@@ -870,9 +935,10 @@ function trigonalAxis(rotations) {
  * Pbnm cell lists "b ⊥ [100]" where its conventional Pnma has a ⊥ [001]. A
  * supercell or a primitive cell of a centred lattice (|det P| ≠ 1) has
  * glides that are no half lattice vector of its own, or centrings it does not
- * show; there they are read in the conventional cell (conventionalFrame).
- * Without P (the cell is the conventional one, or it is not known) the
- * letters are the cell's own.
+ * show; there they are read in a conventional cell: the one the supercell's
+ * axes divide into when there is one, else the conventional cell itself
+ * (letterAxes). Without P (the cell is the conventional one, or it is not
+ * known) the letters are the cell's own.
  * @param {number[] | null | undefined} conventional row-major P
  * @returns {boolean}
  */
@@ -881,45 +947,51 @@ export function lettersInOwnAxes(conventional) {
   return Math.abs(Math.abs(det3(conventional)) - 1) < 1e-6;
 }
 
+/** This cell's rotations as another frame sees them, x_frame = P x: P W P^-1, the integral ones. */
+function conjugatedRotations(P, rotations) {
+  const inverse = inverse3(P);
+  return rotations.map((W) => mul3(P, mul3(W, inverse)))
+    .filter((W) => W.every((v) => nearlyInteger(v, 1e-6))).map((W) => W.map((v) => Math.round(v) + 0));
+}
+
 /**
- * How to read glide letters in the conventional cell when the operations are
- * in another cell. P takes this cell's fractional coordinates to the
- * conventional cell's, x_conv = P x (+ an origin shift, which neither a glide
- * vector nor a plane's orientation sees). The conventional cell's centrings
- * are this cell's lattice vectors and centrings seen through P, modulo 1: a
- * supercell's extra translations become whole conventional vectors, a
- * primitive cell's vectors become the centrings it hides. Its rotations are
- * P W P^-1.
+ * How to read glide letters in another frame than the cell's own: the
+ * conventional cell, or (letterFrames) a conventional cell with the axes on
+ * screen. P takes this cell's fractional coordinates to the frame's, x_frame
+ * = P x (+ an origin shift, which neither a glide vector nor a plane's
+ * orientation sees). The frame's centrings are this cell's lattice vectors
+ * and centrings seen through P, modulo 1: a supercell's extra translations
+ * become whole vectors there, a primitive cell's vectors the centrings it
+ * hides. Its rotations are P W P^-1.
+ *
+ * A supercell can keep only a subgroup without the 3-fold (an orthohexagonal
+ * or 2×1×1 cell of a hexagonal crystal): `threefold`, the lattice's 3-fold in
+ * the frame's axes, then still reads its planes by the hexagonal rule.
  * @param {number[]} P row-major
  * @param {number[][]} centrings this cell's
  * @param {number[][]} rotations this cell's, row-major
+ * @param {number[] | null} threefold row-major, in the frame's axes
+ * @param {number[] | null} metric this cell's G = L L^T, to tell the shortest glide
  */
-function conventionalFrame(P, centrings, rotations) {
+function letterFrame(P, centrings, rotations, threefold, metric) {
   const inverse = inverse3(P);
+  // The lattice seen through P, modulo 1: the group the images of this cell's
+  // axes and centrings generate. (A box of small translations is not enough:
+  // a frame as oblique as moyo's monoclinic cells can be needs long ones.)
+  const generators = [...[0, 1, 2].map((i) => [P[i], P[3 + i], P[6 + i]]), ...centrings.map((c) => apply3(P, c))]
+    .map((v) => v.map(mod1)).filter((v) => v.some((x) => x > 1e-5 && x < 1 - 1e-5));
   /** @type {number[][]} */
-  const conventional = [[0, 0, 0]];
-  for (const c of centrings) {
-    for (let x = -2; x <= 2; x += 1) {
-      for (let y = -2; y <= 2; y += 1) {
-        for (let z = -2; z <= 2; z += 1) {
-          const v = apply3(P, add3(c, [x, y, z])).map(mod1);
-          if (!conventional.some((u) => u.every((w, k) => Math.abs(w - v[k]) < 1e-5))) conventional.push(v);
-        }
-      }
+  const frameCentrings = [[0, 0, 0]];
+  const known = (v) => frameCentrings.some((u) => u.every((w, k) => Math.abs(w - v[k]) < 1e-5 || Math.abs(Math.abs(w - v[k]) - 1) < 1e-5));
+  for (let i = 0; i < frameCentrings.length && frameCentrings.length <= 512; i += 1) {
+    for (const g of generators) {
+      const v = add3(frameCentrings[i], g).map(mod1);
+      if (!known(v)) frameCentrings.push(v);
     }
   }
-  const conjugated = rotations.map((W) => mul3(P, mul3(W, inverse)))
-    .filter((W) => W.every((v) => nearlyInteger(v, 1e-6))).map((W) => W.map((v) => Math.round(v) + 0));
-  const context = letterContext(conjugated, conventional);
-  // A supercell can keep only a subgroup without the 3-fold (moyo gives the
-  // operations that are integral in the cell: an orthohexagonal or 2x1x1 cell
-  // of a hexagonal crystal). The conventional cell is in a standard setting,
-  // where only hexagonal axes have rotations that are no signed permutation
-  // (x-y, -y, -z), so there the 3-fold is the axes' own 3+ about [001].
-  if (!context.trigonal && conjugated.some((W) => !signedPermutation(W))) {
-    context.trigonal = trigonalAxis([HEXAGONAL_THREEFOLD]);
-  }
-  return { P, inverse, context };
+  const context = letterContext(conjugatedRotations(P, rotations), frameCentrings);
+  if (!context.trigonal && threefold) context.trigonal = trigonalAxis([threefold]);
+  return { P, inverse, context, metric, shortest: true };
 }
 
 /** 3+ about [001] in hexagonal axes: -y, x-y, z. */
@@ -928,6 +1000,93 @@ const HEXAGONAL_THREEFOLD = [0, -1, 0, 1, -1, 0, 0, 0, 1];
 /** Whether each row of W holds a single +/-1. */
 function signedPermutation(W) {
   return [0, 1, 2].every((i) => row(W, i).map(Math.abs).sort().join() === '0,0,1');
+}
+
+/**
+ * Per axis of the cell, the largest n with a_i / n a lattice vector of the
+ * crystal (its centrings are the translations the cell's operations hold):
+ * 2 along each axis of a 2×2×2 supercell, 1 for a cell whose axes are
+ * primitive lattice vectors.
+ * @param {number[][]} centrings
+ * @returns {number[]}
+ */
+function axisDivisions(centrings) {
+  return [0, 1, 2].map((i) => {
+    let best = 1;
+    for (let n = 2; n <= centrings.length; n += 1) {
+      const v = [0, 0, 0];
+      v[i] = 1 / n;
+      if (inLattice(v, centrings)) best = n;
+    }
+    return best;
+  });
+}
+
+/**
+ * Which frame each plane's letters are read in, given x_conv = P x
+ * (symmetryElementsInCell's `conventional`).
+ *
+ *   own           P absent, or |det P| = 1: the conventional cell in another
+ *                 setting (lettersInOwnAxes) - its own axes.
+ *   reduced       a supercell whose axes, divided by the largest n_i that
+ *                 leave lattice vectors (axisDivisions), span a conventional
+ *                 cell, |det(P diag(1/n))| = 1: a 2×2×2 supercell of the cell
+ *                 on screen, whatever turn the conventional frame was given.
+ *                 Its letters are that cell's, in the axes on screen, so a
+ *                 glide along the on-screen b is b (and a quarter of it).
+ *   conventional  any other cell (a primitive cell of a centred lattice, an
+ *                 orthohexagonal or √2×√2 supercell): the conventional cell.
+ * @param {number[] | null | undefined} P row-major
+ * @param {SeitzOperation[]} operations the cell's, row-major (its centrings
+ *   are the translations among them)
+ * @returns {{frame: 'own' | 'reduced' | 'conventional', divisions: number[]}}
+ */
+export function letterAxes(P, operations) {
+  return letterAxesOf(P, centringVectors(operations ?? []));
+}
+
+/**
+ * @param {number[] | null | undefined} P
+ * @param {number[][]} centrings
+ * @returns {{frame: 'own' | 'reduced' | 'conventional', divisions: number[]}}
+ */
+function letterAxesOf(P, centrings) {
+  const divisions = axisDivisions(centrings);
+  if (lettersInOwnAxes(P)) return { frame: 'own', divisions };
+  const scaled = Math.abs(det3(P)) / (divisions[0] * divisions[1] * divisions[2]);
+  const reduced = divisions.some((n) => n > 1) && Math.abs(scaled - 1) < 1e-6;
+  return { frame: reduced ? 'reduced' : 'conventional', divisions };
+}
+
+/**
+ * Every frame the letters of one cell are read in (see letterAxes): the cell's
+ * own, the conventional cell's (each plane's conventionalSymbol, which the
+ * space-group symbol is matched against), and the one its letters are shown
+ * in. `hexagonal`: the crystal is hexagonal or trigonal; undefined guesses it
+ * from the rotations the cell keeps.
+ */
+function letterFrames(rotations, centrings, P, hexagonal, metric) {
+  const own = letterContext(rotations, centrings);
+  if (!P) return { own, frame: null, shown: null };
+  // In the conventional cell, a standard setting, only hexagonal axes have
+  // rotations that are no signed permutation (x-y, -y, -z): without being
+  // told, a cell that kept one of those is hexagonal, and its 3-fold is the
+  // axes' own 3+ about [001]. An orthohexagonal cell can keep none of them
+  // (only y,x,z and its kin), which is why the caller should say.
+  const isHexagonal = hexagonal ?? conjugatedRotations(P, rotations).some((W) => !signedPermutation(W));
+  const frame = letterFrame(P, centrings, rotations, isHexagonal ? HEXAGONAL_THREEFOLD : null, metric);
+  const { frame: axes, divisions } = letterAxesOf(P, centrings);
+  if (axes === 'own') return { own, frame, shown: null };
+  if (axes === 'conventional') return { own, frame, shown: frame };
+  // x_reduced = N x, N = diag(n); the conventional frame is x_conv = P N^-1 x_reduced.
+  const N = [divisions[0], 0, 0, 0, divisions[1], 0, 0, 0, divisions[2]];
+  let threefold = null;
+  if (isHexagonal) {
+    const toConventional = mul3(P, inverse3(N));
+    const W = mul3(inverse3(toConventional), mul3(HEXAGONAL_THREEFOLD, toConventional));
+    if (W.every((v) => nearlyInteger(v, 1e-6))) threefold = W.map((v) => Math.round(v) + 0);
+  }
+  return { own, frame, shown: { ...letterFrame(N, centrings, rotations, threefold, metric), shortest: false } };
 }
 
 /**
@@ -1012,20 +1171,36 @@ function lineAnchor(direction, point) {
  * @param {SeitzOperation[]} operations row-major, in the cell's own basis,
  *   centring translations included (moyo's operations for a conventional cell;
  *   for any other cell, its extra lattice translations too)
- * @param {{handedness?: number, conventional?: number[] | null}} [options]
+ * @param {{handedness?: number, conventional?: number[] | null, hexagonal?: boolean,
+ *   lattice?: number[][] | null}} [options]
  *   handedness: the sign of the lattice's determinant. A left-handed basis
  *   mirrors the screw senses. conventional: for a cell that is not the
  *   conventional one, the row-major P with x_conv = P x. The glide letters of
- *   a supercell or a primitive cell are then read in the conventional cell,
- *   those of another setting in its own axes (lettersInOwnAxes); every plane's
- *   conventionalSymbol is read in the conventional cell.
+ *   another setting are then read in its own axes, those of a supercell that
+ *   divides into conventional cells in such a cell with the axes on screen,
+ *   those of any other cell in the conventional cell (letterAxes); every
+ *   plane's conventionalSymbol is read in the conventional cell.
+ *   hexagonal: the crystal is hexagonal or trigonal (space groups 143-194),
+ *   so planes containing its 3-fold axis are lettered by the hexagonal rule
+ *   even in a cell that keeps no 3-fold; left out, it is guessed from the
+ *   rotations the cell keeps, which an orthohexagonal cell can defeat.
+ *   lattice: the cell's rows a, b, c (Cartesian). Operations that are no
+ *   isometry of it are dropped (isometryOperations), and a glide read in
+ *   another frame is given as its shortest vector; without it, the shortest
+ *   in that frame's fractional coordinates.
  * @returns {SymmetryElement[]}
  */
-export function symmetryElementsInCell(operations, { handedness = 1, conventional = null } = {}) {
-  const centrings = centringVectors(operations);
+export function symmetryElementsInCell(operations, {
+  handedness = 1, conventional = null, hexagonal = undefined, lattice = null,
+} = {}) {
+  const usable = lattice ? isometryOperations(operations, lattice) : operations;
+  const centrings = centringVectors(usable);
   /** @type {Map<string, any>} */
   const byRotation = new Map();
-  for (const op of operations) {
+  for (const op of usable) {
+    // A matrix that is no crystallographic rotation (rotationType null) is
+    // no operation of a crystal: leave it out of everything, letters included.
+    if (rotationType(op.rotation) === null) continue;
     const key = op.rotation.join(',');
     if (!byRotation.has(key)) byRotation.set(key, { W: op.rotation, translations: [] });
     const entry = byRotation.get(key);
@@ -1036,11 +1211,7 @@ export function symmetryElementsInCell(operations, { handedness = 1, conventiona
   }
 
   const rotations = [...byRotation.values()].map(({ W }) => W);
-  const letters = {
-    own: letterContext(rotations, centrings),
-    frame: conventional ? conventionalFrame(conventional, centrings, rotations) : null,
-    ownAxes: lettersInOwnAxes(conventional),
-  };
+  const letters = letterFrames(rotations, centrings, conventional, hexagonal, lattice ? metricOf(lattice) : null);
 
   /** @type {Map<string, any>} */
   const found = new Map();
@@ -1292,9 +1463,10 @@ function collectLine(found, info, located, intrinsic, centrings, periods) {
 }
 
 /**
- * A reflection's plane, its letter read in the cell's own axes or in the
- * conventional cell (letters.ownAxes), and the conventional letter as well.
- * @param {{own: LetterContext, frame: any, ownAxes: boolean}} letters
+ * A reflection's plane, its letter read in the frame the cell shows its
+ * letters in (letterFrames: its own axes, a conventional cell with the axes on
+ * screen, or the conventional cell), and the conventional letter as well.
+ * @param {{own: LetterContext, frame: any, shown: any}} letters
  */
 function collectPlane(found, info, located, intrinsic, letters) {
   const h = info.h;
@@ -1308,7 +1480,9 @@ function collectPlane(found, info, located, intrinsic, letters) {
   }
   const own = classifyGlide(intrinsic, h, letters.own);
   const conventional = letters.frame ? conventionalGlide(intrinsic, h, letters.frame) : null;
-  const glide = (!letters.ownAxes && conventional) || own;
+  let glide = own;
+  if (letters.shown === letters.frame) glide = conventional ?? own;
+  else if (letters.shown) glide = conventionalGlide(intrinsic, h, letters.shown) ?? own;
   const op = operationToXyz(info.W, add3(located, glide.vector));
   found.set(id, {
     id,
@@ -1331,17 +1505,66 @@ function collectPlane(found, info, located, intrinsic, letters) {
 }
 
 /**
- * classifyGlide in the conventional cell: the glide vector and the plane's
- * normal taken there, the letter read there, the canonical vectors brought
- * back into this cell. Null when the normal does not map to a lattice plane
- * there (P was not a cell transformation).
+ * classifyGlide in another frame (letterFrame): the glide vector and the
+ * plane's normal taken there, the letter read there, the vectors it names
+ * brought back into this cell. Null when the normal does not map to a lattice
+ * plane there (P was not a cell transformation).
+ *
+ * The letter names the glide modulo the lattice vectors in the plane, and its
+ * canonical vector there can be a long one in this cell - (u + c)/2 of a
+ * hexagonal-rule n is 3/2 of a rhombohedral axis - so in the conventional
+ * frame of a cell with other axes each vector is given as the shortest of its
+ * coset (shortestGlide). The two glides of a double glide plane e differ by a
+ * centring vector in the plane, so theirs are only shortened by the frame's
+ * whole vectors, or both would become one. A supercell that reads its letters
+ * in a conventional cell with its own axes (frame.shortest false) shows that
+ * cell's canonical vectors, as the conventional cell would.
  */
 function conventionalGlide(g, h, frame) {
   const hc = conventionalNormal(h, frame);
   if (!hc) return null;
   const glide = classifyGlide(apply3(frame.P, g), hc, frame.context);
-  const back = (v) => tidy(apply3(frame.inverse, v));
+  const back = (v) => tidy(apply3(frame.inverse, frame.shortest ? shortestGlide(v, hc, frame, glide.letter !== 'e') : v));
   return { letter: glide.letter, vector: back(glide.vector), glides: glide.glides.map(back) };
+}
+
+/**
+ * The shortest vector of v's coset modulo the frame's lattice vectors lying in
+ * the plane h (its centrings too, unless `withCentrings` is false): Cartesian
+ * length when the frame knows the cell's metric, else the frame's fractional
+ * one. v itself on a tie, so a canonical vector that is already shortest
+ * (a/2, c/2, (a+b)/2) stays.
+ * @param {number[]} v in the frame
+ * @param {number[]} h the plane's primitive normal in the frame
+ * @param {{inverse: number[], context: LetterContext, metric: number[] | null}} frame
+ * @param {boolean} withCentrings
+ */
+function shortestGlide(v, h, frame, withCentrings) {
+  if (v.every((c) => Math.abs(c) < 1e-9)) return v;
+  const lattice = planeLattice(h, frame.context.centrings, frame.context.cache);
+  const basis = lattice.basis;
+  const inPlane = withCentrings ? lattice.inPlane : [[0, 0, 0]];
+  const size = (w) => {
+    if (!frame.metric) return dot3(w, w);
+    const x = apply3(frame.inverse, w);
+    return dot3(x, apply3(frame.metric, x));
+  };
+  let best = v;
+  let bestSize = size(v);
+  const steps = basis ? [-2, -1, 0, 1, 2] : [0];
+  for (const c of inPlane) {
+    for (const i of steps) {
+      for (const j of steps) {
+        const w = basis ? add3(add3(v, c), add3(scale3(basis[0], i), scale3(basis[1], j))) : add3(v, c);
+        const s = size(w);
+        if (s < bestSize - 1e-9 * Math.max(1, bestSize)) {
+          best = w;
+          bestSize = s;
+        }
+      }
+    }
+  }
+  return best;
 }
 
 function finishElement(raw) {
