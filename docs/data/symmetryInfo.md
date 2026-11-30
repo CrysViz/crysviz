@@ -51,8 +51,8 @@ in three families:
   hexagon with a triangle on alternate corners at each `-6` point. A `-3` point is always a
   centre too; it is listed and drawn once, as the `-3` — except where a `-6` sits on the same point
   (a 6/m site), which is listed and drawn as its `-6` and its centre `-1`. Where the `-3` axis only
-  touches the cell at its point (a corner of garnet's or diamond's cell), the ball alone is drawn
-  there, counted with that `-3`.
+  touches the cell at its point (a corner of garnet's or diamond's cell), only its open circle is
+  drawn there, counted with that `-3`.
 
 **What is drawn first: Representatives.** A cell holds far more elements than can be read at once (a
 cubic one, hundreds), so showing them starts with **Representatives**: one element for each
@@ -72,8 +72,9 @@ draws its centre nearest the middle; P1 has nothing to draw.
 the axes along it and the planes that contain it, every copy in the cell (the planes across it,
 the other axes and the inversion centres are left out, and the card says how many). **View down**
 then turns the camera to look straight down that direction, keeping the zoom — the picture the
-International Tables draw for the group: axes as their symbols, planes as lines (solid for a
-mirror, dashed for a glide). Click the part again, or **Representatives**, to go back.
+International Tables draw for the group: axes as their symbols, planes as lines in the Tables'
+styles (solid for a mirror; dashed, dotted, dash-dot or dash-dot-dot for a glide, with arrows for
+a `d`). Click the part again, or **Representatives**, to go back.
 
 **Everything** draws every element in the cell. Elements are shown on every face and edge of the
 cell they meet (an axis on a cell edge is drawn on all four edges). A busy cell — a family with
@@ -85,8 +86,8 @@ Representatives and direction views always draw them.
 
 **Graphical symbols of symmetry elements** (open the first time; it stays as you leave it) — the
 International Tables' term — is also where you choose what is drawn. It says where the symbols come
-from: rotation axes, inversion centres and rotoinversions as in the International Tables (Vol. A,
-2.1.2), screw axes and glide planes in a simplified 3D form. Then, family by family, it lists each
+from: the International Tables (Vol. A, 2.1.2), set in 3D — axes where they leave the cell, plane
+outlines drawn edge by edge as the Tables draw a plane seen edge-on. Then, family by family, it lists each
 symbol of the group with its tick, its glyph as in the 3D view, a short name and how many of its
 elements are drawn of those in the cell. Hover a line for the full meaning — for example `2₁`:
 twofold screw axis, turn 180° and move ½ along the axis; `-4`: fourfold rotoinversion, turn 90° and
@@ -133,9 +134,10 @@ supercell":
   new structure: a supercell gets every copy of each element in it. Positions and directions in the
   list are in that cell's axes. A cell that is the conventional one in another setting (its axes in
   another order or direction, another origin or cell choice — Pbnm for Pnma, say) reads the glide
-  letters in its own axes too, so a line reads `b ⊥ [100]` there; a supercell reads them as the
-  conventional cell would with the axes on screen (a glide along the b on screen is a `b`), and a
-  primitive cell of a centred lattice keeps the conventional cell's letters. The card says which (when the relation
+  letters in its own axes too, so a line reads `b ⊥ [100]` there; an n₁×n₂×n₃ supercell reads
+  them as the conventional cell would with the axes on screen (a glide along the b on screen is a
+  `b`), and any other cell — a primitive cell of a centred lattice, an orthohexagonal or √2×√2
+  cell — keeps the conventional cell's letters. The card says which (when the relation
   to the conventional cell cannot be worked out, the letters are read in the cell's own axes and may
   differ from the tables). The symbol's parts are taken to the same cell: a rhombohedral cell's
   3-fold axis is its [111], a cell with its axes in another order shows each part on the axis it is

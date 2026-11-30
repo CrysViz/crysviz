@@ -1343,10 +1343,15 @@ function symbolViewHtml(model, on, ticked) {
       && !isAlongDirection(e, part.direction, model.lattice))).length;
     const crossing = groupByLatticeTranslation(shown.filter((e) => e.family === 'axes'
       && !isAlongDirection(e, part.direction, model.lattice))).length;
-    // The points left out, by what they are: the inversion centres, the -4 points, ...
-    const points = sortSymbols(new Set(shown.filter((e) => e.family === 'inversion'
-      && !isAlongDirection(e, part.direction, model.lattice)).map((e) => e.symbol)))
-      .map((sym) => (sym === '-1' ? 'the inversion centres' : `the ${escapeHtml(symbolMeaning(sym)?.label ?? sym)} points`));
+    // The points left out, by what they are: the inversion centres, the -4
+    // points, ... - "the other -3 points" where those along it are drawn.
+    const pointsOn = shown.filter((e) => e.family === 'inversion');
+    const keptPoints = new Set(pointsOn.filter((e) => isAlongDirection(e, part.direction, model.lattice))
+      .map((e) => e.symbol));
+    const points = sortSymbols(new Set(pointsOn.filter((e) => !isAlongDirection(e, part.direction, model.lattice))
+      .map((e) => e.symbol)))
+      .map((sym) => (sym === '-1' ? 'the inversion centres'
+        : `the ${keptPoints.has(sym) ? 'other ' : ''}${escapeHtml(symbolMeaning(sym)?.label ?? sym)} points`));
     const left = [across ? `${across} ${across === 1 ? 'plane' : 'planes'}` : '',
       crossing ? `${crossing} ${crossing === 1 ? 'axis' : 'axes'}` : ''].filter(Boolean).join(' and ');
     const out = [left ? `${left} across it` : '', points.join(' and ')].filter(Boolean).join(', and ');
