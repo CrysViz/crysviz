@@ -585,13 +585,57 @@ const asuCellChoice = new WeakMap();
  * x_conv = P x for the structure moyo just analysed (getConvUnit's result), or
  * null when it cannot be told (conventionalTransform).
  */
-function conventionalFrameOf(result, structure) {
+function conventionalFrameOf(result, structure, tolerance = defaultSymprec()) {
   try {
     return conventionalTransform(structure.lattice, result.lattice, result.std_rotation,
-      rowMajorOperations(result.operations ?? []));
+      trueOperations(rowMajorOperations(result.operations ?? []), structure, tolerance));
   } catch {
     return null;
   }
+}
+
+/**
+ * The operations that really are symmetry operations of the structure. For a
+ * supercell that breaks the lattice's symmetry (a 3×1×1 cell of a cubic
+ * crystal, say) moyo reports rounded matrices that are none: singular ones,
+ * det ±2 ones, unimodular ones that are no isometry of the cell. None of them
+ * may draw an element, count as a rotation or decide a letter. Kept: W with
+ * det ±1 and Wᵀ G W = G (G the cell's metric, within the tolerance), mapping
+ * every atom moyo saw (the visible ones) onto an atom of its species.
+ * @param {Array<{rotation: number[], translation: number[]}>} operations row-major, fractional, the cell's
+ * @param {any} structure
+ * @param {number} tolerance moyo's, in Å
+ */
+function trueOperations(operations, structure, tolerance) {
+  const L = structure.lattice;
+  const G = [0, 1, 2].map((i) => [0, 1, 2].map((j) => L[i][0] * L[j][0] + L[i][1] * L[j][1] + L[i][2] * L[j][2]));
+  const longest = Math.sqrt(Math.max(G[0][0], G[1][1], G[2][2]));
+  const metricTol = 4 * tolerance * longest + 1e-6;
+  const atomTol = 2 * tolerance + 1e-6;
+  const atoms = (structure.atoms ?? []).map((atom, i) => ({ atom, species: structure.elements?.[i] }))
+    .filter(({ atom }) => !atom.hidden && atom.position?.every(Number.isFinite));
+  const cartesian = (f) => [0, 1, 2].map((k) => f[0] * L[0][k] + f[1] * L[1][k] + f[2] * L[2][k]);
+  return operations.filter(({ rotation: W, translation: w }) => {
+    const det = W[0] * (W[4] * W[8] - W[5] * W[7]) - W[1] * (W[3] * W[8] - W[5] * W[6])
+      + W[2] * (W[3] * W[7] - W[4] * W[6]);
+    if (Math.abs(Math.abs(det) - 1) > 1e-6) return false;
+    for (let i = 0; i < 3; i += 1) {
+      for (let j = 0; j < 3; j += 1) {
+        let g = 0;
+        for (let k = 0; k < 3; k += 1) for (let l = 0; l < 3; l += 1) g += W[3 * k + i] * G[k][l] * W[3 * l + j];
+        if (Math.abs(g - G[i][j]) > metricTol) return false;
+      }
+    }
+    return atoms.every(({ atom, species }) => {
+      const x = atom.position;
+      const y = [0, 1, 2].map((r) => W[3 * r] * x[0] + W[3 * r + 1] * x[1] + W[3 * r + 2] * x[2] + w[r]);
+      return atoms.some((other) => {
+        if (other.species !== species) return false;
+        const d = y.map((v, k) => v - other.atom.position[k]).map((v) => v - Math.round(v));
+        return Math.hypot(...cartesian(d)) <= atomTol;
+      });
+    });
+  });
 }
 
 /**
@@ -689,10 +733,13 @@ const BUSY_FAMILY = 60;
  * group needs, and the elements of the others cannot be drawn in it.
  */
 function pointGroupOrder(number) {
-  const ranges = [[2, 1], [5, 2], [9, 2], [15, 4], [24, 4], [46, 4], [74, 8], [82, 4], [88, 8], [122, 8],
-    [142, 16], [146, 3], [148, 6], [161, 6], [167, 12], [174, 6], [176, 12], [190, 12], [194, 24],
-    [199, 12], [206, 24], [230, 48]];
-  if (number === 1) return 1;
+  // [last group number of a crystal class, its order]: 1, -1, 2, m, 2/m,
+  // 222, mm2, mmm, 4, -4, 4/m, 422, 4mm, -42m, 4/mmm, 3, -3, 32, 3m, -3m, 6,
+  // -6, 6/m, 622, 6mm, -6m2, 6/mmm, 23, m-3, 432, -43m, m-3m.
+  const ranges = [[1, 1], [2, 2], [5, 2], [9, 2], [15, 4], [24, 4], [46, 4], [74, 8], [80, 4], [82, 4],
+    [88, 8], [98, 8], [110, 8], [122, 8], [142, 16], [146, 3], [148, 6], [155, 6], [161, 6], [167, 12],
+    [173, 6], [174, 6], [176, 12], [182, 12], [186, 12], [190, 12], [194, 24], [199, 12], [206, 24],
+    [214, 24], [220, 24], [230, 48]];
   for (const [last, order] of ranges) if (number <= last) return order;
   return 0;
 }
@@ -876,8 +923,8 @@ async function computeSymmetryElements(tolerance, setStatus, { families, previou
   /** @type {{description: string, conventional: number[] | null} | null} */
   let here = null;
   if (!isConventionalCellDisplayed(result, structure, tolerance)) {
-    const frame = conventionalFrameOf(result, selected);
-    const description = describeCell(frame, rowMajorOperations(result.operations ?? []));
+    const frame = conventionalFrameOf(result, selected, tolerance);
+    const description = describeCell(frame, trueOperations(rowMajorOperations(result.operations ?? []), selected, tolerance));
     let choice = symElCellChoice.get(selected);
     if (!choice) {
       choice = await askSymmetryElementsCell(description);
@@ -910,7 +957,8 @@ async function computeSymmetryElements(tolerance, setStatus, { families, previou
   const [a, b, c] = structure.lattice;
   const det = a[0] * (b[1] * c[2] - b[2] * c[1]) - a[1] * (b[0] * c[2] - b[2] * c[0])
     + a[2] * (b[0] * c[1] - b[1] * c[0]);
-  const cellOperations = rowMajorOperations(operations);
+  // Only true symmetry operations of what is on screen (see trueOperations).
+  const cellOperations = trueOperations(rowMajorOperations(operations), structure, tolerance);
   const elements = symmetryElementsInCell(cellOperations, {
     handedness: Math.sign(det) || 1,
     conventional: here?.conventional ?? null,
