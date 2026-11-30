@@ -1,6 +1,7 @@
 // The Showroom window: videos of the structure for presentations.
 //
-// Two modes share the frame rate, area and overlay settings (each keeps its own size):
+// Two modes share the frame rate, area and overlay settings (each keeps its
+// own size and quality):
 // - Showroom 360°: the structure turns once around a chosen axis at a chosen
 //   speed. Preview plays it live in the viewport; Record renders every frame
 //   offline at the chosen resolution (render/ShowroomModule.js recordTurntable)
@@ -31,7 +32,8 @@ import {
   tracerSamplesPerFrame, viewRegionPixels, showroomFrameSize, isTracerPipelineActive,
   computeContentScreenBox, turnCenterOnScreen, IMAGE_EXPORT_BLOCKED_REASON,
   TURN_SECONDS_MIN, TURN_SECONDS_MAX, TURN_SECONDS_DEFAULT, FRAME_RATES, DEFAULT_FPS, RESOLUTIONS,
-  DEFAULT_RESOLUTION, clampTurnSeconds, cleanFps, degreesPerSecond, turnFrameCount, pickBitrate,
+  DEFAULT_RESOLUTION, QUALITIES, DEFAULT_QUALITY, clampTurnSeconds, cleanFps, degreesPerSecond,
+  turnFrameCount, pickBitrate,
   formatElapsed, videoFileName, recordingLimitSeconds, estimateBytes, MAX_RECORDING_BYTES,
   isPngCaptureInProgress,
 } from '../render/index.js';
@@ -49,6 +51,8 @@ import {
  * @property {string} resolution the turntable's size, a RESOLUTIONS id
  * @property {string} freeResolution the free recording's size: it samples
  *   the live view, so a preset above the view's own pixels only upscales
+ * @property {string} quality the turntable's bitrate, a QUALITIES id
+ * @property {string} freeQuality the free recording's
  * @property {string} area an AREAS id
  * @property {boolean} structureOnly
  */
@@ -83,6 +87,8 @@ const DEFAULTS = {
   fps: DEFAULT_FPS,
   resolution: DEFAULT_RESOLUTION,
   freeResolution: 'screen',
+  quality: DEFAULT_QUALITY,
+  freeQuality: DEFAULT_QUALITY,
   area: 'view',
   structureOnly: false,
 };
@@ -102,6 +108,8 @@ function loadSettings() {
     fps: cleanFps(p.fps),
     resolution: pick(p.resolution, RESOLUTIONS.map((r) => r.id), DEFAULTS.resolution),
     freeResolution: pick(p.freeResolution, RESOLUTIONS.map((r) => r.id), DEFAULTS.freeResolution),
+    quality: pick(p.quality, QUALITIES.map((q) => q.id), DEFAULTS.quality),
+    freeQuality: pick(p.freeQuality, QUALITIES.map((q) => q.id), DEFAULTS.freeQuality),
     area: pick(p.area, AREAS.map(([id]) => id), DEFAULTS.area),
     structureOnly: !!p.structureOnly,
   };
@@ -116,6 +124,11 @@ function saveSettings() {
 /** The Size of the current mode (each mode keeps its own). */
 function modeResolution() {
   return settings.mode === 'free' ? settings.freeResolution : settings.resolution;
+}
+
+/** The Quality of the current mode (each mode keeps its own). */
+function modeQuality() {
+  return settings.mode === 'free' ? settings.freeQuality : settings.quality;
 }
 
 // ---- the region, remembered for the browser session ---------------------------
@@ -287,14 +300,17 @@ function createShowroomDom() {
   speed.append(speedHead, speedControls);
   turn.append(turnRow, speed);
 
-  // Shared settings.
-  const fps = selectField('showroomFps', 'Frame rate', FRAME_RATES.map((f) => [f, `${f} fps`]));
+  // Shared settings (Size and Quality: each mode its own).
   const resolution = selectField('showroomResolution', 'Size', RESOLUTIONS.map((r) => [r.id, r.label]));
+  const quality = selectField('showroomQuality', 'Quality', QUALITIES.map((q) => [q.id, q.label]));
+  const sizeRow = document.createElement('div');
+  sizeRow.className = 'showroom-row';
+  sizeRow.append(resolution.wrap, quality.wrap);
+  const fps = selectField('showroomFps', 'Frame rate', FRAME_RATES.map((f) => [f, `${f} fps`]));
+  const area = selectField('showroomArea', 'Area', AREAS.map(([id, label]) => [id, label]));
   const sharedRow = document.createElement('div');
   sharedRow.className = 'showroom-row';
-  sharedRow.append(fps.wrap, resolution.wrap);
-  const area = selectField('showroomArea', 'Area', AREAS.map(([id, label]) => [id, label]));
-  area.wrap.classList.add('showroom-field-wide');
+  sharedRow.append(fps.wrap, area.wrap);
 
   const onlyRow = document.createElement('label');
   onlyRow.className = 'showroom-check';
@@ -303,7 +319,7 @@ function createShowroomDom() {
   structureOnly.id = 'showroomStructureOnly';
   onlyRow.append(structureOnly, document.createTextNode('Structure only (no axes, colour bars, legend)'));
 
-  fieldset.append(turn, sharedRow, area.wrap, onlyRow);
+  fieldset.append(turn, sizeRow, sharedRow, onlyRow);
 
   const info = document.createElement('p');
   info.className = 'showroom-info';
@@ -341,7 +357,7 @@ function createShowroomDom() {
   root.append(modes, fieldset, info, note, actions, progress, status);
   return {
     root, modeTurn, modeFree, fieldset, turn, axis: axis.select, direction: direction.select,
-    slider, seconds, degOut, fps: fps.select, resolution: resolution.select, area: area.select,
+    slider, seconds, degOut, fps: fps.select, resolution: resolution.select, quality: quality.select, area: area.select,
     structureOnly, info, note, previewBtn, recordBtn, startBtn, progress, fill, progressText,
     cancelBtn, status,
   };
@@ -363,6 +379,7 @@ export function buildShowroomPanel(body) {
   els.seconds.value = String(settings.seconds);
   els.fps.value = String(settings.fps);
   els.resolution.value = modeResolution();
+  els.quality.value = modeQuality();
   els.area.value = settings.area;
   els.structureOnly.checked = settings.structureOnly;
 
@@ -374,15 +391,20 @@ export function buildShowroomPanel(body) {
     settings.axis = /** @type {TurnAxis} */ (els.axis.value);
     settings.direction = els.direction.value === 'cw' ? 'cw' : 'ccw';
     settings.fps = cleanFps(Number(els.fps.value));
-    if (settings.mode === 'free') settings.freeResolution = els.resolution.value;
-    else settings.resolution = els.resolution.value;
+    if (settings.mode === 'free') {
+      settings.freeResolution = els.resolution.value;
+      settings.freeQuality = els.quality.value;
+    } else {
+      settings.resolution = els.resolution.value;
+      settings.quality = els.quality.value;
+    }
     settings.area = els.area.value;
     settings.structureOnly = els.structureOnly.checked;
     saveSettings();
     preview?.update({ axis: settings.axis, sign: sign() });
     refresh();
   };
-  for (const el of [els.axis, els.direction, els.fps, els.resolution, els.area, els.structureOnly]) {
+  for (const el of [els.axis, els.direction, els.fps, els.resolution, els.quality, els.area, els.structureOnly]) {
     el.addEventListener('change', onSetting);
   }
   const onSpeed = (value, from) => {
@@ -421,7 +443,10 @@ function setMode(mode) {
   if (mode !== 'turntable') stopPreview();
   settings.mode = mode;
   saveSettings();
-  if (els) els.resolution.value = modeResolution();
+  if (els) {
+    els.resolution.value = modeResolution();
+    els.quality.value = modeQuality();
+  }
   refresh();
 }
 
@@ -480,20 +505,21 @@ function refresh() {
   const { crop, aspect } = plannedArea();
   const size = showroomFrameSize({ resolution: modeResolution(), crop, aspect });
   const fps = settings.fps;
+  const quality = modeQuality();
   const frames = turnFrameCount(fps, settings.seconds);
   const parts = [`${size.width}×${size.height}`, `${fps} fps`];
   if (turntable) parts.push(`${frames} frames (${formatNumber(frames / fps)} s, loops)`);
-  const extra = { size, fps, seconds: turntable ? frames / fps : 0 };
-  // The format depends on size and rate only: ask the encoder again only
-  // when one of those changed (the speed slider fires this per step).
-  const probeKey = `${size.width}x${size.height}@${fps}${turntable ? '' : ':live'}`;
+  const extra = { size, fps, quality, seconds: turntable ? frames / fps : 0 };
+  // The format depends on size, rate and bitrate only: ask the encoder again
+  // only when one of those changed (the speed slider fires this per step).
+  const probeKey = `${size.width}x${size.height}@${fps}:${quality}${turntable ? '' : ':live'}`;
   if (probeKey === lastProbe.key && lastProbe.done) {
     setInfo(lastProbe.format, parts, extra, lastProbe.failed);
   } else {
     setInfo(null, parts);
     const token = ++probeToken;
     lastProbe = { key: probeKey, done: false, format: null, failed: false };
-    probeVideoFormat({ width: size.width, height: size.height, fps, realtime: !turntable }).then((format) => {
+    probeVideoFormat({ width: size.width, height: size.height, fps, quality, realtime: !turntable }).then((format) => {
       if (token !== probeToken) return;
       lastProbe = { key: probeKey, done: true, format, failed: false };
       setInfo(format, parts, extra);
@@ -513,7 +539,7 @@ function refresh() {
   }
   if (!turntable) {
     if (isTracerPipelineActive()) notes.push('Ray tracing is on: the recording shows the view refining as it does on screen.');
-    const limit = recordingLimitSeconds(pickBitrate({ width: size.width, height: size.height, fps, codec: lastProbe.format?.codec ?? 'avc' }));
+    const limit = recordingLimitSeconds(pickBitrate({ width: size.width, height: size.height, fps, quality, codec: lastProbe.format?.codec ?? 'avc' }));
     notes.push(`Kept in memory until saved: stops by itself at ${Math.round(MAX_RECORDING_BYTES / 1e6)} MB `
       + `(about ${Math.max(1, Math.round(limit / 60))} min at this size; longer while the view is still).`);
     const px = viewRegionPixels(crop);
@@ -529,10 +555,12 @@ function refresh() {
 }
 
 /**
- * The format line: "MP4 (H.264) · 1920×1080 · 30 fps · 360 frames … · ~12 Mbit/s, ≈18 MB".
+ * The format line: "MP4 (H.264) · 1920×1080 · 30 fps · 360 frames … · ~12 Mbit/s, ≈18 MB"
+ * (a free recording, of no set length: "… · ~12 Mbit/s, up to ≈90 MB/min").
  * @param {VideoFormatPlan | null} format null while probing (or none found)
  * @param {string[]} parts
- * @param {{size: {width: number, height: number}, fps: number, seconds: number} | null} [extra] null while probing
+ * @param {{size: {width: number, height: number}, fps: number, quality: string, seconds: number} | null} [extra]
+ *   null while probing
  * @param {boolean} [failed]
  */
 function setInfo(format, parts, extra = null, failed = false) {
@@ -540,9 +568,13 @@ function setInfo(format, parts, extra = null, failed = false) {
   const head = failed ? 'Video unavailable' : format ? format.label : (extra ? 'No video encoder in this browser' : '…');
   let rate = '';
   if (format && extra) {
-    const bps = pickBitrate({ width: extra.size.width, height: extra.size.height, fps: extra.fps, codec: format.codec });
+    const bps = pickBitrate({ width: extra.size.width, height: extra.size.height, fps: extra.fps, codec: format.codec, quality: extra.quality });
     rate = ` · ~${formatNumber(bps / 1e6)} Mbit/s`;
+    // The rate is a target: a turn moves the whole picture all the time and
+    // comes close to it; a free recording of a mostly still view stays far
+    // below it.
     if (extra.seconds > 0) rate += `, ≈${formatSize(estimateBytes(bps, extra.seconds))}`;
+    else rate += `, up to ≈${formatSize(estimateBytes(bps, 60))}/min`;
   }
   els.info.textContent = `${head} · ${parts.join(' · ')}${rate}`;
 }
@@ -696,7 +728,7 @@ async function recordShowroom() {
     area = await chooseArea('● Record');
     if (area) {
       size = showroomFrameSize({ resolution: settings.resolution, crop: area.crop, aspect: area.aspect });
-      format = await probeVideoFormat({ width: size.width, height: size.height, fps });
+      format = await probeVideoFormat({ width: size.width, height: size.height, fps, quality: settings.quality });
       if (!format) setStatus('This browser cannot record video.');
     }
   } finally {
@@ -714,7 +746,7 @@ async function recordShowroom() {
     const { blob } = await recordTurntable({
       axis: settings.axis, sign: sign(), secondsPerTurn: settings.seconds, fps,
       width: size.width, height: size.height, crop: area.crop, structureOnly: settings.structureOnly,
-      format, signal: abort.signal,
+      format, quality: settings.quality, signal: abort.signal,
       onProgress: ({ frame, fraction }) => updateProgress(fraction, `Frame ${frame} / ${frames}`),
     });
     const name = videoFileName(currentBaseName(), 'showroom', format.extension);
@@ -810,10 +842,11 @@ async function beginFreeRecording() {
     if (!area) return;
     const size = showroomFrameSize({ resolution: settings.freeResolution, crop: area.crop, aspect: area.aspect });
     const fps = settings.fps;
-    format = await probeVideoFormat({ width: size.width, height: size.height, fps, realtime: true });
+    const quality = settings.freeQuality;
+    format = await probeVideoFormat({ width: size.width, height: size.height, fps, quality, realtime: true });
     if (!format) { setStatus('This browser cannot record video.'); return; }
     rec = await startFreeRecording({
-      crop: area.crop, width: size.width, height: size.height, fps, structureOnly: settings.structureOnly, format,
+      crop: area.crop, width: size.width, height: size.height, fps, structureOnly: settings.structureOnly, format, quality,
       onAutoStop: (reason, error) => { void stopFreeRecording({ reason, error }); },
     });
   } catch (e) {

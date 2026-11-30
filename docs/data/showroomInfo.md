@@ -1,6 +1,6 @@
 # Showroom
 
-Videos of the structure for talks and slides. Open it from **Files ▸ Download ▸ Video…** (or search for *video*). Two modes share the frame rate and area settings; each keeps its own size.
+Videos of the structure for talks and slides. Open it from **Files ▸ Download ▸ Video…** (or search for *video*). Two modes share the frame rate and area settings; each keeps its own size and quality.
 
 ## Showroom 360°
 
@@ -18,7 +18,9 @@ With ray or path tracing on, every frame is traced to full quality, which can ta
 
 Like a screen recording of the 3D view: **● Start recording**, then work as usual — rotate, zoom, play a trajectory, switch settings. This window folds up to its title bar so it does not cover the view, and a small **REC** pill shows the time; drag the pill elsewhere if it is in the way. **■ Stop** (or **Esc**, when no dialog, menu or search is open and you are not typing in a field) ends the recording and downloads `<structure>_recording.mp4`. Closing this window or loading a new structure also stops it and saves what was recorded.
 
-The video shows the view as drawn on screen, so the size starts at **As on screen**, which records it pixel for pixel; larger sizes are upscaled (the window says so). Each mode remembers its own size.
+The video shows the view as drawn on screen, so the size starts at **As on screen**, which records it pixel for pixel; **½ of screen** records it at half the width and height (a quarter of the pixels, a much smaller file); larger sizes are upscaled (the window says so). Each mode remembers its own size and quality.
+
+The axes gizmo, colour bars and composition legend are drawn onto every frame the way **Download ▸ Image…** draws them: the same Min/Max and ticks on the colour bars, the gizmo rendered sharp at the video's size, everything where it sits on screen.
 
 - The video is kept in memory until it is saved, so a recording stops by itself at 250 MB of video (the window shows roughly how many minutes that is at the chosen size; a mostly still view lasts much longer) or after 30 minutes, and saves.
 - Resizing the view (the browser window, the side panel) also stops and saves the recording: the area would no longer show the same part of the scene.
@@ -30,9 +32,10 @@ While a video is being recorded, **Download ▸ Image…** is unavailable: an im
 ## Shared settings
 
 - **Frame rate**: 24, 30 or 60 fps.
-- **Size**: **720p**, **1080p** and **4K** set the short side (1920×1080 for a 16:9 area, 1080×1080 for a square one); **As on screen** uses the area's own pixels. Very large sizes are limited to what the graphics card and the video encoder accept. Showroom 360° starts at 1080p, the free recording at As on screen.
+- **Size**: **480p**, **720p**, **1080p** and **4K** set the short side (1920×1080 for a 16:9 area, 1080×1080 for a square one); **As on screen** uses the area's own pixels and **½ of screen** half as many in each direction. Very large sizes are limited to what the graphics card and the video encoder accept. Showroom 360° starts at 1080p, the free recording at As on screen.
+- **Quality**: how many bits per second the video may use. **Balanced** keeps thin bonds and cell edges sharp while everything moves; **Small file** uses 40 % of that — lines soften a little in motion, fine for slides and e-mail; **High** doubles it, for footage you want to edit further. The line under the settings shows the rate and the estimated file size (for a free recording, per minute of motion: a mostly still view takes far less). Together with a smaller size this is what makes a video light: at 30 fps a 10-second turn is about 15 MB at 1080p Balanced, 6 MB at 1080p Small file and under 2 MB at 480p Small file.
 - **Area**: the **Whole view**, or a **Region** framed with the same crop tool as the image export, which opens when you press Record or Start. Its shape starts at 16:9, 4:3 or 1:1 (**Lock aspect** keeps it) or free; the last region is remembered until the tab is closed.
-- **Structure only** leaves out the axes gizmo, colour bars and composition legend, which are otherwise in the video where they sit on screen.
+- **Structure only** leaves out the axes gizmo, colour bars and composition legend, which are otherwise in the video where they sit on screen, drawn as in an image export of the same area.
 - What is drawn in the 3D scene is in the video, atom labels, charges and measurements included. Labels that are page elements laid over the view — the Bond Length histogram's **Show distances** labels — are not, as in image exports; nor are windows, menus or the recording pill.
 
 The line under the settings tells the format: **MP4 (H.264)** where the browser can encode it (plays in PowerPoint, Keynote, QuickTime and browsers), else **WebM** (VP9 or VP8). The video stays on your computer: nothing is uploaded.

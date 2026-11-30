@@ -17,11 +17,15 @@ export const DEFAULT_FPS = 30;
  * Output sizes. A preset fixes the SHORT edge (720p is 1280×720 at 16:9 and
  * 720×720 at 1:1, a portrait region becomes 720 wide), so any region shape
  * keeps the vertical resolution its name promises; 'screen' records the
- * region pixel for pixel as the view draws it.
- * @type {{id: string, label: string, shortEdge: number | null}[]}
+ * region pixel for pixel as the view draws it, 'half' at half that in each
+ * direction (a quarter of the pixels: a free recording samples the view
+ * down to it, a 360° turn renders it so).
+ * @type {{id: string, label: string, shortEdge: number | null, screenScale?: number}[]}
  */
 export const RESOLUTIONS = [
-  { id: 'screen', label: 'As on screen', shortEdge: null },
+  { id: 'screen', label: 'As on screen', shortEdge: null, screenScale: 1 },
+  { id: 'half', label: '½ of screen', shortEdge: null, screenScale: 0.5 },
+  { id: '480p', label: '480p', shortEdge: 480 },
   { id: '720p', label: '720p', shortEdge: 720 },
   { id: '1080p', label: '1080p', shortEdge: 1080 },
   { id: '4k', label: '4K', shortEdge: 2160 },
@@ -99,7 +103,8 @@ export function evenFloor(n) {
  * @param {{resolution: string, aspect: number, screenWidth?: number, screenHeight?: number,
  *   maxDim?: number, maxPixels?: number}} opts
  *   aspect: width/height of what is recorded (the region, or the whole view);
- *   screenWidth/screenHeight: its size in device pixels (for 'screen');
+ *   screenWidth/screenHeight: its size in device pixels (for 'screen' and
+ *   'half');
  *   maxDim/maxPixels: the caller's limits (GPU, encoder) on top of
  *   MAX_FRAME_DIM / MAX_FRAME_PIXELS.
  * @returns {{width: number, height: number}} even, within the limits, at the
@@ -112,8 +117,11 @@ export function videoFrameSize({ resolution, aspect, screenWidth = 0, screenHeig
   let w;
   let h;
   if (preset.shortEdge == null) {
-    w = screenWidth > 0 ? screenWidth : 1280;
-    h = screenHeight > 0 ? screenHeight : Math.round(w / a);
+    const sw = screenWidth > 0 ? screenWidth : 1280;
+    const sh = screenHeight > 0 ? screenHeight : Math.round(sw / a);
+    const scale = preset.screenScale ?? 1;
+    w = sw * scale;
+    h = sh * scale;
   } else if (a >= 1) {
     h = preset.shortEdge;
     w = h * a;
@@ -131,20 +139,44 @@ export function videoFrameSize({ resolution, aspect, screenWidth = 0, screenHeig
 }
 
 /**
+ * The Quality setting: a factor on the target bitrate (pickBitrate).
+ * Balanced is the rate the line art needs to stay sharp while the whole
+ * picture moves; Small file takes 40 % of it (thin lines soften and fine
+ * detail smears a little while things move — fine for slides, mail, a
+ * mostly still view); High doubles it, for a frame that is all motion or a
+ * clip to edit further.
+ * @type {{id: string, label: string, factor: number}[]}
+ */
+export const QUALITIES = [
+  { id: 'small', label: 'Small file', factor: 0.4 },
+  { id: 'balanced', label: 'Balanced', factor: 1 },
+  { id: 'high', label: 'High', factor: 2 },
+];
+export const DEFAULT_QUALITY = 'balanced';
+
+/** The bitrate factor of a QUALITIES id (Balanced's for anything else). @param {string} [quality] */
+export function qualityFactor(quality) {
+  return (QUALITIES.find((q) => q.id === quality) || QUALITIES.find((q) => q.id === DEFAULT_QUALITY)).factor;
+}
+
+/**
  * Target bitrate (bits/s). Structures are line art: thin bonds and cell
  * edges on a flat background, the whole picture moving every frame of a
  * turntable — what generic "web video" rates smear. 1080p30 H.264 gets
- * 12 Mbit/s (about 1.5× the common streaming recommendation), scaled
- * sub-linearly with pixels (bigger frames compress better per pixel) and with
- * frame rate (at 60 fps consecutive frames differ less); VP9 needs about 30 %
- * less for the same quality, VP8 a bit more.
- * @param {{width: number, height: number, fps: number, codec?: string | null}} opts
+ * 12 Mbit/s at Balanced quality (about 1.5× the common streaming
+ * recommendation), scaled sub-linearly with pixels (bigger frames compress
+ * better per pixel) and with frame rate (at 60 fps consecutive frames differ
+ * less); VP9 needs about 30 % less for the same quality, VP8 a bit more.
+ * The quality factor scales the rate and its floor (1 Mbit/s at Balanced,
+ * for tiny frames); the ceiling is the encoder's.
+ * @param {{width: number, height: number, fps: number, codec?: string | null, quality?: string}} opts
  */
-export function pickBitrate({ width, height, fps, codec = 'avc' }) {
+export function pickBitrate({ width, height, fps, codec = 'avc', quality = DEFAULT_QUALITY }) {
   const pixels = Math.max(1, width * height) / (1920 * 1080);
   const codecFactor = codec === 'vp9' ? 0.7 : codec === 'vp8' ? 1.2 : 1;
-  const bps = 12e6 * pixels ** 0.9 * (Math.max(1, fps) / 30) ** 0.7 * codecFactor;
-  return Math.round(Math.min(80e6, Math.max(1e6, bps)));
+  const q = qualityFactor(quality);
+  const bps = 12e6 * pixels ** 0.9 * (Math.max(1, fps) / 30) ** 0.7 * codecFactor * q;
+  return Math.round(Math.min(80e6, Math.max(1e6 * q, bps)));
 }
 
 // H.264 levels: [level_idc, max macroblocks per frame, max macroblocks per

@@ -11,9 +11,16 @@
 // an API capture) is refused, and Esc only stops it when no field, dialog,
 // palette or menu wants the key; an encoder failure stops it at once and
 // saves what was encoded (or says nothing could be). A keyboard pan ends the
-// preview, and auto-rotation turned off during one stays off. Containers are
-// checked by signature ('ftyp' box / EBML header) and, where ffprobe exists,
-// by frame count and duration.
+// preview, and auto-rotation turned off during one stays off. Sizes: "½ of
+// screen" and 480p record the expected frame sizes, and Quality sets the
+// encoder's bitrate (and the file size). A free recording draws the
+// overlays as a PNG export of the same area and size does: the same texts
+// at the same places (a floating colour bar's Min/Max and ticks, the axes
+// legend), the gizmo rendered in the same box, and the decoded frame's
+// pixels agree with the PNG there; Structure only draws none of them, and
+// the live gizmo is left as it was. Containers are checked by signature
+// ('ftyp' box / EBML header) and, where ffprobe exists, by frame count and
+// duration.
 'use strict';
 const fs = require('fs');
 const path = require('path');
@@ -92,6 +99,57 @@ function frameDiffs(file, width, height, pairs) {
     for (let k = 0; k < size; k++) sum += Math.abs(fa[k] - fb[k]);
     return sum / size;
   });
+}
+
+/** Raw RGB of an image or of a video's last frame, decoded by ffmpeg (null
+ *  without it). */
+function rgbOf(file, { lastFrame = false, width = 0, height = 0 } = {}) {
+  try {
+    const raw = execFileSync('ffmpeg', ['-v', 'error', ...(lastFrame ? ['-sseof', '-0.5'] : []), '-i', file,
+      '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'], { maxBuffer: 1 << 30, timeout: 60000 });
+    return lastFrame ? raw.subarray(raw.length - width * height * 3) : raw;
+  } catch { return null; }
+}
+
+/** The pixels of `rect` (output pixels, in width-wide RGB images) where
+ *  `png` has ink — differs from the plain background `bg` — and how far
+ *  `frame` is from it there, against how far the ink is from the
+ *  background: an overlay missing from the frame, moved or drawn otherwise
+ *  makes the two about equal. */
+function inkAgreement(frame, png, bg, width, rect) {
+  let n = 0;
+  let diff = 0;
+  let ink = 0;
+  for (let y = Math.max(0, Math.floor(rect.y)); y < Math.floor(rect.y + rect.height); y++) {
+    for (let x = Math.max(0, Math.floor(rect.x)); x < Math.min(width, Math.floor(rect.x + rect.width)); x++) {
+      const i = (y * width + x) * 3;
+      let fromBg = 0;
+      let d = 0;
+      for (let c = 0; c < 3; c++) {
+        fromBg += Math.abs(png[i + c] - bg[c]);
+        d += Math.abs(frame[i + c] - png[i + c]);
+      }
+      if (fromBg < 60) continue;
+      n++;
+      diff += d / 3;
+      ink += fromBg / 3;
+    }
+  }
+  return { pixels: n, diff: n ? +(diff / n).toFixed(2) : NaN, ink: n ? +(ink / n).toFixed(2) : NaN };
+}
+
+/** Mean absolute RGB difference from the colour `bg` inside `rect`. */
+function meanDiffFrom(img, bg, width, rect) {
+  let sum = 0;
+  let n = 0;
+  for (let y = Math.max(0, Math.floor(rect.y)); y < Math.floor(rect.y + rect.height); y++) {
+    for (let x = Math.max(0, Math.floor(rect.x)); x < Math.min(width, Math.floor(rect.x + rect.width)); x++) {
+      const i = (y * width + x) * 3;
+      for (let c = 0; c < 3; c++) sum += Math.abs(img[i + c] - bg[c]);
+      n += 3;
+    }
+  }
+  return n ? sum / n : NaN;
 }
 
 /** Run `action` and return the download it triggers. */
@@ -579,6 +637,242 @@ async function downloadOf(page, action, timeout = 120000) {
   H.check('a failure before any frame: stopped, nothing downloaded, and the window says so',
     !!nothing && !failDownload && !(await page.$('#showroomRecIndicator')), await page.textContent('#showroomStatus'));
   for (let i = errors.length - 1; i >= 0; i--) if (/injected encoder failure|recording failed/.test(errors[i])) errors.splice(i, 1);
+
+  // --- Size and Quality: ½ of screen, 480p; the bitrate follows Quality ---------------
+  await H.setSelect(page, 'showroomArea', 'view');
+  const viewPx = await page.evaluate(async () => (await import('./render/index.js')).viewRegionPixels(null));
+  const even = (n) => Math.max(2, 2 * Math.floor(n / 2));
+  const wantHalf = { width: even(viewPx.width / 2), height: even(viewPx.height / 2) };
+  const want480 = viewPx.width >= viewPx.height
+    ? { width: even((480 * viewPx.width) / viewPx.height), height: 480 }
+    : { width: 480, height: even((480 * viewPx.height) / viewPx.width) };
+  const infoAt = async (size, quality) => {
+    await H.setSelect(page, 'showroomResolution', size);
+    await H.setSelect(page, 'showroomQuality', quality);
+    await H.waitFor(page, () => /Mbit\/s/.test(document.getElementById('showroomInfo').textContent), { timeout: 10000, interval: 100 });
+    const text = await page.textContent('#showroomInfo');
+    const [, w, h] = text.match(/(\d+)×(\d+)/) || [];
+    return { text, width: Number(w), height: Number(h), mbps: Number((text.match(/~([\d.]+) Mbit\/s/) || [])[1]) };
+  };
+  const half = await infoAt('half', 'balanced');
+  H.check('"½ of screen" is half the view\'s pixels each way, even', half.width === wantHalf.width && half.height === wantHalf.height,
+    `${half.text} want ${wantHalf.width}×${wantHalf.height} (view ${viewPx.width}×${viewPx.height})`);
+  const sd = await infoAt('480p', 'balanced');
+  H.check('480p sets the short side to 480', sd.width === want480.width && sd.height === want480.height, `${sd.text} want ${want480.width}×${want480.height}`);
+  const small = await infoAt('480p', 'small');
+  const high = await infoAt('480p', 'high');
+  H.check('Quality sets the bitrate: Small file 0.4×, High 2× Balanced',
+    Math.abs(small.mbps / sd.mbps - 0.4) < 0.05 && Math.abs(high.mbps / sd.mbps - 2) < 0.1,
+    `${small.mbps} / ${sd.mbps} / ${high.mbps} Mbit/s`);
+  H.check('the free recording\'s line estimates the size per minute', /up to ≈[\d.]+ (MB|kB)\/min/.test(high.text), high.text);
+  const quality360 = await page.evaluate(() => {
+    document.getElementById('showroomModeTurntable').click();
+    const q = document.getElementById('showroomQuality').value;
+    document.getElementById('showroomModeFree').click();
+    return { turn: q, free: document.getElementById('showroomQuality').value };
+  });
+  H.check('each mode keeps its own Quality', quality360.turn === 'balanced' && quality360.free === 'high', JSON.stringify(quality360));
+  // The same motion (auto-rotation) at Small file and at High.
+  const setAutoRotation = (on) => page.evaluate(async (spin) => {
+    const { app, general } = await import('./state/store.js');
+    const THREE = await import('./external/three/three.module.js');
+    general.autoRandomEnabled = spin;
+    app.angularVelocity = spin ? new THREE.Vector3(0.1, 0.6, 0) : null;
+  }, on);
+  await setAutoRotation(true);
+  const spinSizes = {};
+  for (const q of ['small', 'high']) {
+    await H.setSelect(page, 'showroomResolution', 'half');
+    await H.setSelect(page, 'showroomQuality', q);
+    await page.click('#showroomStartBtn');
+    await page.waitForSelector('#showroomRecIndicator', { timeout: 10000 });
+    await page.waitForTimeout(2500);
+    const clip = await downloadOf(page, () => page.click('#showroomRecStopBtn'));
+    const m = probe(clip.file);
+    spinSizes[q] = { bytes: clip.size, frames: m?.frames };
+    await page.waitForTimeout(300);
+  }
+  await setAutoRotation(false);
+  await settledCamera(page);
+  H.check('a moving view at High makes a much bigger file than at Small file', spinSizes.high.bytes > 1.8 * spinSizes.small.bytes,
+    JSON.stringify(spinSizes));
+
+  // --- a free recording draws the overlays as the image export does ------------------
+  // A floating colour bar (forces 0 .. 0.011 eV/Å, ticks 0.0025 …) next to
+  // the gizmo and its axes legend: the frame and a PNG export of the same
+  // area at the same size draw the same texts at the same places and the
+  // gizmo in the same box (a spy on the canvas painter both draw with), and
+  // the decoded frame's pixels agree with the PNG's there.
+  const FORCES = [
+    '5', 'Lattice="8 0 0 0 8 0 0 0 8" Properties=species:S:1:pos:R:3:forces:R:3',
+    'Na 1 1 1   0.0001 0 0', 'Cl 4 1 1   0 0.002 0', 'Na 1 4 1   0 0 0.0084', 'Cl 4 4 1   0.003 0 0', 'Na 1 1 4   0 0 0',
+  ].join('\n');
+  await page.evaluate(async (text) => (await import('./core/crystal-viewer.js')).loadStructure(text, 'small.xyz'), FORCES);
+  await page.waitForTimeout(1200);
+  await page.evaluate(() => { const t = document.getElementById('showForcesToggle'); if (!t.checked) t.click(); });
+  await page.waitForTimeout(500);
+  await page.evaluate(async () => (await import('./ui/panels/PanelManager.js')).openPanel('forces'));
+  await page.waitForTimeout(500);
+  await H.setSelect(page, 'forceColorMapSelect', 'viridis');
+  await page.evaluate(async () => {
+    const { listActiveColorBars } = await import('./ui/ColorBarRegistry.js');
+    listActiveColorBars().find((b) => b.id === 'force').instance.floatAtAnchor({ edgeX: 'left', offsetX: 60, edgeY: 'bottom', offsetY: 200 });
+    (await import('./ui/panels/PanelManager.js')).closePanel('forces');
+  });
+  await page.waitForTimeout(600);
+  // Everything the canvas painter draws, while window.__paintLog is a list.
+  await page.evaluate(async () => {
+    const { CanvasPainter } = await import('./render/exportPainters.js');
+    const { app } = await import('./state/store.js');
+    const P = CanvasPainter.prototype;
+    const r = (v) => Math.round(v * 100) / 100;
+    const log = (entry) => { if (window.__paintLog) window.__paintLog.push(entry); };
+    const { text, richText, image, gradientRect } = P;
+    P.text = function spyText(str, x, y, opts = {}) {
+      log(`text ${str} @${r(x)},${r(y)} ${r(opts.fontPx || 0)}px`);
+      return text.call(this, str, x, y, opts);
+    };
+    P.richText = function spyRichText(raw, x, y, opts = {}) {
+      log(`legend ${raw} @${r(x)},${r(y)}`);
+      return richText.call(this, raw, x, y, opts);
+    };
+    P.gradientRect = function spyGradient(x, y, w, h, rad, opts) {
+      log(`bar @${r(x)},${r(y)} ${r(w)}×${r(h)}`);
+      return gradientRect.call(this, x, y, w, h, rad, opts);
+    };
+    P.image = function spyImage(el, x, y, w, h) {
+      log(`image ${el === app.gizmoRenderer?.domElement ? 'gizmo' : el.className} @${r(x)},${r(y)} ${r(w)}×${r(h)}`);
+      return image.call(this, el, x, y, w, h);
+    };
+    window.__videoConfigs = [];
+    const configure = VideoEncoder.prototype.configure;
+    VideoEncoder.prototype.configure = function spyConfigure(cfg) {
+      window.__videoConfigs.push({ width: cfg.width, height: cfg.height, bitrate: cfg.bitrate });
+      return configure.call(this, cfg);
+    };
+  });
+  const liveGizmo = () => page.evaluate(async () => {
+    const { app } = await import('./state/store.js');
+    const c = app.gizmoRenderer.domElement;
+    return { w: c.width, h: c.height, css: `${c.style.width}×${c.style.height}`, pr: app.gizmoRenderer.getPixelRatio() };
+  });
+  const gizmoBefore = await liveGizmo();
+  await H.setSelect(page, 'showroomResolution', 'half');
+  await H.setSelect(page, 'showroomQuality', 'high');
+  await page.evaluate(() => { window.__paintLog = []; window.__videoConfigs.length = 0; });
+  await page.click('#showroomStartBtn');
+  await page.waitForSelector('#showroomRecIndicator', { timeout: 10000 });
+  await page.waitForTimeout(1500);
+  const overlayRec = await downloadOf(page, () => page.click('#showroomRecStopBtn'));
+  const freeRun = await page.evaluate(async () => {
+    const { pickBitrate } = await import('./render/index.js');
+    const log = window.__paintLog;
+    window.__paintLog = null;
+    const cfg = window.__videoConfigs[0];
+    const fps = Number(document.getElementById('showroomFps').value);
+    return { log, cfg, want: cfg && pickBitrate({ width: cfg.width, height: cfg.height, fps, codec: 'avc', quality: 'high' }) };
+  });
+  await page.waitForTimeout(300);
+  const gizmoAfter = await liveGizmo();
+  H.check('the live gizmo is left at its own size after the recording', JSON.stringify(gizmoAfter) === JSON.stringify(gizmoBefore),
+    `${JSON.stringify(gizmoBefore)} → ${JSON.stringify(gizmoAfter)}`);
+  H.check('½ of screen, High: the encoder gets half the view at the High bitrate',
+    !!freeRun.cfg && freeRun.cfg.bitrate === freeRun.want && freeRun.cfg.width === wantHalf.width && freeRun.cfg.height === wantHalf.height,
+    JSON.stringify(freeRun.cfg));
+  const overlayMeta = probe(overlayRec.file);
+  if (overlayMeta) {
+    H.check('"½ of screen" records half the view\'s pixels', overlayMeta.width === wantHalf.width && overlayMeta.height === wantHalf.height,
+      `${overlayMeta.width}×${overlayMeta.height}`);
+  }
+  const W = freeRun.cfg?.width ?? wantHalf.width;
+  const Hh = freeRun.cfg?.height ?? wantHalf.height;
+  const exported = await page.evaluate(async ({ w, h }) => {
+    const { captureSceneToPng } = await import('./render/index.js');
+    const { cropToOutputRect, viewFraction, gizmoOutputRect, colorToCss } = await import('./render/ImageExportModule.js');
+    const { listActiveColorBars } = await import('./ui/ColorBarRegistry.js');
+    const { app } = await import('./state/store.js');
+    window.__paintLog = [];
+    const blob = await captureSceneToPng({ width: w, height: h });
+    const log = window.__paintLog;
+    window.__paintLog = null;
+    const buf = new Uint8Array(await blob.arrayBuffer());
+    let bin = '';
+    for (let i = 0; i < buf.length; i += 0x8000) bin += String.fromCharCode(...buf.subarray(i, i + 0x8000));
+    const viewRect = document.getElementById('view').getBoundingClientRect();
+    const full = { x0: 0, y0: 0, x1: 1, y1: 1 };
+    const bar = listActiveColorBars().find((b) => b.id === 'force').instance;
+    const s = bar.getSettings();
+    const bg = colorToCss(app.scene.background);
+    return {
+      log, png: btoa(bin),
+      labels: [s.minText, s.maxText, ...s.ticks.map((t) => t.label)],
+      barRect: cropToOutputRect(viewFraction(bar.getVisualRect(), viewRect), full, w, h),
+      gizmoRect: gizmoOutputRect(w, h, full, viewRect),
+      bg: [1, 3, 5].map((i) => parseInt(bg.slice(i, i + 2), 16)),
+    };
+  }, { w: W, h: Hh });
+  const uniq = (l) => [...new Set(l || [])].sort();
+  const freeSet = uniq(freeRun.log);
+  const exportSet = uniq(exported.log);
+  H.check('the frame draws what the PNG export draws, at the same places (texts, colour bar, gizmo box)',
+    freeSet.length > 0 && JSON.stringify(freeSet) === JSON.stringify(exportSet),
+    JSON.stringify({ onlyVideo: freeSet.filter((e) => !exportSet.includes(e)), onlyPng: exportSet.filter((e) => !freeSet.includes(e)) }));
+  H.check('the colour bar\'s Min/Max and ticks are in the video (0 … 0.011, 0.0025 …)',
+    exported.labels.includes('0.011') && exported.labels.includes('0.0025')
+    && exported.labels.every((l) => freeSet.some((e) => e.startsWith(`text ${l} @`))), JSON.stringify(exported.labels));
+  H.check('the gizmo is drawn into the video, rendered as the export renders it', freeSet.some((e) => e.startsWith('image gizmo @')),
+    freeSet.filter((e) => e.startsWith('image')).join(' | '));
+  const pngFile = path.join(ARTIFACTS, 'showroom-overlay-export.png');
+  fs.writeFileSync(pngFile, Buffer.from(exported.png, 'base64'));
+  const frameRgb = rgbOf(overlayRec.file, { lastFrame: true, width: W, height: Hh });
+  const pngRgb = rgbOf(pngFile);
+  if (frameRgb && pngRgb && exported.barRect && exported.gizmoRect) {
+    try {
+      execFileSync('ffmpeg', ['-y', '-v', 'error', '-sseof', '-0.5', '-i', overlayRec.file, '-update', '1', path.join(ARTIFACTS, 'showroom-overlay-frame.png')]);
+    } catch { /* the comparison below does not need it */ }
+    const out = {};
+    for (const [name, rect] of [['colour bar', exported.barRect], ['gizmo', exported.gizmoRect]]) {
+      out[name] = inkAgreement(frameRgb, pngRgb, exported.bg, W, rect);
+    }
+    H.check('decoded frame and PNG export agree pixel by pixel over the colour bar and the gizmo',
+      Object.values(out).every(({ pixels, diff, ink }) => pixels > 40 && diff < ink / 2.5), JSON.stringify(out));
+  }
+
+  // Structure only: none of it, in the frame or drawn at all.
+  await page.evaluate(() => { const c = document.getElementById('showroomStructureOnly'); if (!c.checked) c.click(); });
+  await H.setSelect(page, 'showroomResolution', '480p');
+  await H.setSelect(page, 'showroomQuality', 'small');
+  await page.evaluate(() => { window.__paintLog = []; window.__videoConfigs.length = 0; });
+  await page.click('#showroomStartBtn');
+  await page.waitForSelector('#showroomRecIndicator', { timeout: 10000 });
+  await page.waitForTimeout(1000);
+  const bareRec = await downloadOf(page, () => page.click('#showroomRecStopBtn'));
+  const bareRun = await page.evaluate(async () => {
+    const { pickBitrate } = await import('./render/index.js');
+    const { gizmoOutputRect } = await import('./render/ImageExportModule.js');
+    const log = window.__paintLog;
+    window.__paintLog = null;
+    const cfg = window.__videoConfigs[0];
+    const fps = Number(document.getElementById('showroomFps').value);
+    const viewRect = document.getElementById('view').getBoundingClientRect();
+    return {
+      log, cfg, want: cfg && pickBitrate({ width: cfg.width, height: cfg.height, fps, codec: 'avc', quality: 'small' }),
+      gizmoRect: cfg && gizmoOutputRect(cfg.width, cfg.height, { x0: 0, y0: 0, x1: 1, y1: 1 }, viewRect),
+    };
+  });
+  H.check('Structure only: no gizmo, colour bar or legend drawn into the video', Array.isArray(bareRun.log) && bareRun.log.length === 0,
+    (bareRun.log || []).slice(0, 4).join(' | '));
+  H.check('480p, Small file: the encoder gets 480p at the Small-file bitrate (0.4× Balanced)',
+    !!bareRun.cfg && bareRun.cfg.width === want480.width && bareRun.cfg.height === want480.height && bareRun.cfg.bitrate === bareRun.want,
+    JSON.stringify(bareRun.cfg));
+  const bareMeta = probe(bareRec.file);
+  if (bareMeta) H.check('480p records 480 rows', bareMeta.width === want480.width && bareMeta.height === want480.height, `${bareMeta.width}×${bareMeta.height}`);
+  const bareRgb = bareRun.cfg && rgbOf(bareRec.file, { lastFrame: true, width: bareRun.cfg.width, height: bareRun.cfg.height });
+  if (bareRgb && bareRun.gizmoRect) {
+    const d = meanDiffFrom(bareRgb, exported.bg, bareRun.cfg.width, bareRun.gizmoRect);
+    H.check('Structure only: the gizmo\'s corner is plain background in the frame', d < 4, `mean diff from background ${d.toFixed(2)}`);
+  }
+  await page.evaluate(() => { const c = document.getElementById('showroomStructureOnly'); if (c.checked) c.click(); });
 
   H.check('no page errors', errors.length === 0, errors.slice(0, 3).join(' | '));
   await H.finish(browser);

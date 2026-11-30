@@ -527,7 +527,7 @@ export function drawMeasurementLabels(painter, map) {
 export function drawGizmoAndLegend(painter, width, height, crop, viewRect) {
   const outRect = gizmoOutputRect(width, height, crop, viewRect);
   if (!outRect) return false;
-  const gsize = Math.max(16, Math.round(Math.max(outRect.width, outRect.height)));
+  const gsize = gizmoRenderSize(outRect);
   app.gizmoRenderer.setPixelRatio(1);
   app.gizmoRenderer.setSize(gsize, gsize, false);
   configureGizmoCameraProjection(app.gizmoCamera, 1);
@@ -547,6 +547,28 @@ export function drawGizmoAndLegend(painter, width, height, crop, viewRect) {
   const legendOut = axesLegendOutputRect(width, height, crop, viewRect);
   if (legendOut) drawAxesLegend(painter, legendOut);
   return true;
+}
+
+/** The square drawGizmoAndLegend renders the gizmo at, in pixels, for its
+ *  output rect. @param {{width: number, height: number}} outRect */
+export function gizmoRenderSize(outRect) {
+  return Math.max(16, Math.round(Math.max(outRect.width, outRect.height)));
+}
+
+/** Put the gizmo renderer back at its on-screen size and pixel ratio after
+ *  drawGizmoAndLegend sized it for an output. Its canvas is blank until the
+ *  gizmo is drawn again (the next render, or the caller's own render).
+ *  @param {number} pixelRatio the renderer's own, from before */
+export function restoreLiveGizmo(pixelRatio) {
+  if (!app.gizmoRenderer) return;
+  const gizmoDiv = document.getElementById('axesGizmo');
+  app.gizmoRenderer.setPixelRatio(pixelRatio);
+  const gw = (gizmoDiv && gizmoDiv.clientWidth) || 110;
+  const gh = (gizmoDiv && gizmoDiv.clientHeight) || 110;
+  app.gizmoRenderer.setSize(gw, gh);
+  if (app.gizmoCamera) {
+    configureGizmoCameraProjection(app.gizmoCamera, gw / gh);
+  }
 }
 
 /** The gizmo's output-pixel rect, or null when it is hidden or fully outside
@@ -1382,16 +1404,7 @@ async function renderStructureForExportImpl(opts, consume) {
     src.pipeline?.setSize?.(currentW, currentH);
     src.end?.();
 
-    const gizmoDiv = document.getElementById('axesGizmo');
-    if (app.gizmoRenderer && prevGizmoPR != null && gizmoResized) {
-      app.gizmoRenderer.setPixelRatio(prevGizmoPR);
-      const gw = (gizmoDiv && gizmoDiv.clientWidth) || 110;
-      const gh = (gizmoDiv && gizmoDiv.clientHeight) || 110;
-      app.gizmoRenderer.setSize(gw, gh);
-      if (app.gizmoCamera) {
-        configureGizmoCameraProjection(app.gizmoCamera, gw / gh);
-      }
-    }
+    if (prevGizmoPR != null && gizmoResized) restoreLiveGizmo(prevGizmoPR);
     if (src.isMain) requestRender();
   }
 }

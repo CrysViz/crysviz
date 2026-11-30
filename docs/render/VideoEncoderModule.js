@@ -75,15 +75,16 @@ async function firstSupported(codecs, { width, height, bitrate, fps, realtime })
 /**
  * What this browser will record a width×height clip at `fps` as. Asked fresh
  * each time (a handful of isConfigSupported calls): support depends on the
- * size (H.264 levels, hardware encoder limits).
- * @param {{width: number, height: number, fps: number, realtime?: boolean}} opts
+ * size (H.264 levels, hardware encoder limits) and the bitrate.
+ * @param {{width: number, height: number, fps: number, realtime?: boolean, quality?: string}} opts
+ *   quality: a videoPlan.js QUALITIES id (the bitrate, pickBitrate)
  * @returns {Promise<VideoFormatPlan | null>}
  */
-export async function probeVideoFormat({ width, height, fps, realtime = false }) {
+export async function probeVideoFormat({ width, height, fps, realtime = false, quality }) {
   const caps = { webCodecs: hasWebCodecs(), avc: null, vp9: null, vp8: null, recorderTypes: [] };
   if (caps.webCodecs) {
-    const opts = (codec) => ({ width, height, fps, realtime, bitrate: pickBitrate({ width, height, fps, codec }) });
-    caps.avc = await firstSupported(avcCodecCandidates(width, height, fps, pickBitrate({ width, height, fps, codec: 'avc' })), opts('avc'));
+    const opts = (codec) => ({ width, height, fps, realtime, bitrate: pickBitrate({ width, height, fps, codec, quality }) });
+    caps.avc = await firstSupported(avcCodecCandidates(width, height, fps, pickBitrate({ width, height, fps, codec: 'avc', quality })), opts('avc'));
     if (!caps.avc) caps.vp9 = await firstSupported([vp9CodecString(width, height, fps)], opts('vp9'));
     if (!caps.avc && !caps.vp9) caps.vp8 = await firstSupported(['vp8'], opts('vp8'));
   }
@@ -103,14 +104,16 @@ function abortError() {
 
 /**
  * Open a sink for one clip.
- * @param {{format: VideoFormatPlan, width: number, height: number, fps: number, realtime?: boolean}} opts
+ * @param {{format: VideoFormatPlan, width: number, height: number, fps: number, realtime?: boolean,
+ *   quality?: string}} opts
  *   realtime: frames arrive on the wall clock (free recording) rather than
- *   as fast as they can be rendered (turntable).
+ *   as fast as they can be rendered (turntable); quality: a videoPlan.js
+ *   QUALITIES id (the bitrate, pickBitrate).
  * @returns {Promise<VideoSink>}
  */
-export async function createVideoSink({ format, width, height, fps, realtime = false }) {
+export async function createVideoSink({ format, width, height, fps, realtime = false, quality }) {
   if (width % 2 || height % 2) throw new Error(`Video frames must have even dimensions (got ${width}×${height}).`);
-  const bitrate = pickBitrate({ width, height, fps, codec: format.codec });
+  const bitrate = pickBitrate({ width, height, fps, codec: format.codec, quality });
   return format.method === 'webcodecs'
     ? createWebCodecsSink({ format, width, height, fps, realtime, bitrate })
     : createRecorderSink({ format, width, height, fps, realtime, bitrate });
@@ -348,15 +351,15 @@ async function createRecorderSink({ format, width, height, fps, realtime, bitrat
  * @param {{frameCount: number, fps: number, width: number, height: number,
  *   renderFrame: (index: number) => Promise<CanvasImageSource>,
  *   onProgress?: (done: number, total: number) => void,
- *   signal?: AbortSignal, format?: VideoFormatPlan | null}} opts
+ *   signal?: AbortSignal, format?: VideoFormatPlan | null, quality?: string}} opts
  *   renderFrame must return a width×height image; format defaults to
- *   probeVideoFormat's choice.
+ *   probeVideoFormat's choice; quality: a videoPlan.js QUALITIES id.
  * @returns {Promise<{blob: Blob, format: VideoFormatPlan}>}
  */
-export async function recordFrames({ frameCount, fps, width, height, renderFrame, onProgress, signal, format = null }) {
-  const plan = format ?? await probeVideoFormat({ width, height, fps });
+export async function recordFrames({ frameCount, fps, width, height, renderFrame, onProgress, signal, format = null, quality }) {
+  const plan = format ?? await probeVideoFormat({ width, height, fps, quality });
   if (!plan) throw new Error('This browser cannot record video.');
-  const sink = await createVideoSink({ format: plan, width, height, fps });
+  const sink = await createVideoSink({ format: plan, width, height, fps, quality });
   try {
     for (let i = 0; i < frameCount; i++) {
       if (signal?.aborted) throw abortError();

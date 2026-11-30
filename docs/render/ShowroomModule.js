@@ -15,7 +15,8 @@
 //   (render/ImageExportModule.js renderStructureForExport) at the video's
 //   resolution, overlays (gizmo, colour bars, legend) included;
 // - the free recording, which samples the live view at a constant frame rate
-//   while the user works.
+//   while the user works, and draws the overlays on each frame the way the
+//   PNG export does, at the video's size.
 
 import * as THREE from '../external/three/three.module.js';
 import { app, general } from '../state/store.js';
@@ -24,10 +25,11 @@ import {
   requestRender, renderFrameNow, onFrameRendered, syncKeyLightToCamera, syncCameraDependentState,
 } from './AnimateModule.js';
 import {
-  renderStructureForExport, drawExportOverlays, gizmoOutputRect, axesLegendOutputRect,
-  drawAxesLegend, drawFloatingColorBars, drawCompositionLegend, colorToCss, blockImageCaptures,
+  renderStructureForExport, drawExportOverlays, drawGizmoAndLegend, gizmoOutputRect, gizmoRenderSize,
+  restoreLiveGizmo, computeExportViewMapping, mainExportSource, colorToCss, blockImageCaptures,
 } from './ImageExportModule.js';
 import { CanvasPainter } from './exportPainters.js';
+import { listActiveColorBars } from '../ui/ColorBarRegistry.js';
 import { recordFrames, createVideoSink } from './VideoEncoderModule.js';
 import {
   turntableAngle, turnFrameCount, previewAngle, clampTurnSeconds, cropToCanvasRect, videoFrameSize, MAX_FRAME_DIM,
@@ -297,12 +299,13 @@ export function stopTurntablePreview() {
  * ray/path tracer active, each frame is traced to convergence.
  * @param {{axis: TurnAxis, sign: 1|-1, secondsPerTurn: number, fps: number,
  *   width: number, height: number, crop?: Crop | null, structureOnly?: boolean,
- *   format?: VideoFormatPlan | null, signal?: AbortSignal,
+ *   format?: VideoFormatPlan | null, quality?: string, signal?: AbortSignal,
  *   onProgress?: (p: {frame: number, frames: number, fraction: number}) => void}} opts
+ *   quality: a videoPlan.js QUALITIES id (the bitrate)
  * @returns {Promise<{blob: Blob, format: VideoFormatPlan, frames: number}>}
  */
 export async function recordTurntable({ axis, sign, secondsPerTurn, fps, width, height,
-  crop = null, structureOnly = false, format = null, signal, onProgress }) {
+  crop = null, structureOnly = false, format = null, quality, signal, onProgress }) {
   stopTurntablePreview();
   const snap = snapshotCamera();
   if (!snap) throw new Error('Scene is not ready.');
@@ -318,7 +321,7 @@ export async function recordTurntable({ axis, sign, secondsPerTurn, fps, width, 
   const releaseImageCaptures = blockImageCaptures(IMAGE_EXPORT_BLOCKED_REASON);
   try {
     const result = await recordFrames({
-      frameCount: frames, fps, width, height, format, signal,
+      frameCount: frames, fps, width, height, format, quality, signal,
       onProgress: (done) => onProgress?.({ frame: done, frames, fraction: done / frames }),
       renderFrame: async (i) => {
         // One task per frame, so the window's progress bar and Cancel stay
@@ -355,6 +358,174 @@ export async function recordTurntable({ axis, sign, secondsPerTurn, fps, width, 
 // ---- free recording ---------------------------------------------------------------
 
 /**
+ * A canvas painter that puts the axes gizmo (the gizmo renderer's canvas, as
+ * ImageExportModule drawGizmoAndLegend blits it) on a canvas of its own —
+ * or nowhere, without one — and draws everything else as usual: the free
+ * recording keeps the two as separate layers.
+ */
+class GizmoSplitPainter extends CanvasPainter {
+  /** @param {CanvasRenderingContext2D} ctx the rest
+   *  @param {CanvasRenderingContext2D | null} gizmoCtx */
+  constructor(ctx, gizmoCtx) {
+    super(ctx);
+    this.gizmo = gizmoCtx ? new CanvasPainter(gizmoCtx) : null;
+  }
+
+  image(canvasEl, x, y, w, h) {
+    if (canvasEl !== app.gizmoRenderer?.domElement) super.image(canvasEl, x, y, w, h);
+    else this.gizmo?.image(canvasEl, x, y, w, h);
+  }
+}
+
+/** @param {number} width @param {number} height */
+function transparentLayer(width, height) {
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  return { canvas, ctx: /** @type {CanvasRenderingContext2D} */ (canvas.getContext('2d')) };
+}
+
+/** @type {WeakMap<Element, number>} */
+const nodeIds = new WeakMap();
+let nextNodeId = 1;
+/** A number per element, so a widget that rebuilt its rows (new swatch
+ *  canvases, same text) reads as changed. @param {Element} el */
+function nodeId(el) {
+  let id = nodeIds.get(el);
+  if (!id) {
+    id = nextNodeId++;
+    nodeIds.set(el, id);
+  }
+  return id;
+}
+
+/** @param {{left: number, top: number, width: number, height: number}} r */
+const rectKey = (r) => `${r.left},${r.top},${r.width},${r.height}`;
+
+/**
+ * What the overlays other than the gizmo show, as a string that changes
+ * when they do: the axes legend box, every floating colour bar (its
+ * settings — range, limits, ticks, colour map, legend — and place) and every
+ * other floating scene widget (the composition legend, …: place, text,
+ * fields, row canvases), and the scene's contrast colour their text takes.
+ * Cheap enough to compare on every frame.
+ */
+function overlayStateKey() {
+  const parts = [general.showAxes, general.gizmoLabelsOnArrows, general.currentLatticeColor];
+  const legend = document.getElementById('axesLegend');
+  parts.push(legend && !legend.hidden ? rectKey(legend.getBoundingClientRect()) : '-');
+  for (const bar of listActiveColorBars()) {
+    if (!bar.instance.isFloating()) continue;
+    parts.push(bar.id, JSON.stringify(bar.instance.getSettings()), rectKey(bar.instance.getBarRect()));
+  }
+  for (const el of document.querySelectorAll('.cv-colorbar-floating')) {
+    parts.push(el.className, rectKey(el.getBoundingClientRect()), el.textContent || '');
+    for (const input of el.querySelectorAll('input')) parts.push(/** @type {HTMLInputElement} */ (input).value);
+    for (const canvas of el.querySelectorAll('canvas')) parts.push(nodeId(canvas));
+  }
+  return parts.join('|');
+}
+
+// The overlays are redrawn at least this often while they look unchanged,
+// for a change overlayStateKey does not see (a theme switch recolouring the
+// composition legend's panel, say).
+const OVERLAY_REFRESH_MS = 1000;
+
+/**
+ * The overlays of a free recording: drawn as the image export draws them
+ * (ImageExportModule drawExportOverlays — the axes gizmo rendered at its
+ * output size, the axes legend, the floating colour bars with their own
+ * limits and ticks, the composition legend …) at the video's size and
+ * through its area, as a PNG export of that area at that size would have
+ * them. Kept in two layers between frames, so a frame costs two blits:
+ * - the gizmo turns with the camera: it is drawn again with each render the
+ *   recording takes (refreshGizmo);
+ * - the rest is drawn again only when it changed (overlayStateKey), or after
+ *   OVERLAY_REFRESH_MS: a draw can be costly (the composition legend repaints
+ *   its swatch spheres at the output size).
+ * The gizmo renderer is sized for the output to draw it, then put back and
+ * drawn again for the view in the same task, so the view never shows it
+ * blank or resized. An overlay that fails to draw is left out (and logged
+ * once) rather than stopping the recording, or the view's render loop the
+ * gizmo is drawn from.
+ * @param {{width: number, height: number, crop: Crop, viewEl: HTMLElement}} opts
+ */
+function createOverlayLayers({ width, height, crop, viewEl }) {
+  const gizmo = transparentLayer(width, height);
+  const rest = transparentLayer(width, height);
+  // What the gizmo pass also draws (its axes legend box) goes here: the rest
+  // layer has it.
+  const discard = transparentLayer(1, 1);
+  // The export's own geometry for this area and size (overlays that place
+  // scene content on the output use its map).
+  const { map } = computeExportViewMapping({ width, height, crop });
+  /** @type {string | null} */
+  let restKey = null;
+  let restAt = 0;
+  let warned = false;
+
+  /** @param {(painter: CanvasPainter, ex: any) => void} draw
+   *  @param {CanvasRenderingContext2D} ctx @param {CanvasRenderingContext2D | null} gizmoCtx */
+  function paint(draw, ctx, gizmoCtx) {
+    const pixelRatio = app.gizmoRenderer?.getPixelRatio();
+    let gizmoResized = false;
+    // What renderStructureForExport hands its overlays, minus the output
+    // canvas (they draw through the painter).
+    const ex = {
+      width, height, crop, map, viewRect: viewEl.getBoundingClientRect(), transparent: false,
+      bgCss: colorToCss(app.scene?.background), source: mainExportSource(),
+      noteGizmoResized: () => { gizmoResized = true; },
+    };
+    try {
+      draw(new GizmoSplitPainter(ctx, gizmoCtx), ex);
+    } catch (e) {
+      if (!warned) console.warn('[showroom] an overlay could not be drawn into the video', e);
+      warned = true;
+    } finally {
+      if (gizmoResized && pixelRatio != null && app.gizmoRenderer) {
+        restoreLiveGizmo(pixelRatio);
+        app.gizmoRenderer.render(app.gizmoScene, app.gizmoCamera);
+      }
+    }
+  }
+
+  return {
+    /** Right after a render the recording takes: the gizmo for its camera. */
+    refreshGizmo() {
+      gizmo.ctx.clearRect(0, 0, width, height);
+      const out = gizmoOutputRect(width, height, crop, viewEl.getBoundingClientRect());
+      if (!out) return;
+      // The view's own gizmo canvas, just drawn, already is the export's
+      // picture when its backing store is the size the export renders at
+      // (As on screen): taken as it is, without resizing the renderer.
+      const live = app.gizmoRenderer?.domElement;
+      const size = gizmoRenderSize(out);
+      if (live && live.width === size && live.height === size) {
+        new CanvasPainter(gizmo.ctx).image(live, out.x, out.y, out.width, out.height);
+        return;
+      }
+      paint((painter, ex) => {
+        if (drawGizmoAndLegend(painter, width, height, crop, ex.viewRect)) ex.noteGizmoResized();
+      }, discard.ctx, gizmo.ctx);
+    },
+    /** Before each frame: the rest, when it changed. @param {number} now */
+    refreshRest(now) {
+      const key = overlayStateKey();
+      if (key === restKey && now - restAt < OVERLAY_REFRESH_MS) return;
+      restKey = key;
+      restAt = now;
+      rest.ctx.clearRect(0, 0, width, height);
+      paint((painter, ex) => drawExportOverlays(painter, ex, { structureOnly: false }), rest.ctx, null);
+    },
+    /** Gizmo first, as the export draws it. @param {CanvasRenderingContext2D} ctx */
+    drawOnto(ctx) {
+      ctx.drawImage(gizmo.canvas, 0, 0);
+      ctx.drawImage(rest.canvas, 0, 0);
+    },
+  };
+}
+
+/**
  * @typedef {object} FreeRecording
  * @property {() => Promise<{blob: Blob, format: VideoFormatPlan, frames: number,
  *   dropped: number, durationMs: number, error: Error | null}>} stop end the
@@ -386,28 +557,30 @@ const MAX_SLOT_WAIT_MS = 120;
  * view is resized, which would change what the region shows (the frames
  * recorded until then are kept; nothing from the new size is) — and at the
  * first encoder failure ('error', with the error), when stop() saves what was
- * encoded before it.
+ * encoded before it. The overlays (gizmo, axes legend, colour bars,
+ * composition legend; none with structureOnly) are drawn on each frame as
+ * the image export draws them, at the video's size (createOverlayLayers).
  * @param {{crop?: Crop | null, width: number, height: number, fps: number,
- *   structureOnly?: boolean, format: VideoFormatPlan,
+ *   structureOnly?: boolean, format: VideoFormatPlan, quality?: string,
  *   onAutoStop?: (reason: 'size'|'duration'|'resized'|'error', error?: Error) => void}} opts
+ *   quality: a videoPlan.js QUALITIES id (the bitrate)
  * @returns {Promise<FreeRecording>}
  */
-export async function startFreeRecording({ crop = null, width, height, fps, structureOnly = false, format, onAutoStop }) {
+export async function startFreeRecording({ crop = null, width, height, fps, structureOnly = false, format, quality, onAutoStop }) {
   stopTurntablePreview();
   const region = crop ?? FULL_VIEW;
-  const sink = await createVideoSink({ format, width, height, fps, realtime: true });
   const viewEl = /** @type {HTMLElement} */ (document.getElementById('view'));
+  const overlays = structureOnly ? null : createOverlayLayers({ width, height, crop: region, viewEl });
+  const sink = await createVideoSink({ format, width, height, fps, realtime: true, quality });
 
-  // The latest copied render, scaled to the output: structure plus axes
-  // gizmo (both WebGL canvases, so they must be copied in the same task they
-  // were drawn).
+  // The latest copied render, scaled to the output (a WebGL canvas, so it
+  // must be copied in the same task it was drawn).
   const still = document.createElement('canvas');
   still.width = width;
   still.height = height;
   const sctx = /** @type {CanvasRenderingContext2D} */ (still.getContext('2d', { alpha: false }));
   sctx.imageSmoothingQuality = 'high';
-  // What goes to the encoder: the still plus the DOM overlays (axes legend,
-  // floating colour bars, composition legend) drawn from their live state.
+  // What goes to the encoder: the still plus the overlays.
   const frame = document.createElement('canvas');
   frame.width = width;
   frame.height = height;
@@ -433,10 +606,7 @@ export async function startFreeRecording({ crop = null, width, height, fps, stru
     sctx.fillStyle = colorToCss(app.scene?.background);
     sctx.fillRect(0, 0, width, height);
     sctx.drawImage(gl, r.sx, r.sy, r.sw, r.sh, 0, 0, width, height);
-    if (!structureOnly && app.gizmoRenderer) {
-      const out = gizmoOutputRect(width, height, region, viewEl.getBoundingClientRect());
-      if (out) sctx.drawImage(app.gizmoRenderer.domElement, out.x, out.y, out.width, out.height);
-    }
+    overlays?.refreshGizmo();
     haveStill = true;
     stale = false;
   }
@@ -449,13 +619,9 @@ export async function startFreeRecording({ crop = null, width, height, fps, stru
 
   function composeFrame() {
     fctx.drawImage(still, 0, 0);
-    if (structureOnly) return;
-    const painter = new CanvasPainter(fctx);
-    const viewRect = viewEl.getBoundingClientRect();
-    const legend = axesLegendOutputRect(width, height, region, viewRect);
-    if (legend) drawAxesLegend(painter, legend);
-    drawFloatingColorBars(painter, width, height, region, viewRect);
-    drawCompositionLegend(painter, width, height, region, viewRect);
+    if (!overlays) return;
+    overlays.refreshRest(performance.now());
+    overlays.drawOnto(fctx);
   }
 
   const unsubscribe = onFrameRendered(onRendered);

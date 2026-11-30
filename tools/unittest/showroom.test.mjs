@@ -1,13 +1,15 @@
 // render/videoPlan.js: the Showroom window's video arithmetic — turntable
-// frame schedule and seamless loop, frame sizes, bitrate, codec levels and
+// frame schedule and seamless loop, frame sizes (presets, the view's own
+// pixels or half of them), bitrate and its quality setting, codec levels and
 // the format choice from what the browser can do.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   turnFrameCount, turntableAngle, turntableAngles, previewAngle, degreesPerSecond, clampTurnSeconds,
-  cleanFps, evenFloor, videoFrameSize, pickBitrate, avcLevel, avcCodecCandidates, vp9CodecString,
+  cleanFps, evenFloor, videoFrameSize, pickBitrate, qualityFactor, avcLevel, avcCodecCandidates, vp9CodecString,
   chooseVideoFormat, cropToCanvasRect, formatElapsed, videoFileName, recordingLimitSeconds, estimateBytes,
   TURN_SECONDS_MIN, TURN_SECONDS_MAX, TURN_SECONDS_DEFAULT, MAX_FRAME_DIM, MAX_FRAME_PIXELS,
+  RESOLUTIONS, DEFAULT_RESOLUTION, QUALITIES, DEFAULT_QUALITY,
   MAX_RECORDING_BYTES, MAX_RECORDING_SECONDS,
 } from '../../docs/render/videoPlan.js';
 
@@ -74,6 +76,24 @@ test('presets fix the short edge at the area aspect', () => {
     { width: 1500, height: 1000 });
 });
 
+test('smaller sizes: 480p and half of the view\'s own pixels, even', () => {
+  assert.deepEqual(RESOLUTIONS.map((r) => r.id), ['screen', 'half', '480p', '720p', '1080p', '4k']);
+  assert.equal(DEFAULT_RESOLUTION, '1080p');
+  assert.deepEqual(videoFrameSize({ resolution: '480p', aspect: 16 / 9 }), { width: 852, height: 480 });
+  assert.deepEqual(videoFrameSize({ resolution: '480p', aspect: 4 / 3 }), { width: 640, height: 480 });
+  assert.deepEqual(videoFrameSize({ resolution: '480p', aspect: 9 / 16 }), { width: 480, height: 852 });
+  assert.deepEqual(videoFrameSize({ resolution: 'half', aspect: 1.5, screenWidth: 1500, screenHeight: 1000 }),
+    { width: 750, height: 500 });
+  // Odd halves round down to even: a 979×900 view records at 488×450.
+  assert.deepEqual(videoFrameSize({ resolution: 'half', aspect: 979 / 900, screenWidth: 979, screenHeight: 900 }),
+    { width: 488, height: 450 });
+  const full = videoFrameSize({ resolution: 'screen', aspect: 1.6, screenWidth: 2560, screenHeight: 1600 });
+  const half = videoFrameSize({ resolution: 'half', aspect: 1.6, screenWidth: 2560, screenHeight: 1600 });
+  assert.equal(half.width * half.height * 4, full.width * full.height, 'a quarter of the pixels');
+  // Unknown view size: half of the 1280-wide fallback.
+  assert.deepEqual(videoFrameSize({ resolution: 'half', aspect: 16 / 9 }), { width: 640, height: 360 });
+});
+
 test('limits: encoder level and GPU texture size clamp the frame, keeping its shape', () => {
   const wide = videoFrameSize({ resolution: '4k', aspect: 21 / 9 });
   assert.ok(wide.width <= MAX_FRAME_DIM && wide.width * wide.height <= MAX_FRAME_PIXELS);
@@ -95,6 +115,31 @@ test('bitrate: ~12 Mbit/s at 1080p30 H.264, scaling with pixels and rate, bounde
   assert.ok(pickBitrate({ width: 1920, height: 1080, fps: 30, codec: 'vp9' }) < hd, 'VP9 needs less');
   assert.equal(pickBitrate({ width: 64, height: 64, fps: 10 }), 1e6, 'floor');
   assert.ok(pickBitrate({ width: 4096, height: 2304, fps: 60, codec: 'vp8' }) <= 80e6, 'ceiling');
+  const sd = pickBitrate({ width: 852, height: 480, fps: 30 });
+  assert.ok(sd > 2.5e6 && sd < 3e6, `480p ${sd}`);
+});
+
+test('quality: Small file / Balanced / High scale the bitrate, Balanced is the default rate', () => {
+  assert.deepEqual(QUALITIES.map((q) => q.id), ['small', 'balanced', 'high']);
+  assert.equal(DEFAULT_QUALITY, 'balanced');
+  assert.equal(qualityFactor('balanced'), 1);
+  assert.equal(qualityFactor('nonsense'), 1, 'unknown: Balanced');
+  const at = (quality, more = {}) => pickBitrate({ width: 1920, height: 1080, fps: 30, codec: 'avc', quality, ...more });
+  assert.equal(at('balanced'), 12e6);
+  assert.equal(at(undefined), 12e6, 'no quality: Balanced');
+  assert.equal(at('small'), 4.8e6);
+  assert.equal(at('high'), 24e6);
+  assert.ok(at('small', { codec: 'vp9' }) < at('small'), 'codec factor still applies');
+  // The floor scales too, so Small file still saves at small sizes.
+  assert.equal(pickBitrate({ width: 64, height: 64, fps: 10, quality: 'small' }), 0.4e6);
+  assert.equal(pickBitrate({ width: 64, height: 64, fps: 10, quality: 'high' }), 2e6);
+  assert.equal(pickBitrate({ width: 3840, height: 2160, fps: 60, quality: 'high' }), 80e6, 'ceiling');
+  // A 10 s clip at 1080p30: ≈6 / 15 / 30 MB.
+  assert.equal(estimateBytes(at('small'), 10), 6e6);
+  assert.equal(estimateBytes(at('balanced'), 10), 15e6);
+  assert.equal(estimateBytes(at('high'), 10), 30e6);
+  // High at 1080p30 needs H.264 level 4.1 (4.0 stops at 20 Mbit/s).
+  assert.equal(avcLevel(1920, 1080, 30, at('high')), 41);
 });
 
 test('codec strings carry a level high enough for the stream', () => {
