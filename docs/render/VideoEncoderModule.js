@@ -5,11 +5,12 @@
 // could a trajectory video later; the free recording feeds a real-time sink
 // itself.
 //
-// Preferred path: WebCodecs VideoEncoder into a muxer — H.264 in MP4
-// (external/mp4-muxer) or, where the browser cannot encode H.264, VP9/VP8 in
-// WebM (external/webm-muxer). Timestamps are set per frame, so an offline
-// render may take as long as it needs and the file still plays at the chosen
-// frame rate; only encoded chunks are kept in memory, never raw frames.
+// Preferred path: WebCodecs VideoEncoder, its chunks packed into a file by
+// Mediabunny (external/mediabunny: only its MP4 and WebM writing, loaded when
+// a recording starts) — H.264 in MP4 or, where the browser cannot encode
+// H.264, VP9/VP8 in WebM. Timestamps are set per frame, so an offline render
+// may take as long as it needs and the file still plays at the chosen frame
+// rate; only encoded chunks are kept in memory, never raw frames.
 // Fallback when WebCodecs is missing (old browsers, or a page that is not a
 // secure context): MediaRecorder on a canvas stream, fed frame by frame and
 // paused between frames, so an offline render is still timed right (to the
@@ -120,42 +121,54 @@ export async function createVideoSink({ format, width, height, fps, realtime = f
 }
 
 async function createWebCodecsSink({ format, width, height, fps, realtime, bitrate }) {
-  /** @type {{addVideoChunk: (chunk: EncodedVideoChunk, meta?: EncodedVideoChunkMetadata) => void, finalize: () => void}} */
-  let muxer;
-  /** @type {() => ArrayBuffer} the finished file, after finalize() */
-  let output;
-  if (format.container === 'mp4') {
-    const lib = await import('../external/mp4-muxer/mp4-muxer.js');
-    const target = new lib.ArrayBufferTarget();
-    // in-memory fast start: the index (moov) goes in front of the media, the
-    // layout QuickTime, PowerPoint and progressive playback expect.
-    muxer = new lib.Muxer({
-      target, fastStart: 'in-memory', firstTimestampBehavior: 'offset',
-      video: { codec: 'avc', width, height, frameRate: fps },
-    });
-    output = () => target.buffer;
-  } else {
-    const lib = await import('../external/webm-muxer/webm-muxer.js');
-    const target = new lib.ArrayBufferTarget();
-    muxer = new lib.Muxer({
-      target, type: 'webm', firstTimestampBehavior: 'offset',
-      video: { codec: format.codec === 'vp8' ? 'V_VP8' : 'V_VP9', width, height, frameRate: fps },
-    });
-    output = () => target.buffer;
-  }
+  const mb = await import('../external/mediabunny/mediabunny.js');
+  const target = new mb.BufferTarget();
+  const output = new mb.Output({
+    target,
+    // MP4 with in-memory fast start: the index (moov) goes in front of the
+    // media, the layout QuickTime, PowerPoint and progressive playback expect.
+    format: format.container === 'mp4' ? new mb.Mp4OutputFormat({ fastStart: 'in-memory' }) : new mb.WebMOutputFormat(),
+  });
+  // Our own VideoEncoder (below) makes the packets; the muxer only stores
+  // them. frameRate: timestamps snap to the frame grid.
+  const track = new mb.EncodedVideoPacketSource(/** @type {'avc' | 'vp9' | 'vp8'} */ (format.codec));
+  output.addVideoTrack(track, { frameRate: fps });
+  await output.start();
+  const dropOutput = () => {
+    if (output.state !== 'finalized' && output.state !== 'canceled') output.cancel().catch(() => {});
+  };
 
   /** @type {Error | null} */
   let failure = null;
   let bytes = 0;
   let dropped = 0;
-  let muxed = 0; // chunks the muxer took: what a salvaged file holds
+  let muxed = 0; // packets the muxer took: what a salvaged file holds
+  // The muxer takes a packet asynchronously: they are handed over one at a
+  // time, in the order the encoder made them; finish() waits for the last.
+  let muxing = Promise.resolve();
+  let muxFailed = false;
+  /** @type {number | null} µs */
+  let firstTimestamp = null;
   const encoder = new VideoEncoder({
     output: (chunk, meta) => {
       bytes += chunk.byteLength;
-      try {
-        muxer.addVideoChunk(chunk, meta);
-        muxed++;
-      } catch (e) { failure ??= /** @type {Error} */ (e); }
+      // The file starts at its first frame, whatever the encoder stamps on it
+      // (Firefox's H.264 encoder can shift every chunk by a frame: Mozilla
+      // bug 2082890).
+      firstTimestamp ??= chunk.timestamp;
+      const data = new Uint8Array(chunk.byteLength);
+      chunk.copyTo(data);
+      const packet = new mb.EncodedPacket(data, chunk.type, (chunk.timestamp - firstTimestamp) / 1e6, (chunk.duration ?? 0) / 1e6);
+      muxing = muxing.then(async () => {
+        if (muxFailed) return;
+        try {
+          await track.add(packet, meta);
+          muxed++;
+        } catch (e) {
+          muxFailed = true;
+          failure ??= /** @type {Error} */ (e);
+        }
+      });
     },
     error: (e) => { failure ??= e; },
   });
@@ -223,20 +236,25 @@ async function createWebCodecsSink({ format, width, height, fps, realtime, bitra
         if (!salvage) throwIfFailed();
         if (lastIndex < 0) throw new Error('Nothing was recorded.');
         // A failed encoder is closed and cannot flush; what it handed over
-        // before is in the muxer already.
+        // before is on its way to the muxer already.
         if (encoder.state === 'configured') {
           try { await encoder.flush(); } catch (e) { failure ??= e; }
         }
+        closeEncoder(); // no packet may reach the muxer once it is finalized
+        await muxing;
         if (!salvage) throwIfFailed();
-        closeEncoder(); // no chunk may reach the muxer once it is finalized
         if (muxed === 0) throw new Error('No frame was encoded.', failure ? { cause: failure } : undefined);
-        muxer.finalize();
-        return new Blob([output()], { type: format.mimeType });
+        await output.finalize();
+        return new Blob([/** @type {ArrayBuffer} */ (target.buffer)], { type: format.mimeType });
       } finally {
         closeEncoder();
+        dropOutput(); // a file that could not be finished
       }
     },
-    cancel: closeEncoder,
+    cancel: () => {
+      closeEncoder();
+      dropOutput();
+    },
     stats: () => ({ bytes, dropped }),
   };
 }

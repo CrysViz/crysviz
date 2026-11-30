@@ -101,18 +101,14 @@ Third-Party Libraries and Attribution:
      asymmetric units. The dataset carries its own license and provenance
      metadata; both live in docs/data/symmetry_basics.json.
 
-11. mp4-muxer
-   - Repository: https://github.com/Vanilagy/mp4-muxer
-   - License: MIT
-   - Copyright: Vanilagy
-   - See docs/external/mp4-muxer/LICENSE for the full license text.
-   - Version 5.2.2, ESM build vendored unmodified; packs the Showroom window's
-     H.264 video into an MP4 file.
-
-12. webm-muxer
-   - Repository: https://github.com/Vanilagy/webm-muxer
-   - License: MIT
-   - Copyright: Vanilagy
-   - See docs/external/webm-muxer/LICENSE for the full license text.
-   - Version 5.1.4, ESM build vendored unmodified; packs the Showroom window's
-     VP9/VP8 video into a WebM file when H.264 encoding is unavailable.
+11. Mediabunny
+   - Repository: https://github.com/Vanilagy/mediabunny
+   - License: MPL-2.0 (Mozilla Public License 2.0)
+   - Copyright: Vanilagy and contributors
+   - See docs/external/mediabunny/LICENSE for the full license text.
+   - Version 1.66.0. Vendored unmodified apart from bundling only the modules
+     used (MP4 and WebM writing of encoded video) into one file with esbuild;
+     docs/external/mediabunny/README.md says how to rebuild it. The source is
+     at https://github.com/Vanilagy/mediabunny (npm: mediabunny@1.66.0).
+     Packs the Showroom window's H.264 video into an MP4 file, or its VP9/VP8
+     video into a WebM file when H.264 encoding is unavailable.
