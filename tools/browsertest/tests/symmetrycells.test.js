@@ -63,6 +63,20 @@ const PBAN = (() => {
   return poscar('Pban reference setting', [[5.1, 0, 0], [0, 6.3, 0], [0, 0, 7.2]], ['Si', 'O'], sites);
 })();
 
+// Corundum (R-3c) in rhombohedral axes: a third of the hexagonal cell, the
+// 3-fold along [111].
+const CORUNDUM_RH = (() => {
+  const [A, B, C] = hex(4.759, 12.991);
+  const comb = (p, q, r) => [0, 1, 2].map((k) => (p * A[k] + q * B[k] + r * C[k]) / 3);
+  const x = 0.3523;
+  const y = 0.556;
+  return poscar('Al2O3 rhombohedral axes', [comb(2, 1, 1), comb(-1, 1, 1), comb(-1, -2, 1)], ['Al', 'O'], [
+    ['Al', [x, x, x]], ['Al', [0.5 - x, 0.5 - x, 0.5 - x]], ['Al', [-x, -x, -x]], ['Al', [x + 0.5, x + 0.5, x + 0.5]],
+    ['O', [y, 0.5 - y, 0.25]], ['O', [0.25, y, 0.5 - y]], ['O', [0.5 - y, 0.25, y]],
+    ['O', [-y, y + 0.5, 0.75]], ['O', [0.75, -y, y + 0.5]], ['O', [y + 0.5, 0.75, -y]],
+  ]);
+})();
+
 async function load(page, text, name) {
   await page.evaluate(async ({ text, name }) => {
     const cv = await import('./core/crystal-viewer.js');
@@ -223,6 +237,30 @@ async function hide(page) {
   H.check('...and the asymmetric unit\'s question says the same',
     /This structure is a conventional cell of its group\./.test(pbanAsu.message), pbanAsu.message);
   await H.clickById(page, 'asuCellCancel');
+
+  // --- an R group in rhombohedral axes: the Tables' letters there ------------
+  await load(page, CORUNDUM_RH, 'corundum_rh');
+  await openSymmetry(page);
+  const rh = await timedShow(page, 'symElShowBtn', 'symCellHere');
+  const rhPlanes = await page.evaluate(async () => {
+    const render = await import('./render/index.js');
+    const counts = {};
+    for (const e of render.symmetryElementsModel().elements.filter((el) => el.family === 'planes')) {
+      const key = `${e.symbol}/${e.conventionalSymbol}`;
+      counts[key] = (counts[key] || 0) + 1;
+    }
+    return counts;
+  });
+  const rhCard = await card(page);
+  H.check('corundum in rhombohedral axes: named so',
+    /This structure is in rhombohedral axes \(the primitive cell of its R lattice\)\./.test(rh.message), rh.message);
+  H.check('...the c glide (½c in hexagonal axes) is an n here, the glides between a, b and c (ITA Table 1.3.1)',
+    rhCard.cell?.letters === 'own' && rhPlanes['n/c'] === 3
+      && ['a/n', 'b/n', 'c/n'].every((k) => rhPlanes[k] === 2) && Object.keys(rhPlanes).length === 4,
+    JSON.stringify({ rhPlanes, letters: rhCard.cell?.letters }));
+  H.check('...and the symbol R-3 2/c is drawn whole, -3 along [111]',
+    rhCard.parts.join(' | ') === '-3 [111] | 2/c [1-10]' && !rhCard.cell?.partial, JSON.stringify(rhCard.parts));
+  await hide(page);
 
   H.check('no page errors', errors.length === 0, errors.slice(0, 3).join(' | '));
   await H.finish(browser);

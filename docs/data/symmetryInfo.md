@@ -138,7 +138,10 @@ supercell":
   letters in its own axes too, so a line reads `b ⊥ [100]` there; an n₁×n₂×n₃ supercell reads
   them as the conventional cell would with the axes on screen (a glide along the b on screen is a
   `b`), and any other cell — a primitive cell of a centred lattice, an orthohexagonal or √2×√2
-  cell — keeps the conventional cell's letters. The card says which (when the relation
+  cell — keeps the conventional cell's letters. An R group in rhombohedral axes, the Tables' other
+  description of it, reads the letters they give in those axes: the symbol's letters refer to
+  hexagonal axes, so R-3c's `c` glide (½c there) is ½(a+b+c) in rhombohedral axes, an `n`, and the
+  glides between are `a`, `b` or `c` (Vol. A, Table 1.3.1). The card says which (when the relation
   to the conventional cell cannot be worked out, the letters are read in the cell's own axes and may
   differ from the tables). The symbol's parts are taken to the same cell: a rhombohedral cell's
   3-fold axis is its [111], a cell with its axes in another order shows each part on the axis it is

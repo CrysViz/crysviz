@@ -508,10 +508,18 @@ test('hexagonal and trigonal: one letter per set of equivalent planes, as the ex
     const sets = hexagonalSets(symmetryElementsInCell(referenceOps(Number(number))));
     assert.deepEqual(sets, { secondary, tertiary }, `No. ${number}`);
   }
-  // The rhombohedral settings read the same letters, c and n (not n and c) for R3c.
-  assert.deepEqual([...new Set(symmetryElementsInCell(referenceOps(161, 'r')).map((e) => e.symbol))].filter(
-    (x) => /^[a-z]$/.test(x)).sort(), ['c', 'n']);
-  assert.ok(symmetryElementsInCell(referenceOps(160, 'r')).filter((e) => e.kind === 'glide').every((e) => e.symbol === 'b'));
+  // In rhombohedral axes the Tables letter a plane by its glide in those axes
+  // (Vol. A, Table 1.3.1, footnote to c): R3c's c glide, ½c in hexagonal
+  // axes, is ½(a+b+c) there - an n - and the glides between are half an
+  // axis, a, b or c; R3m's are ½(b+c) and its kin, a g. The symbol's c still
+  // names the n planes (conventionalSymbol, hexagonal axes').
+  const r3c = symmetryElementsInCell(referenceOps(161, 'r'));
+  assert.deepEqual([...new Set(r3c.filter((e) => e.kind === 'glide').map((e) => e.symbol))].sort(), ['a', 'b', 'c', 'n']);
+  assert.ok(r3c.filter((e) => e.symbol === 'n').every((e) => e.glide.every((x) => Math.abs(Math.abs(x) - 0.5) < 1e-9)
+    && e.conventionalSymbol === 'c'));
+  assert.ok(r3c.filter((e) => /^[abc]$/.test(e.symbol)).every((e) => e.conventionalSymbol === 'n'));
+  const r3m = symmetryElementsInCell(referenceOps(160, 'r'));
+  assert.ok(r3m.filter((e) => e.kind === 'glide').every((e) => e.symbol === 'g' && e.conventionalSymbol === 'b'));
   // P31m's a-glides are half of whichever a-axis lies in the plane: a/2 on
   // y=½, b/2 on x=½, (a+b)/2 on x-y=-½ - one letter, three a-axes.
   const p31m = symmetryElementsInCell(referenceOps(157));
@@ -531,7 +539,10 @@ test('hexagonal and trigonal: a plane\'s letter never depends on which equivalen
   for (const sg of data.spacegroups.filter((g) => g.it_number >= 143 && g.it_number <= 194)) {
     const ops = sg.symops_xyz.map(parseXyz);
     const planes = of(symmetryElementsInCell(ops), (e) => e.family === 'planes');
-    const letterAt = new Map(planes.map((e) => [key(e.plane.h, e.plane.d), e.symbol]));
+    // Rhombohedral axes letter a plane by its own axes (a, b, c on planes the
+    // 3-fold maps onto each other, as Pa-3's): compare the symbol's letter.
+    const rhombohedral = sg.it_coordinate_system_code === 'r';
+    const letterAt = new Map(planes.map((e) => [key(e.plane.h, e.plane.d), rhombohedral ? e.conventionalSymbol : e.symbol]));
     for (const e of planes) {
       for (const { rotation: W, translation: w } of ops) {
         // h . x = d goes to h' . x = d + h' . w with h' = h W^-1; W^-1 = W^(order - 1).
@@ -547,7 +558,8 @@ test('hexagonal and trigonal: a plane\'s letter never depends on which equivalen
         const other = letterAt.get(key(h2, e.plane.d + h2[0] * w[0] + h2[1] * w[1] + h2[2] * w[2]));
         if (other === undefined) continue;
         images += 1;
-        assert.equal(other, e.symbol, `No. ${sg.it_number} ${sg.it_coordinate_system_code}: ${e.text} under ${operationToXyz(W, w)}`);
+        assert.equal(other, rhombohedral ? e.conventionalSymbol : e.symbol,
+          `No. ${sg.it_number} ${sg.it_coordinate_system_code}: ${e.text} under ${operationToXyz(W, w)}`);
       }
     }
   }

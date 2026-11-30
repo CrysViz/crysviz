@@ -988,8 +988,22 @@ function hexagonalGlide(g, h, { trigonal, centrings }) {
  *   hold 3-folds about one axis only is taken for hexagonal.
  * @returns {LetterContext}
  */
-function letterContext(rotations, centrings, hexagonal) {
-  return { centrings, trigonal: hexagonal === false ? null : trigonalAxis(rotations), cache: new Map() };
+function letterContext(rotations, centrings, hexagonal, forSymbol = false) {
+  const trigonal = hexagonal === false ? null : trigonalAxis(rotations);
+  return { centrings, trigonal: forSymbol ? trigonal : hexagonalAxes(trigonal), cache: new Map() };
+}
+
+/**
+ * The 3-fold to read planes by the hexagonal rule with, or null in
+ * rhombohedral axes (the 3-fold along [111] or a sign variant of it): there
+ * the International Tables letter a plane by its glide in those axes (Vol. A,
+ * Table 1.3.1, footnote to c: R3c's c glide, ½c in hexagonal axes, is
+ * ½(a+b+c) in rhombohedral axes, an n), as for any other cell. The space-group
+ * symbol still refers to hexagonal axes (`forSymbol` in letterContext).
+ * @param {{W: number[], axis: number[], k: number[]} | null} trigonal
+ */
+function hexagonalAxes(trigonal) {
+  return trigonal && trigonal.axis.every((v) => Math.abs(v) === 1) ? null : trigonal;
 }
 
 /** The 3-fold rotation of the rotations, if they hold 3-folds about one axis only. */
@@ -1083,7 +1097,7 @@ function letterFrame(P, centrings, rotations, threefold, metric, hexagonal) {
     }
   }
   const context = letterContext(conjugatedRotations(P, rotations), frameCentrings, hexagonal);
-  if (!context.trigonal && threefold && hexagonal !== false) context.trigonal = trigonalAxis([threefold]);
+  if (!context.trigonal && threefold && hexagonal !== false) context.trigonal = hexagonalAxes(trigonalAxis([threefold]));
   return { P, inverse, context, metric, shortest: true };
 }
 
@@ -1135,18 +1149,27 @@ function axisDivisions(centrings) {
  * @returns {{frame: 'own' | 'reduced' | 'conventional', divisions: number[]}}
  */
 export function letterAxes(P, operations) {
-  return letterAxesOf(P, centringVectors(operations ?? []));
+  return letterAxesOf(P, centringVectors(operations ?? []), (operations ?? []).map((op) => op.rotation));
 }
 
 /**
  * @param {number[] | null | undefined} P
  * @param {number[][]} centrings
+ * @param {number[][]} [rotations] the cell's, row-major
  * @returns {{frame: 'own' | 'reduced' | 'conventional', divisions: number[]}}
  */
-function letterAxesOf(P, centrings) {
+function letterAxesOf(P, centrings, rotations = []) {
   const divisions = axisDivisions(centrings);
   if (lettersInOwnAxes(P)) return { frame: 'own', divisions };
   const scaled = Math.abs(det3(P)) / (divisions[0] * divisions[1] * divisions[2]);
+  // Rhombohedral axes of an R lattice (a third of its hexagonal cell, the
+  // 3-fold along [111]), or a supercell of them with equal multiples: the
+  // Tables' other description of an R group, read in its own axes.
+  const uniform = divisions.every((n) => n === divisions[0]);
+  const threefold = trigonalAxis(rotations);
+  if (uniform && Math.abs(scaled - 1 / 3) < 1e-6 && threefold && !hexagonalAxes(threefold)) {
+    return { frame: divisions[0] > 1 ? 'reduced' : 'own', divisions };
+  }
   const reduced = divisions.some((n) => n > 1) && Math.abs(scaled - 1) < 1e-6;
   return { frame: reduced ? 'reduced' : 'conventional', divisions };
 }
@@ -1158,10 +1181,19 @@ function letterAxesOf(P, centrings) {
  * in. `hexagonal`: the crystal is hexagonal or trigonal, which decides
  * whether planes containing a 3-fold axis are read by the hexagonal rule in
  * every frame; undefined guesses it from the rotations the cell keeps.
+ * `symbol`: in rhombohedral axes without P, the context the space-group
+ * symbol's letters are read in (hexagonal axes').
+ * @returns {{own: LetterContext, frame: any, shown: any, symbol?: LetterContext | null}}
  */
 function letterFrames(rotations, centrings, P, hexagonal, metric) {
   const own = letterContext(rotations, centrings, hexagonal);
-  if (!P) return { own, frame: null, shown: null };
+  if (!P) {
+    // Rhombohedral axes as the conventional cell: shown by the plain rule,
+    // matched to the symbol (whose letters are hexagonal axes') by the
+    // hexagonal one.
+    const symbol = letterContext(rotations, centrings, hexagonal, true);
+    return { own, frame: null, shown: null, symbol: symbol.trigonal !== own.trigonal ? symbol : null };
+  }
   // In the conventional cell, a standard setting, only hexagonal axes have
   // rotations that are no signed permutation (x-y, -y, -z): without being
   // told, a cell that kept one of those is hexagonal, and its 3-fold is the
@@ -1169,7 +1201,7 @@ function letterFrames(rotations, centrings, P, hexagonal, metric) {
   // (only y,x,z and its kin), which is why the caller should say.
   const isHexagonal = hexagonal ?? conjugatedRotations(P, rotations).some((W) => !signedPermutation(W));
   const frame = letterFrame(P, centrings, rotations, isHexagonal ? HEXAGONAL_THREEFOLD : null, metric, hexagonal);
-  const { frame: axes, divisions } = letterAxesOf(P, centrings);
+  const { frame: axes, divisions } = letterAxesOf(P, centrings, rotations);
   if (axes === 'own') return { own, frame, shown: null };
   if (axes === 'conventional') return { own, frame, shown: frame };
   // x_reduced = N x, N = diag(n); the conventional frame is x_conv = P N^-1 x_reduced.
@@ -1608,7 +1640,7 @@ function lineClassAnchor(u, anchor, i0) {
  * A reflection's plane, its letter read in the frame the cell shows its
  * letters in (letterFrames: its own axes, a conventional cell with the axes on
  * screen, or the conventional cell), and the conventional letter as well.
- * @param {{own: LetterContext, frame: any, shown: any}} letters
+ * @param {{own: LetterContext, frame: any, shown: any, symbol?: LetterContext | null}} letters
  */
 function collectPlane(found, info, located, intrinsic, letters) {
   const h = info.h;
@@ -1634,7 +1666,7 @@ function collectPlane(found, info, located, intrinsic, letters) {
     order: 2,
     screw: 0,
     letter: glide.letter,
-    conventionalLetter: (conventional ?? own).letter,
+    conventionalLetter: letters.symbol ? classifyGlide(intrinsic, h, letters.symbol).letter : (conventional ?? own).letter,
     glide: glide.vector,
     glides: glide.glides,
     direction: info.direction,

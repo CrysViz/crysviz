@@ -715,6 +715,19 @@ export function cellFrame(P, {
 }
 
 /**
+ * Whether W is a 3-fold rotation about [111] or a sign variant of it - x, y, z
+ * permuted cyclically, with signs - as in rhombohedral axes.
+ * @param {number[]} W row-major
+ */
+function isRhombohedralThreefold(W) {
+  const trace = W[0] + W[4] + W[8];
+  if (Math.abs(det3(W) - 1) > 1e-6 || Math.abs(trace) > 1e-6) return false;
+  // trace 0 and det 1: a 3-fold; signed permutation: about a body diagonal.
+  return [0, 1, 2].every((i) => [W[3 * i], W[3 * i + 1], W[3 * i + 2]].filter((v) => Math.abs(v) > 1e-6)
+    .every((v, _k, all) => all.length === 1 && Math.abs(Math.abs(v) - 1) < 1e-6));
+}
+
+/**
  * What the cell on screen is, next to its conventional cell, as a phrase that
  * follows "This structure is": "a 2×2×1 supercell of the conventional cell",
  * "a primitive cell of the centred lattice", ...
@@ -744,6 +757,11 @@ export function describeCell(frame, operations) {
   if (det < 0.99) {
     const translations = (operations ?? []).some((op) => isIdentity(op.rotation)
       && op.translation.some((t) => Math.abs(t - Math.round(t)) > 1e-6));
+    // A third of an R lattice's hexagonal cell with the 3-fold along its
+    // [111]: the International Tables' rhombohedral axes.
+    if (!translations && Math.abs(det - 1 / 3) < 1e-3 && (operations ?? []).some((op) => isRhombohedralThreefold(op.rotation))) {
+      return 'in rhombohedral axes (the primitive cell of its R lattice)';
+    }
     return translations
       ? `a cell 1/${ratio(1 / det)} the size of the conventional one`
       : 'a primitive cell of the centred lattice';

@@ -1620,10 +1620,14 @@ function syncSymmetryElementsCard() {
   const where = `${escapeHtml(subscriptScrews(info.hm))} (${info.number}), ${cellName}, tolerance ${info.tolerance} Å`;
   // Drawn in the cell on screen: its axes are not the tables', so say whose
   // the directions, positions and letters are.
+  const rhombohedral = /rhombohedral axes/.test(info.cell?.description ?? '');
   const letters = {
-    own: info.cell?.setting === 'same'
-      ? 'so are the glide letters (it is a conventional cell of the group).'
-      : 'so are the glide letters (it is the conventional cell in another setting).',
+    own: rhombohedral
+      ? 'so are the glide letters, as the International Tables give them in rhombohedral axes (the symbol\'s'
+        + ' letters refer to hexagonal axes: a c glide in it, ½c there, is ½(a+b+c) here, an n).'
+      : info.cell?.setting === 'same'
+        ? 'so are the glide letters (it is a conventional cell of the group).'
+        : 'so are the glide letters (it is the conventional cell in another setting).',
     reduced: 'the glide letters are those of the conventional cell, read with this cell\'s axes.',
     conventional: 'the glide letters are those of the conventional cell.',
     cell: 'so are the glide letters, which may differ from the tables.',
