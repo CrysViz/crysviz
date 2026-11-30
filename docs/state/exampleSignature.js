@@ -26,11 +26,7 @@ function arrowsKey(list) {
   return `${list.length}:${list.map((a) => [...(a?.vector ?? [])].map(num).join(',') + (a?.hidden ? 'h' : '') + (a?.userColor ? 'c' : '')).join(' ')}`;
 }
 
-/**
- * @param {any} container a StructureContainer
- * @returns {string}
- */
-export function exampleSignature(container) {
+function structureParts(container) {
   const parts = [];
   for (const s of container?.structures ?? []) {
     if (!s) continue;
@@ -43,6 +39,27 @@ export function exampleSignature(container) {
       `P${JSON.stringify((s.planes ?? []).map((pl) => pl?.params ?? null))}`,
       `R${JSON.stringify(s.focusRegions ?? null)}`, `X${JSON.stringify(s.supercell ?? null)}`);
   }
+  return parts;
+}
+
+/**
+ * @param {any} container a StructureContainer
+ * @returns {string}
+ */
+export function exampleSignature(container) {
+  const parts = structureParts(container);
   parts.push(`M${(measurements.measureLines ?? []).length}`);
   return fnv1a(parts.join(';'));
+}
+
+/**
+ * The same fingerprint without the measurements on screen (which belong to
+ * the view, not to a structure): what ui/KeepStructures.js compares to tell
+ * whether a row changed. Covers the Structures the container holds — every
+ * frame of an eager container, the shown one of a store-backed trajectory.
+ * @param {any} container
+ * @returns {string}
+ */
+export function structuresSignature(container) {
+  return fnv1a(structureParts(container).join(';'));
 }

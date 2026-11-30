@@ -5,6 +5,11 @@ Energies, forces, relaxations and molecular dynamics with interatomic potentials
 - **Relax**: **EFS** computes the energy, forces and stress of the current structure; **Relax** optimises positions and cell towards a target pressure until forces and stress fall below their tolerances (**Stop** ends it after the current step and keeps the steps so far); **Rattle** displaces atoms at random (and optionally strains the cell) to leave a saddle point or test stability.
 - **MD**: molecular dynamics at constant temperature (**NVT**) or temperature and pressure (**NPT**), with an optional annealing schedule. The run is recorded as a trajectory and plotted live.
 
+**Memory.** An MD run keeps every saved frame in memory: its positions and forces, about 48 bytes per atom and frame (the velocities only on the last frame, which is all Continue MD needs). A run whose frames would pass the trajectory memory limit (Settings ▸ Memory) asks before it starts: save every n-th step instead (the stride that fits), raise the limit, or run anyway (with `?experimental` on the address, also **keep the frames on disk**). MCP and Python `run_md` refuse such a run with `MEMORY_LIMIT`, naming the save stride that fits. A tab that runs out of memory loses everything in it.
+
+**Frames on disk** (experimental: only with `?experimental` on the address). Kept on disk, the frames go to a file in the browser's private file storage on this device as the run saves them (48 bytes per atom and frame), and memory holds only a few hundred bytes per frame (cell, energy, stress) plus the frames looked at last (up to 256 MB). The player reads a frame back from the file when it is shown, which can take a moment the first time. Continue MD goes on in the same file. A `.crysviz` download reads every frame back into one file. With Settings ▸ Storage ▸ Keep structures after reload on, the trajectory is kept by naming its file, so it comes back at once after a reload, however long; otherwise the file is removed when its row is deleted or at the next start. The offer appears when the browser storage has room for the run (it says how much is free).
+
+
 The **EOS** (Compute from potential), **Order Structure** (Compare Energy) and **phonon mode map** windows compute with the potential chosen here; each says which one it uses.
 
 ## ⚠ Check before you trust

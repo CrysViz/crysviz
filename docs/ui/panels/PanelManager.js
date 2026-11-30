@@ -153,6 +153,10 @@ const panelPrefDefaults = {
   // scrolls, set by dragging its bottom bar; 0 = the default
   // (ui/FileBrowswerPanel.js LIST_DEFAULT_PX).
   fileListMaxHeight: 0,
+  // Settings ▸ Storage ▸ "Keep structures after reload": store the loaded
+  // structures in this browser and load them back at start-up
+  // (ui/KeepStructures.js). Off until the user turns it on.
+  keepStructures: false,
 };
 const panelPrefs = { ...panelPrefDefaults };
 
@@ -180,6 +184,15 @@ export function getPanelPref(name) {
 export function setPanelPref(name, value) {
   panelPrefs[name] = typeof panelPrefDefaults[name] === 'boolean' ? !!value : value;
   try { localStorage.setItem(PREFS_KEY, JSON.stringify(panelPrefs)); } catch { /* storage unavailable */ }
+}
+
+/**
+ * Take a pref another tab changed (its 'storage' event) into this tab's copy,
+ * without writing: this tab writes all its prefs whenever it saves one, so a
+ * stale copy would undo the other tab's choice.
+ */
+export function syncPanelPref(name, value) {
+  panelPrefs[name] = typeof panelPrefDefaults[name] === 'boolean' ? !!value : value;
 }
 
 /** @type {Map<string, PanelWindow>} */

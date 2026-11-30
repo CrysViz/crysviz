@@ -575,7 +575,7 @@
     {
       "name": "run_md",
       "tier": "write",
-      "description": "Start molecular dynamics on the active structure with the Atomistic window's potential (default NEP89, 89 elements) or the one potential picks, as the MD window's start does: velocity Verlet with a Bussi thermostat (NVT), or with a barostat (NPT). The frames go to a new trajectory row, selected when the run ends. A job: it returns {jobId, kind, status, progress, elapsedS} at once (or with its result if it ends within waitS); follow it with wait_job. One calculation at a time. The result names the trajectory {structure, name, frames}. symmetry: true keeps the space group during the run.",
+      "description": "Start molecular dynamics on the active structure with the Atomistic window's potential (default NEP89, 89 elements) or the one potential picks, as the MD window's start does: velocity Verlet with a Bussi thermostat (NVT), or with a barostat (NPT). The frames go to a new trajectory row, selected when the run ends. A job: it returns {jobId, kind, status, progress, elapsedS} at once (or with its result if it ends within waitS); follow it with wait_job. One calculation at a time. The result names the trajectory {structure, name, frames}. symmetry: true keeps the space group during the run. A run whose saved frames would pass the trajectory memory limit (Settings ▸ Memory; about 48 bytes per atom and frame, velocities on the last frame only) is refused with MEMORY_LIMIT (applied: false), naming a saveStride that fits.",
       "args": {
         "type": "object",
         "properties": {

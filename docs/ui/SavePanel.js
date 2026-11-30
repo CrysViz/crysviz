@@ -1,7 +1,7 @@
 import { fileBrowser } from '../state/store.js';
 import { getContainerForStructure } from '../state/structures.js';
 import { writeExtXYZ } from '../io/WriteExtXYZ.js';
-import { captureState } from './ShareModule.js';
+import { captureStateAsync } from './ShareModule.js';
 import { sendToDownloadSink } from '../host/downloadSink.js';
 import { isVacancy } from '../render/VacancyMarkerModule.js';
 import { latticeParameters } from '../math/index.js';
@@ -472,11 +472,20 @@ export function addSavePanel() {
   // captureState — everything except window placements), as readable JSON.
   const crysvizButton = document.getElementById('saveCrysvizButton');
   if (crysvizButton) {
-    crysvizButton.addEventListener('click', () => {
-      const state = captureState({ includeFrames: true, includeFields: true });
-      if (!state) { alert('No structure loaded.'); return; }
-      downloadTextFile(currentBaseName() + '.crysviz',
-        JSON.stringify({ format: 'crysviz', ...state }, null, 2));
+    crysvizButton.addEventListener('click', async () => {
+      // Async: a trajectory may read its frames back from disk (io/diskFrameStore.js).
+      let text;
+      try {
+        const state = await captureStateAsync({ includeFrames: true, includeFields: true });
+        if (!state) { alert('No structure loaded.'); return; }
+        text = JSON.stringify({ format: 'crysviz', ...state }, null, 2);
+      } catch (error) {
+        alert(error instanceof RangeError
+          ? 'This trajectory is too large to save as one .crysviz file (the browser\'s longest text). Copy fewer of its frames into a new row (⧉) and save that.'
+          : `Could not save the session: ${error.message}`);
+        return;
+      }
+      downloadTextFile(currentBaseName() + '.crysviz', text);
     });
   }
 }

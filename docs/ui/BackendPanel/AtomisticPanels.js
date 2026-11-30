@@ -44,6 +44,19 @@ import { updateForces } from '../../render/index.js';
 import { updateRow, createRow, selectStructure, selectContainer } from '../FileBrowswerPanel.js';
 import { refreshActivePanels, getPanelPref, setPanelPref, getPanel } from '../panels/PanelManager.js';
 import { refreshFileStructureSummary } from '../FileStructureSummary.js';
+import { planRunMemory } from '../TrajectoryMemoryLimit.js';
+import { DiskFrameStore, isDiskFrameStore } from '../../io/diskFrameStore.js';
+import { opfsUsable, storageEstimate } from '../../io/opfsStore.js';
+import { isExperimentalMode } from '../../debug/experimentalMode.js';
+
+/** Bytes the browser storage still has for this site, for a run's frames on
+ *  disk; null when there is none to use. Frames on disk are experimental
+ *  for now: only with ?experimental (debug/experimentalMode.js). */
+async function runDiskFree() {
+  if (!isExperimentalMode() || !(await opfsUsable())) return null;
+  const estimate = await storageEstimate();
+  return estimate ? Math.max(0, estimate.quota - estimate.usage) : null;
+}
 import { updateVisualization } from '../../core/crystal-viewer.js';
 import { fracToCartPoint, cartToFractional, normalizeFractionalPoint } from '../../math/index.js';
 import {
@@ -1285,6 +1298,10 @@ export async function runRelax(params, { runner, potential, shouldStop = () => f
   const relaxLabel = `relax_${potential}_${srcContainer?.fileName ?? 'run'}`;
   // Store-backed: frames pack into the trajectory store as the run saves them.
   const relaxContainer = TrajectoryContainer.fromStructures(relaxLabel, [snapshotCurrentStructure()]);
+  // The running job's trajectory: Keep structures (ui/KeepStructures.js)
+  // stores it once the run has ended, not half-written.
+  const relaxJob = runningJob('relax');
+  if (relaxJob) relaxJob.container = relaxContainer;
   // Persisted plot series (energy / mean force / pressure), 1:1 with frames.
   // `step` records the real relax step per saved frame so the plot's x-axis
   // reads steps (a multiple of the save stride); seed frame = step 0.
@@ -1571,10 +1588,32 @@ function bindMDBody(panel, shell, potential) {
 
   // An MD run is a job (host/jobs.js), as the host's run_md: see bindRelaxBody.
   const failed = (error) => { shell.resultEl.textContent = `MD failed: ${error.message || String(error)}`; };
-  startBtn?.addEventListener('click', () => {
+  startBtn?.addEventListener('click', async () => {
     try {
       assertOrderedStructure();
       assertStructureFitsPotential(potential);
+      // The frames it will save, against Settings ▸ Memory: it may ask for a
+      // larger save stride, or (?experimental) to keep the frames on disk
+      // (io/diskFrameStore.js). Continue MD grows the selected trajectory
+      // (on disk, if it is there).
+      const selected = fileBrowser.selectedStructure;
+      const container = structureShip.container[fileBrowser.selectedRowIndex];
+      const tip = container?.structures?.[container.structures.length - 1] === selected && !!selected?.velocities;
+      const strideInput = /** @type {HTMLInputElement | null} */ (shell.bodyEl.querySelector('#mdSaveStrideInput'));
+      const asked = Math.max(1, Number(strideInput?.value || general.backendTrajectorySaveStride || 4));
+      const plan = await planRunMemory({
+        atoms: selected?.atoms?.length ?? 0,
+        steps: Number(shell.bodyEl.querySelector('#mdStepsInput')?.value || 500),
+        saveStride: asked,
+        existingFrames: tip ? container.frameCount : 1,
+        onDisk: tip && isDiskFrameStore(container?.store),
+        diskFree: await runDiskFree(),
+      });
+      if (plan === null) {
+        shell.resultEl.textContent = 'MD not started: it would pass the trajectory memory limit.';
+        return;
+      }
+      if (strideInput && plan.saveStride !== asked) strideInput.value = String(plan.saveStride);
       startJob('md', async (job) => {
         try {
           shell.resultEl.textContent = '';
@@ -1594,7 +1633,8 @@ function bindMDBody(panel, shell, potential) {
             minTemperatureK: value('#mdAnnealMinInput', 100),
             maxTemperatureK: value('#mdAnnealMaxInput', 1200),
             peakFraction: value('#mdAnnealPeakPctInput', 30) / 100,
-            saveStride: value('#mdSaveStrideInput', general.backendTrajectorySaveStride || 4),
+            saveStride: plan.saveStride,
+            framesOnDisk: plan.disk,
           }, {
             runner,
             potential,
@@ -1648,7 +1688,10 @@ function syncRunButtons() {
  * potential ready (ensureCalculatorReady / ensureActiveCalculator) first.
  * Settings are the MD window's: steps, dtFs, startTemperatureK, useAnneal
  * (min/maxTemperatureK, peakFraction), useNpt (targetPressureGPa),
- * thermostatTauFs, barostatTauFs, saveStride.
+ * thermostatTauFs, barostatTauFs, saveStride; framesOnDisk keeps the frames
+ * in a file in the browser storage (io/diskFrameStore.js) instead of memory.
+ * Only the trajectory's last frame keeps its velocities (all Continue MD
+ * needs): kept on every frame they were about half of what a frame takes.
  * @param {any} params
  * @param {{ runner: any, potential: string, shouldStop?: () => boolean,
  *   onProgress?: (p: {step: number, steps: number, timeFs: number, temperatureK: number, text: string}) => void }} ctx
@@ -1699,11 +1742,16 @@ export async function runMD(params, { runner, potential, shouldStop = () => fals
     if (isContinuation) {
       mdContainer = srcContainer;
       seedFrame = originalStructure;
+      // Going on onto disk: the frames it has move to a file first.
+      if (params.framesOnDisk && !isDiskFrameStore(mdContainer.store)) mdContainer.moveFramesTo(new DiskFrameStore());
       mdRow = fileBrowser.selectedRow;
     } else {
       seedFrame = snapshotCurrentStructure();
-      // Store-backed: frames pack into the trajectory store as the run saves them.
-      mdContainer = TrajectoryContainer.fromStructures(mdLabel, [seedFrame]);
+      // Store-backed: frames pack into the trajectory store as the run saves
+      // them — in memory, or in a file on disk (io/diskFrameStore.js).
+      mdContainer = params.framesOnDisk
+        ? TrajectoryContainer.onStore(mdLabel, new DiskFrameStore(), [seedFrame])
+        : TrajectoryContainer.fromStructures(mdLabel, [seedFrame]);
       // Persist the plotted series on the container so the trajectory plot can be
       // rebuilt (e.g. after a panel rebuild from a structure-table interaction)
       // long after the live run's in-memory plot was torn down. Seed one NaN gap
@@ -1720,6 +1768,10 @@ export async function runMD(params, { runner, potential, shouldStop = () => fals
       mdRow = createRow({ name: mdLabel, traj: 1, step: 1 });
       tableBody.appendChild(mdRow);
     }
+    // The running job's trajectory: Keep structures (ui/KeepStructures.js)
+    // stores it once the run has ended, not half-written.
+    const mdJob = runningJob('md');
+    if (mdJob) mdJob.container = mdContainer;
     // Continuing picks the step/time clock up from the trajectory's own
     // record, so the plot's x-axis and the on-screen step counter don't snap
     // back to 0 partway through an otherwise-continuous run.
@@ -1829,6 +1881,9 @@ export async function runMD(params, { runner, potential, shouldStop = () => fals
             const frame = snapshotCurrentStructure();
             frame.energy = epotEv;
             mdContainer.appendFrame(frame);
+            // Only the tip's velocities are ever used (Continue MD): drop the
+            // previous frame's, which halves the memory an MD frame takes.
+            mdContainer.dropFrameVelocities(mdContainer.frameCount - 2);
             lastSavedStep = step;
           });
           // Feed the plot exactly once per SAVED trajectory frame so the plot's
@@ -1873,6 +1928,7 @@ export async function runMD(params, { runner, potential, shouldStop = () => fals
       const frame = snapshotCurrentStructure();
       frame.energy = state.potentialEnergyEv;
       mdContainer.appendFrame(frame);
+      mdContainer.dropFrameVelocities(mdContainer.frameCount - 2);
       // Keep the plot 1:1 with frames: feed this final frame too, reusing the
       // last step's computed metrics (state carries no temperature/KE fields).
       if (lastStepMetrics) {

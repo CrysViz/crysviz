@@ -10,7 +10,7 @@ import {
   getContainerId,
   getContainers,
 } from '../state/structures.js';
-import { app, general } from '../state/store.js';
+import { app, general, structureShip, fileBrowser } from '../state/store.js';
 import { atomIds, structureRevision } from '../model/structureRevision.js';
 import { assertNoJob, cancelJob, jobView, listJobs, startJob, waitJob } from './jobs.js';
 import { cartToFractional, fracToCartPoint } from '../math/index.js';
@@ -294,7 +294,7 @@ export const ERROR_KINDS = Object.freeze({
   NO_ACTIVE_STRUCTURE: 'outcome', NO_LATTICE: 'outcome', DISORDERED: 'outcome', NO_PHONONS: 'outcome',
   NO_EIGENVECTORS: 'outcome', NO_FIELD: 'outcome', TOO_LARGE: 'outcome', LOAD_CANCELLED: 'outcome',
   NO_MODE: 'outcome', PNG_CAPTURE_IN_PROGRESS: 'outcome', POTENTIAL_TOO_MANY_ATOMS: 'outcome', POTENTIAL_UNAVAILABLE: 'outcome',
-  SYMMETRY_UNAVAILABLE: 'outcome', NOTHING_TO_REVERT: 'outcome', NO_EOS_FIT: 'outcome',
+  SYMMETRY_UNAVAILABLE: 'outcome', NOTHING_TO_REVERT: 'outcome', NO_EOS_FIT: 'outcome', MEMORY_LIMIT: 'outcome',
   // errors: a wrong call
   INVALID_ARGS: 'error', INVALID_ELEMENT: 'error', INVALID_REQUEST: 'error', UNKNOWN_COMMAND: 'error',
   NOT_A_CONTROL: 'error', NOT_SETTABLE: 'error', CONTROL_NOT_FOUND: 'error', SELECTION_NOT_FOUND: 'error',
@@ -1251,6 +1251,23 @@ export const COMMAND_HANDLERS = Object.freeze({
     const symmetryAsked = symmetryRequest(input, 'run_md');
     const { atomistic, symmetry } = await calculatorPrecheck(potentialRequest(input, 'run_md'), symmetryAsked);
     const structure = getActiveStructure();
+    // The frames it would keep, against Settings ▸ Memory, as the MD window
+    // asks before a run (ui/TrajectoryMemoryLimit.js); here it is refused,
+    // with the save stride that fits. Continue MD grows the trajectory.
+    {
+      const { checkRunMemory } = await import('../ui/TrajectoryMemoryLimit.js');
+      const container = structureShip.container[fileBrowser.selectedRowIndex];
+      const tip = container?.structures?.[container.structures.length - 1] === structure && !!structure?.velocities;
+      const memory = checkRunMemory({
+        atoms: structure?.atoms?.length ?? 0, steps, saveStride, existingFrames: tip ? container.frameCount : 1,
+      });
+      if (!memory.fits) {
+        const gib = (memory.bytes / 2 ** 30).toFixed(1);
+        throw commandError('MEMORY_LIMIT', `Saving every ${saveStride} of ${steps} steps would keep about ${gib} GiB of frames, `
+          + `above the trajectory memory limit of ${memory.limitGiB} GiB (Settings ▸ Memory)`
+          + (memory.fitStride ? `; saveStride ${memory.fitStride} fits` : '; fewer steps are needed'));
+      }
+    }
     const { recommendedTimestepFs } = await import('../atomistic/MD.js');
     const job = startJob('md', async (job) => {
       job.progress = { text: 'getting the potential ready' };

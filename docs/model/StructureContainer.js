@@ -205,11 +205,13 @@ export class StructureContainer {
    * `species` is the frame's mixed / partially occupied sites
    * (model/siteSpecies.js), null when it has none.
    * `energy` (eV), `stress` (eV/Å³, model/Stress.js) and `dataSource` (the
-   * frame's own, model/dataSource.js) are null when the frame has none.
+   * frame's own, model/dataSource.js) are null when the frame has none, and
+   * so are `velocities` (an MD frame's, Å/fs).
    * @returns {Array<{elements: string[], lattice: number[][],
    *   positions: number[][], forces: Force[] | null, spins: Spin[] | null,
    *   species: Record<number, Array<object>> | null, energy: number | null,
-   *   stress: number[][] | null, dataSource: string | null}>
+   *   stress: number[][] | null, dataSource: string | null,
+   *   velocities: number[][] | null}>
    *   | Promise<Array<object>>}
    */
   framePhysicsList() {
@@ -223,6 +225,7 @@ export class StructureContainer {
       energy: Number.isFinite(frame.energy) ? frame.energy : null,
       stress: frame.stress?.tensor ? frame.stress.tensor.map(r => [...r]) : null,
       dataSource: frame.dataSource ?? null,
+      velocities: frame.velocities ?? null,
     }));
   }
   flushColorToAllStructures(targetStructure) {

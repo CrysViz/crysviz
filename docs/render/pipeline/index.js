@@ -97,6 +97,23 @@ export function setActivePipeline(id) {
   return pipeline;
 }
 
+/**
+ * Activate a pipeline only when another one is active: re-selecting the active
+ * pipeline (a session or view restore re-applies its style; the pipeline menu
+ * re-fired to sync its controls) keeps it, instead of rebuilding its render
+ * targets and re-applying transparency to every material, which recompiles
+ * their shaders and redraws.
+ * @param {string} id
+ */
+export function ensureActivePipeline(id) {
+  const PipelineClass = registry.get(id) ?? ForwardPipeline;
+  if (app.pipeline instanceof PipelineClass && app.pipeline.constructor === PipelineClass) {
+    general.renderPipeline = app.pipeline.id;
+    return app.pipeline;
+  }
+  return setActivePipeline(id);
+}
+
 // Registration order within the visible and the hidden groups (listPipelines
 // lists visible first): recommended modes first (depth peeling is the default),
 // then the tracers, then the specialized raster variants.

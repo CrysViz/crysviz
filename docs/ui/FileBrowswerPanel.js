@@ -1,4 +1,6 @@
 import {app, general, structureShip, fileBrowser} from '../state/store.js';
+import { isDiskFrameStore } from '../io/diskFrameStore.js';
+import { keepStatus } from '../state/keepState.js';
 import {updateVisualization} from '../core/crystal-viewer.js';
 import { refreshActivePanels, refreshPanelAvailability, rebuildPanel, getPanelPref, setPanelPref } from './panels/PanelManager.js';
 import { swallowClickAfterDrag } from './panels/PanelWindow.js';
@@ -809,6 +811,7 @@ row.querySelector(".copy").addEventListener("click", (e) => {
     structureShip.len = structureShip.len - 1;
     const [removed] = structureShip.container.splice(rowIndex, 1);
     releaseContainerIDs(removed);
+    releaseContainerFrames(removed);
     row.remove();
     selectLastAddedRow();
     // Rebuild the open panels for the new selection, as a row click does: the
@@ -837,6 +840,16 @@ function releaseContainerIDs(container) {
     releaseIDs(s.atoms);
     releaseIDs(s.bonds);
   }
+}
+
+/** A deleted row's frames file on disk (io/diskFrameStore.js): closed, and
+ *  removed — unless structures are being kept (ui/KeepStructures.js), which
+ *  removes it once its list no longer names it. */
+function releaseContainerFrames(container) {
+  const store = container?.store;
+  if (!isDiskFrameStore(store)) return;
+  const keeping = keepStatus.enabled && keepStatus.available === true;
+  void store.dispose({ keep: keeping });
 }
 
 /** Select a specific row element (its current position in the table decides

@@ -396,7 +396,7 @@ export async function loadStructure(content, fileName = '', isDefault = false, f
       case 'crysviz':
         // A saved CrysViz session: structure + full visual state (ShareModule).
         // Loads its own structure via parsePOSCAR -> initializeUIOnLoad.
-        structureContainer = await loadCrysvizFile(payload, fileName);
+        structureContainer = await loadCrysvizFile(payload, fileName, { keptFrames: !!options?.keptFrames });
         break;
 
       case 'wavecar':
@@ -582,13 +582,15 @@ async function loadDefaultStructure() {
 
 /**
  * @param {any} browserHostController
- * @param {{ structureFirst?: boolean }} [options] structureFirst (a first
+ * @param {{ structureFirst?: boolean, keep?: boolean }} [options] structureFirst (a first
  *   start-up in this browser, host/early.js): when the start-up only shows
  *   the example structure, draw it before the windows are downloaded and
  *   built (initFullAppChrome); a share link or a #load-… file still gets the
- *   windows first, as its loading may use them.
+ *   windows first, as its loading may use them. keep (the full app, not the
+ *   embed): restoreKept loads the structures kept in this browser
+ *   (ui/KeepStructures.js).
  */
-export async function initializeCore(browserHostController, { structureFirst = false } = {}) {
+export async function initializeCore(browserHostController, { structureFirst = false, keep = false } = {}) {
   browserHostController.configure({
     loadStructure,
     selectStructure,
@@ -624,6 +626,22 @@ export async function initializeCore(browserHostController, { structureFirst = f
   })());
   if (!structureFirst) await windowsReady();
   return {
+    // The structures kept in this browser (Settings ▸ Storage ▸ Keep
+    // structures after reload). behind: after a share link or file to open,
+    // which stays the one shown. Resolves to how many came back; 0 when
+    // keeping is off.
+    restoreKept: async ({ behind = false } = {}) => {
+      if (!keep) return 0;
+      const { isKeepEnabled, restoreKeptStructures } = await import('../ui/KeepStructures.js');
+      if (!isKeepEnabled()) {
+        await restoreKeptStructures({ loadStructure });
+        return 0;
+      }
+      await windowsReady();
+      const restored = await restoreKeptStructures({ loadStructure, behind });
+      if (restored && !behind) browserHostController.emitLoaded(getContainerForStructure(getActiveStructure()));
+      return restored;
+    },
     loadShared: async () => {
       await windowsReady();
       const result = await loadSharedStructure();

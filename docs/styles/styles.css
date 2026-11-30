@@ -2499,6 +2499,15 @@ justify-content: center;
 }
 
 /* Destructive variant: "Clear local data" wipes all persisted settings. */
+/* Settings ▸ Storage: what "Keep structures after reload" keeps (ui/KeepStructures.js). */
+.cv-keep-status {
+  margin: var(--sp-1) 0 var(--sp-3);
+  font-size: var(--fs-sm);
+  color: var(--fg-2);
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
 .reset-btn-danger {
   background: var(--danger-fill);
 }

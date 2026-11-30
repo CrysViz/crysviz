@@ -97,8 +97,10 @@ class HostRuntime:
                  capture_downloads: bool = False):
         self.connection = connection
         self.gui, self.debug = gui, debug
+        # port=None: the fixed desktop port when free, so the page's stored
+        # data (settings, kept structures) carries over between launches.
         self.server = CrysVizServer(
-            sources, bridge_capability=base64.urlsafe_b64encode(os.urandom(32)).decode("ascii"),
+            sources, port=None, bridge_capability=base64.urlsafe_b64encode(os.urandom(32)).decode("ascii"),
         )
         self.window = None
         self._send_lock = threading.Lock()

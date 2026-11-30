@@ -1,7 +1,7 @@
 # Opening files
 
 
-The most important information is that CrysViz is mainly a static html page using the resources from your computer. Nothing leaves your computer unless you connect a compute server yourself (ASE in the Atomistic window). This means that the structures you open are stored in the temporary browser storage on **your computer**. Reloading the website will remove the data. Clearing browser history will make sure no data is left.
+The most important information is that CrysViz is mainly a static html page using the resources from your computer. Nothing leaves your computer unless you connect a compute server yourself (ASE in the Atomistic window). This means that the structures you open are stored in the temporary browser storage on **your computer**. Reloading the website will remove the data. Clearing browser history will make sure no data is left. With `?experimental` on the address, **Settings ▸ Storage ▸ Keep structures after reload** (off until you turn it on) keeps them in the browser's private file storage on this device instead.
 
 Currently it is possible to view the following file types: 
 

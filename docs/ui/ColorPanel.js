@@ -7,7 +7,7 @@ import { updateBonds } from '../render/index.js'
 import { updateAtoms } from '../render/index.js'
 import { updateSingleBondColor } from '../render/index.js'
 import { updatePolyhedra, updatePolyhedraColors, setCelHullWidth, setCelHullPolyWidth, setCelOutlineColor } from '../render/index.js'
-import { listPipelines, setActivePipeline, isPngCaptureInProgress, requestRender, restyleArrowMaterials, refreshArrowCelOutlines } from '../render/index.js'
+import { listPipelines, setActivePipeline, ensureActivePipeline, isPngCaptureInProgress, requestRender, restyleArrowMaterials, refreshArrowCelOutlines } from '../render/index.js'
 import { createToggleRow } from './ToggleSwitch.js'
 import { updateGroundPlane } from '../render/index.js'
 import { GROUND_DIRECTIONS } from '../render/groundDirection.js';
@@ -394,7 +394,9 @@ export function addColorPanel(target = "colorContainer") {
       };
       const doSwitch = () => {
         try {
-          setActivePipeline(pipelineValue);
+          // A re-fired menu (a session restore syncing the controls) keeps
+          // the pipeline when it is already the active one.
+          ensureActivePipeline(pipelineValue);
           updateRenderingControlsVisibility();
         } catch (error) {
           if (error?.code !== 'PNG_CAPTURE_IN_PROGRESS') throw error;

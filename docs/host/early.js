@@ -79,7 +79,9 @@ async function start() {
         // structure. Not for a host launch (its files may need the full app,
         // e.g. the CIF symmetry prompt) nor the embed (no windows).
         const structureFirst = !launch.present && !widget.present && isFirstStart();
-        return core.initializeCore(hostController, { structureFirst });
+        // keep: the structures kept in this browser come back in the app,
+        // never inside an embed.
+        return core.initializeCore(hostController, { structureFirst, keep: !widget.present });
       },
     });
     hostController.markReady();

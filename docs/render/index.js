@@ -12,11 +12,11 @@ import {
   captureSceneToSvg, estimateVectorPrimitiveCount, lastVectorExportInfo,
 } from './SvgExportModule.js';
 import {
-  registerPipeline, listPipelines, getActivePipeline, setActivePipeline,
+  registerPipeline, listPipelines, getActivePipeline, setActivePipeline, ensureActivePipeline,
   isTracerPipelineActive,
 } from './pipeline/index.js';
 
-export { pauseRendering, resumeRendering, animation_update, requestRender, renderFrameNow, setRenderBenchmark, isRenderBenchmark } from './AnimateModule.js';
+export { pauseRendering, resumeRendering, animation_update, requestRender, renderFrameNow, setRenderBenchmark, isRenderBenchmark, holdRendering, isRenderingHeld } from './AnimateModule.js';
 
 export {
   rebuildAtoms, updateAtoms, updateSingleAtomDiameter, updateSingleAtomColor,
@@ -119,4 +119,4 @@ export { captureSceneToPng, computeContentScreenBox, isPngCaptureInProgress };
 
 export { captureSceneToSvg, estimateVectorPrimitiveCount, lastVectorExportInfo };
 
-export { registerPipeline, listPipelines, getActivePipeline, setActivePipeline, isTracerPipelineActive };
+export { registerPipeline, listPipelines, getActivePipeline, setActivePipeline, ensureActivePipeline, isTracerPipelineActive };

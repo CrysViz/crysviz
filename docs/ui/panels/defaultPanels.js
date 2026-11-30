@@ -7,6 +7,8 @@ import { registerPanel, resetAllPanels, refreshPanelAvailability, revealPanel, g
 import { handleStructurePanelToggle, setStructurePanelOpen } from '../StructureInfoPanel/General.js';
 import { general, fileBrowser, structureShip } from '../../state/store.js';
 import { clearLocalData } from '../../state/structurePrefs.js';
+import { buildKeepStructuresSettings } from '../KeepStructures.js';
+import { isExperimentalMode } from '../../debug/experimentalMode.js';
 import { initFileListResize } from '../FileBrowswerPanel.js';
 import { updateForces, removeForces, updateSpins, removeSpins, updateField, toggleFieldVisibility, setPolyEdgeWidth, requestRender, setAxisStepButtonsMode } from '../../render/index.js';
 import { addCameraPanel } from '../CameraPanel.js';
@@ -934,7 +936,7 @@ export function registerDefaultPanels() {
   registerPanel({
     id: 'settings',
     title: 'Settings',
-    keywords: ['preferences', 'reset ui', 'font size', 'gpu memory', 'clear data', 'drag'],
+    keywords: ['preferences', 'reset ui', 'font size', 'gpu memory', 'clear data', 'drag', 'keep structures', 'storage', 'reload'],
     lifecycle: 'persistent',
     hiddenUntilStructure: true,
     infoMd: './data/storageInfo.md',
@@ -994,6 +996,10 @@ export function registerDefaultPanels() {
       const caveatInput = /** @type {HTMLInputElement|null} */ (caveatRow.querySelector('input'));
       if (caveatInput) onPotentialChange(() => { caveatInput.checked = isPotentialCaveatCollapsed(); });
       body.appendChild(warnGroup);
+      // Storage: keep the loaded structures across reloads (opt-in,
+      // ui/KeepStructures.js), with what is kept and how much. Experimental
+      // for now: only with ?experimental on the address.
+      if (isExperimentalMode()) buildKeepStructuresSettings(body);
       // Graphics: GPU memory the PNG export may allocate for its render
       // surface (render/ImageExportModule.js reads it live). WebGL cannot
       // query real GPU memory, so this is the user's promise about their

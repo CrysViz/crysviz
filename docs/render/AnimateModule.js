@@ -32,6 +32,43 @@ export function requestRender() {
   needsRender = true;
 }
 
+// Render holds: while one is held the loop keeps running (controls, timers)
+// but does not draw, and the page goes on painting (the load progress bar).
+// A .crysviz session or a share link changes the scene in several steps
+// (structure, display settings, camera, pipeline, measurements, polyhedra),
+// each of which used to get its own frame between the progress steps; held,
+// the view is drawn once, when the last step is done.
+let renderHolds = 0;
+const RENDER_HOLD_MAX_MS = 60000;
+
+/**
+ * Hold drawing the 3D view until the returned function is called (safe to
+ * call twice). Holds nest. A hold is let go by itself after a minute, so a
+ * step that never finishes cannot freeze the view.
+ * @returns {() => void} release
+ */
+export function holdRendering() {
+  renderHolds += 1;
+  let released = false;
+  const release = () => {
+    if (released) return;
+    released = true;
+    clearTimeout(timer);
+    renderHolds = Math.max(0, renderHolds - 1);
+    needsRender = true;
+  };
+  const timer = setTimeout(() => {
+    if (!released) console.warn('[render] a render hold was let go after a minute');
+    release();
+  }, RENDER_HOLD_MAX_MS);
+  return release;
+}
+
+/** Whether drawing is held (holdRendering). */
+export function isRenderingHeld() {
+  return renderHolds > 0;
+}
+
 /** The actual pipeline/gizmo/label draw calls for one frame, with no camera/
  *  controls/lighting update — just paint whatever the scene currently holds.
  *  Used by the on-demand animate loop (interactive:true) and, synchronously,
@@ -301,6 +338,8 @@ export function animation_update(time = 0) {
   // needsRender is left untouched so the view resumes on the first free tick
   // (the export's finally also calls requestRender()).
   if (app.offscreenRenderHold) return;
+  // A session being applied (holdRendering): drawn once it is done.
+  if (renderHolds > 0) return;
   //if (_counter%60 === 0 || _counter=== 1) {
   //  console.log('[animate] rendered camera UUID:', camera.uuid, 'controls.object UUID:', controls.object?.uuid);
   //}

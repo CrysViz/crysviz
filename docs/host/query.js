@@ -560,8 +560,9 @@ export async function exportStructure(args) {
     if (!active || (args.structure !== undefined && container !== activeContainer)) {
       throw commandError('INVALID_ARGS', 'export_structure crysviz saves the row on show, as the Download menu does; select_structure it first');
     }
-    const { captureState } = await import('../ui/ShareModule.js');
-    const state = captureState({ includeFrames: true, includeFields: true });
+    // Async: a trajectory may read its frames back from disk (io/diskFrameStore.js).
+    const { captureStateAsync } = await import('../ui/ShareModule.js');
+    const state = await captureStateAsync({ includeFrames: true, includeFields: true });
     if (!state) throw commandError('NO_ACTIVE_STRUCTURE', 'No active structure');
     return {
       ...base, text: JSON.stringify({ format: 'crysviz', ...state }, null, 2),

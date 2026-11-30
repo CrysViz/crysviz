@@ -606,6 +606,31 @@ class CLITests(unittest.TestCase):
             self.assertEqual(_run_pywebview(server, "qt", True), 0)
         self.assertEqual(settings_at_start["ALLOW_DOWNLOADS"], True)
 
+    def test_default_port_is_the_preferred_fixed_port(self):
+        self.assertIsNone(build_parser().parse_args([]).port)
+        self.assertEqual(build_parser().parse_args(["--port", "0"]).port, 0)
+
+    def test_preferred_port_is_used_when_free_and_left_when_taken(self):
+        probe = socket.socket()
+        probe.bind(("127.0.0.1", 0))
+        free = probe.getsockname()[1]
+        probe.close()
+        with mock.patch("crysviz._server.PREFERRED_PORT", free):
+            server = CrysVizServer(prepare_sources([]), port=None)
+            try:
+                self.assertEqual(server.start().address[1], free)
+                # A second server (another launch) cannot share the port; it
+                # takes any free one and still serves.
+                second = CrysVizServer(prepare_sources([]), port=None)
+                try:
+                    port = second.start().address[1]
+                    self.assertNotEqual(port, free)
+                    self.assertTrue(second.url.startswith(f"http://127.0.0.1:{port}/"))
+                finally:
+                    second.close()
+            finally:
+                server.close()
+
     def test_fixed_port_failure_is_concise(self):
         occupied = socket.socket()
         occupied.bind(("127.0.0.1", 0))

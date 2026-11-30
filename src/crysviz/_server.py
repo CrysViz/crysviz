@@ -7,6 +7,7 @@ import json
 import mimetypes
 import re
 import secrets
+import socket
 import sys
 import tempfile
 import threading
@@ -19,6 +20,15 @@ from urllib.parse import unquote_to_bytes, urlsplit
 
 from ._protocol import MAX_BLOB_BYTES
 from ._sources import PreparedSource, SPOOL_THRESHOLD
+
+# The desktop app serves on this loopback port when it is free, so its origin
+# (http://127.0.0.1:PORT) is the same from one launch to the next and what the
+# page keeps in the browser storage of that origin (settings, and structures
+# when the user turns that on) carries over. When the port is taken (another
+# CrysViz, or another program) the server takes any free port instead: that
+# launch works, it just does not see the stored data. Updates still load fresh,
+# because every response is sent with Cache-Control: no-store.
+PREFERRED_PORT = 29317
 
 _CAPABILITY_RE = re.compile(r"^[A-Za-z0-9_-]{32,}$")
 _VALID_PERCENT_RE = re.compile(r"%(?![0-9A-Fa-f]{2})")
@@ -199,7 +209,10 @@ class _LaunchState:
 
 class _Server(ThreadingHTTPServer):
     daemon_threads = True
-    allow_reuse_address = True
+    # On Windows SO_REUSEADDR lets a second socket bind a port that is already
+    # listening, so a second CrysViz would share the fixed port with the first;
+    # take the port exclusively there instead.
+    allow_reuse_address = sys.platform != "win32"
     server_version = "CrysViz"
     sys_version = ""
 
@@ -207,6 +220,12 @@ class _Server(ThreadingHTTPServer):
         self.state = state
         super().__init__(address, _RequestHandler)
         self.expected_host = f"127.0.0.1:{self.server_address[1]}"
+
+    def server_bind(self) -> None:
+        exclusive = getattr(socket, "SO_EXCLUSIVEADDRUSE", None)
+        if exclusive is not None:
+            self.socket.setsockopt(socket.SOL_SOCKET, exclusive, 1)
+        super().server_bind()
 
     def handle_error(self, request: object, client_address: object) -> None:
         if self.state.debug:
@@ -578,10 +597,12 @@ def _content_type(path: Path) -> str:
 class CrysVizServer:
     """Own a loopback server and its importlib resource lifetime."""
 
-    def __init__(self, sources: list[PreparedSource], port: int = 0, debug: bool = False,
+    def __init__(self, sources: list[PreparedSource], port: int | None = 0, debug: bool = False,
                  *, bridge_capability: str | None = None):
-        if isinstance(port, bool) or not isinstance(port, int) or not 0 <= port <= 65535:
-            raise ValueError("port must be an integer from 0 through 65535")
+        """``port`` 0 takes any free port; None takes PREFERRED_PORT when it is
+        free and any free port otherwise (what the desktop app does)."""
+        if port is not None and (isinstance(port, bool) or not isinstance(port, int) or not 0 <= port <= 65535):
+            raise ValueError("port must be None or an integer from 0 through 65535")
         self.sources = sources
         self.port = port
         self.debug = debug
@@ -604,7 +625,14 @@ class CrysVizServer:
             root = stack.enter_context(resources.as_file(traversable))
             state = _LaunchState(Path(root).resolve(), self.sources, self.debug,
                                  self._bridge_capability)
-            httpd = _Server(("127.0.0.1", self.port), state)
+            if self.port is None:
+                try:
+                    httpd = _Server(("127.0.0.1", PREFERRED_PORT), state)
+                except OSError:
+                    # Taken, or reserved (Windows can exclude port ranges).
+                    httpd = _Server(("127.0.0.1", 0), state)
+            else:
+                httpd = _Server(("127.0.0.1", self.port), state)
             self._stack = stack
             self._httpd = httpd
             thread = threading.Thread(
