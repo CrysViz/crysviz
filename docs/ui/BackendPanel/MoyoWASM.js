@@ -33,11 +33,11 @@ import {
   symmetryElementsInCell, rowMajorOperations, groupByLatticeTranslation, formatFraction, conventionalTransform,
   formatDirection, letterAxes,
 } from './symmetryElements.js';
-import { trueCellOperations, cellFrame, describeCell } from './symmetryFrame.js';
+import { trueCellOperations, cellFrame, describeCell, rhombohedralDivisions } from './symmetryFrame.js';
 import { symbolView, cartesianDirection, isAlongDirection, fullSymbol } from './symmetrySymbol.js';
 import { setViewDirection } from '../WindowAndSceneControls.js';
 import {
-  symbolMeaning, symbolGlyphSvg, sortSymbols, subscriptScrews, isGeneralGlide, SCREW_RULE, PLANE_RULE,
+  symbolMeaning, meaningContextOf, symbolGlyphSvg, sortSymbols, subscriptScrews, isGeneralGlide, SCREW_RULE, PLANE_RULE,
 } from '../../render/symmetrySymbols.js';
 import {
   isSymmetryLegendEnabled, setSymmetryLegendEnabled, SYMMETRY_LEGEND_EVENT,
@@ -886,7 +886,7 @@ async function computeSymmetryElements(tolerance, setStatus, { families, previou
   let structure = selected;
   let operations = result.operations;
   let symmetrised = false;
-  /** @type {{description: string, conventional: number[] | null, setting: string | null} | null} */
+  /** @type {{description: string, conventional: number[] | null, setting: string | null, rhombohedral: boolean} | null} */
   let here = null;
   if (!isConventionalCellDisplayed(result, structure, tolerance)) {
     const frame = conventionalFrameOf(result, selected, tolerance);
@@ -905,7 +905,12 @@ async function computeSymmetryElements(tolerance, setStatus, { families, previou
       symElCellChoice.set(selected, choice);
     }
     if (choice === 'here') {
-      here = { description, conventional: frame.conventional, setting: frame.setting };
+      here = {
+        description,
+        conventional: frame.conventional,
+        setting: frame.setting,
+        rhombohedral: !!rhombohedralDivisions(frame.conventional, frame.operations),
+      };
     } else {
       newContainerFromSymmetrisation('conv', result.positions, result.lattice, result.elements);
       // Row selection sets this synchronously (see the asymmetric unit above).
@@ -960,11 +965,14 @@ async function computeSymmetryElements(tolerance, setStatus, { families, previou
       number,
       tolerance,
       // Drawn in a cell that is not the conventional one: what it is, which
-      // axes the glide letters are read in, and what of the group it cannot hold.
+      // axes the glide letters are read in (rhombohedral: it is in
+      // rhombohedral axes, or a supercell of such a cell), and what of the
+      // group it cannot hold.
       cell: here ? {
         description: here.description,
         letters: lettersFrame(here.conventional, cellOperations),
         setting: here.setting,
+        rhombohedral: here.rhombohedral,
         partial: missingSymmetry(cellOperations, number, symbol),
       } : null,
     },
@@ -1402,11 +1410,6 @@ function meaningLine(symbol, context = {}) {
   return symbolMeaning(symbol, context)?.line ?? symbol;
 }
 
-/** How a group's letters read: hexagonal and trigonal groups in the orthohexagonal cell. */
-function meaningContext(number) {
-  return { hexagonal: number >= 143 && number <= 194 };
-}
-
 const SYM_EL_FAMILY_SWATCH = { planes: 'sym-el-mirror', axes: 'sym-el-axis', inversion: 'sym-el-inversion' };
 
 /**
@@ -1427,7 +1430,7 @@ function symbolKeyHtml(model, on) {
     const ticked = symbols.filter(isOn).length;
     const drawnHere = members.filter((e) => isSymmetryElementDrawn(e)).length;
     const rows = symbols.map((symbol) => {
-      const meaning = /** @type {any} */ (symbolMeaning(symbol, meaningContext(model.info.number)));
+      const meaning = /** @type {any} */ (symbolMeaning(symbol, meaningContextOf(model.info)));
       const own = members.filter((e) => e.symbol === symbol);
       const drawn = own.filter((e) => isSymmetryElementDrawn(e)).length;
       const tick = isOn(symbol);
@@ -1546,7 +1549,7 @@ function picksHtml(model, checked, ticked, pinnedKey) {
   ticks === on.length ? ' checked' : ''}${ticks && ticks < on.length ? ' data-mixed="true"' : ''}
           aria-label="${escapeHtml(`Pick every ${name}`)}" title="Tick every position; Checked draws just the ticked ones"><button
           type="button" class="sym-el-row${off}${pin}" data-ids="${escapeHtml(ids.join(' '))}"
-          title="${escapeHtml(`${meaningLine(e.symbol, meaningContext(model.info.number))}\nHover to find ${on.length === 1 ? 'it' : 'them'}, click to keep ${
+          title="${escapeHtml(`${meaningLine(e.symbol, meaningContextOf(model.info))}\nHover to find ${on.length === 1 ? 'it' : 'them'}, click to keep ${
   on.length === 1 ? 'it' : 'them'} lit.`)}"><span class="sym-el-swatch ${symElTint(e)}" aria-hidden="true"></span><span
           class="sym-el-symbol">${escapeHtml(e.label)}</span><span class="sym-el-locus">${escapeHtml(where)}</span></button><span
           class="sym-el-positions" data-cell="${cell}">${pills}</span></li>`;
@@ -1628,15 +1631,19 @@ function syncSymmetryElementsCard() {
   const where = `${escapeHtml(subscriptScrews(info.hm))} (${info.number}), ${cellName}, tolerance ${info.tolerance} Å`;
   // Drawn in the cell on screen: its axes are not the tables', so say whose
   // the directions, positions and letters are.
-  const rhombohedral = /rhombohedral axes/.test(info.cell?.description ?? '');
+  // In rhombohedral axes, or a supercell of a cell in them (rhombohedralDivisions).
+  const rhombohedral = !!info.cell?.rhombohedral;
+  const tablesRhombohedral = 'as the International Tables give them in rhombohedral axes (the symbol\'s'
+    + ' letters refer to hexagonal axes: a c glide in it, ½c there, is ½(a+b+c) here, an n).';
   const letters = {
     own: rhombohedral
-      ? 'so are the glide letters, as the International Tables give them in rhombohedral axes (the symbol\'s'
-        + ' letters refer to hexagonal axes: a c glide in it, ½c there, is ½(a+b+c) here, an n).'
+      ? `so are the glide letters, ${tablesRhombohedral}`
       : info.cell?.setting === 'same'
         ? 'so are the glide letters (it is a conventional cell of the group).'
         : 'so are the glide letters (it is the conventional cell in another setting).',
-    reduced: 'the glide letters are those of the conventional cell, read with this cell\'s axes.',
+    reduced: rhombohedral
+      ? `the glide letters are those of the rhombohedral cell, read with this cell's axes, ${tablesRhombohedral}`
+      : 'the glide letters are those of the conventional cell, read with this cell\'s axes.',
     conventional: 'the glide letters are those of the conventional cell.',
     cell: 'so are the glide letters, which may differ from the tables.',
   }[info.cell?.letters ?? 'cell'];

@@ -13,8 +13,9 @@ import {
   trueCellOperations, cellFrame, describeCell, rhombohedralDivisions,
 } from '../../docs/ui/BackendPanel/symmetryFrame.js';
 import {
-  rowMajorOperations, conventionalTransform,
+  rowMajorOperations, conventionalTransform, letterAxes, symmetryElementsInCell,
 } from '../../docs/ui/BackendPanel/symmetryElements.js';
+import { symbolMeaning, meaningContextOf } from '../../docs/render/symmetrySymbols.js';
 
 const moyo = await import('../../docs/external/moyo-test/moyo_wasm.js');
 moyo.initSync({ module: readFileSync(new URL('../../docs/external/moyo-test/moyo_wasm_bg.wasm', import.meta.url)) });
@@ -185,4 +186,75 @@ test('a cell in rhombohedral axes and its supercells are named from the rhombohe
   const fcc = frameOf(recell(generated(225), [0, 0.5, 0.5, 0.5, 0, 0.5, 0.5, 0.5, 0]));
   assert.equal(rhombohedralDivisions(fcc.frame.conventional, fcc.operations), null);
   assert.equal(fcc.description, 'a primitive cell of the centred lattice');
+});
+
+// --- what the key says a and b mean ----------------------------------------------
+
+/**
+ * The card's computeSymmetryElements for a cell drawn "in this cell": its
+ * elements and the info the key and the legend read (number, cell.letters,
+ * cell.rhombohedral).
+ */
+function drawnHere(s, tolerance = 0.01) {
+  const { P, frame, description, operations, result } = frameOf(s, tolerance);
+  const n = result.number;
+  const elements = symmetryElementsInCell(operations, {
+    handedness: Math.sign(det3(s.L.flat())) || 1,
+    conventional: frame.conventional,
+    hexagonal: n >= 143 && n <= 194,
+    cubic: n >= 195 && n <= 230,
+    lattice: s.L,
+    filtered: true,
+  });
+  const info = {
+    number: n,
+    cell: {
+      description,
+      letters: frame.conventional ? letterAxes(frame.conventional, operations).frame : 'cell',
+      setting: frame.setting,
+      rhombohedral: !!rhombohedralDivisions(frame.conventional, operations),
+    },
+  };
+  return { P, elements, info };
+}
+
+/** The glide vector of each a and b plane, in the axes its letter is read in, against what the key says. */
+function keyAgainstGlides(elements, info) {
+  const context = meaningContextOf(info);
+  const out = {};
+  for (const e of elements.filter((x) => x.family === 'planes' && (x.symbol === 'a' || x.symbol === 'b'))) {
+    out[e.symbol] = { short: symbolMeaning(e.symbol, context).short, glide: e.glide };
+  }
+  return out;
+}
+
+test('the key gives a and b their hexagonal meanings only when the letters are read in hexagonal axes', () => {
+  // Corundum (R-3c) in rhombohedral axes: the list has b with (0,½,0) and a with (½,0,0) - the plain ½b, ½a.
+  const rh = drawnHere(recell(generated(167), RHOMBOHEDRAL));
+  assert.equal(rh.info.cell.letters, 'own');
+  assert.equal(rh.info.cell.rhombohedral, true);
+  assert.deepEqual(meaningContextOf(rh.info), { hexagonal: false });
+  const seen = keyAgainstGlides(rh.elements, rh.info);
+  assert.deepEqual(seen.a, { short: 'glide plane, ½a shift', glide: [0.5, 0, 0] });
+  assert.deepEqual(seen.b, { short: 'glide plane, ½b shift', glide: [0, 0.5, 0] });
+  // A uniform supercell of it reads its letters in the rhombohedral cell too.
+  const rh222 = drawnHere(recell(generated(167), mul(RHOMBOHEDRAL, D(2, 2, 2))));
+  assert.deepEqual([rh222.info.cell.letters, rh222.info.cell.rhombohedral], ['reduced', true]);
+  assert.deepEqual(meaningContextOf(rh222.info), { hexagonal: false });
+  // One with unequal multiples reads them in hexagonal axes: the orthohexagonal meanings.
+  const rh211 = drawnHere(recell(generated(167), mul(RHOMBOHEDRAL, D(2, 1, 1))));
+  assert.deepEqual([rh211.info.cell.letters, rh211.info.cell.rhombohedral], ['conventional', true]);
+  assert.deepEqual(meaningContextOf(rh211.info), { hexagonal: true });
+  // The hexagonal cell itself (drawn in the conventional cell: no cell info), and cells read in hexagonal axes.
+  assert.deepEqual(meaningContextOf({ number: 167, cell: null }), { hexagonal: true });
+  assert.deepEqual(meaningContextOf({ number: 194 }), { hexagonal: true });
+  const hex211 = drawnHere(recell(generated(194), D(2, 1, 1)));
+  assert.equal(hex211.info.cell.rhombohedral, false);
+  assert.deepEqual(meaningContextOf(hex211.info), { hexagonal: true });
+  const ortho = drawnHere(recell(generated(194), [1, 1, 0, 0, 2, 0, 0, 0, 1]));
+  assert.deepEqual([ortho.info.cell.letters, meaningContextOf(ortho.info).hexagonal], ['conventional', true]);
+  // Not a hexagonal group: the plain meanings, whatever the cell.
+  assert.deepEqual(meaningContextOf({ number: 62, cell: null }), { hexagonal: false });
+  assert.deepEqual(meaningContextOf(null), { hexagonal: false });
+  assert.equal(symbolMeaning('b', meaningContextOf({ number: 167, cell: null })).short, 'glide plane, ½(a+2b)-type shift');
 });

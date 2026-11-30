@@ -24,7 +24,8 @@
 // render/symmetrySymbols.js, the same definitions the scene and the card's
 // key use; in a trigonal or hexagonal group (No. 143-194) the words for a
 // and b are those of the orthohexagonal letters (symbolMeaning's
-// `hexagonal`), as the card's key says them.
+// `hexagonal`) while the letters are read in hexagonal axes, the plain ½a and
+// ½b in rhombohedral axes (meaningContextOf), as the card's key says them.
 
 import { makeColorBarDraggable } from './ColorBarDrag.js';
 import { getPanelPref, setPanelPref } from './panels/PanelManager.js';
@@ -36,7 +37,7 @@ import {
   drawnSymmetrySymbols, symmetryElementsModel, symmetryTintColor, SYMMETRY_SYMBOLS_DRAWN_EVENT,
 } from '../render/SymmetryElementsModule.js';
 import {
-  GLYPH_HALF, shapePolygons, subscriptScrews, symbolGlyph, symbolGlyphSvg, symbolLabel, symbolMeaning,
+  GLYPH_HALF, meaningContextOf, shapePolygons, subscriptScrews, symbolGlyph, symbolGlyphSvg, symbolLabel, symbolMeaning,
 } from '../render/symmetrySymbols.js';
 import { computeContentScreenBox } from '../render/ImageExportModule.js';
 
@@ -57,11 +58,6 @@ const FIRST_INSET = 14;
 
 /** Stroke closing the seams between the convex pieces of a glyph's shape in an export, in output pixels. */
 const SEAM_PX = 0.6;
-
-/** Space groups 143-194 are trigonal and hexagonal: their a and b glides read in the orthohexagonal cell. */
-function isHexagonalGroup(number) {
-  return Number(number) >= 143 && Number(number) <= 194;
-}
 
 /** @type {{wrapper: HTMLElement, body: HTMLElement, title: HTMLElement, list: HTMLElement,
  *   drag: ReturnType<typeof makeColorBarDraggable>, destroy: () => void} | null} */
@@ -129,7 +125,7 @@ function fill(symbols) {
   if (!widget) return;
   const model = symmetryElementsModel();
   widget.title.textContent = model?.info?.hm ? `Symmetry elements, ${subscriptScrews(model.info.hm)}` : 'Symmetry elements';
-  const context = { hexagonal: isHexagonalGroup(model?.info?.number) };
+  const context = meaningContextOf(model?.info);
   widget.list.innerHTML = symbols.map((symbol) => {
     const meaning = symbolMeaning(symbol, context);
     if (!meaning) return '';

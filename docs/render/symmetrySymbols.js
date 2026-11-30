@@ -1052,9 +1052,30 @@ const CUBIC_GLIDE = {
 };
 
 /**
+ * The context symbolMeaning reads a and b in, for elements drawn with `info`
+ * (ui/BackendPanel/MoyoWASM.js, the renderer model's info): `hexagonal` when
+ * the group is hexagonal or trigonal (No. 143-194) and the glide letters are
+ * read in hexagonal axes - in the conventional cell, or in a cell whose
+ * letters are the conventional cell's. Not when they are read in rhombohedral
+ * axes: a cell in them, or a uniform supercell of one, reads its letters in
+ * its own (or that) cell (`cell.letters` 'own' or 'reduced'), where a and b
+ * are the plain ½a and ½b of the rhombohedral cell (ITA Vol. A, Table 1.3.1).
+ * A supercell with unequal multiples is read in hexagonal axes ('conventional').
+ * @param {{number?: number, cell?: {letters?: string, rhombohedral?: boolean} | null} | null | undefined} info
+ * @returns {{hexagonal: boolean}}
+ */
+export function meaningContextOf(info) {
+  const number = Number(info?.number);
+  const cell = info?.cell;
+  const rhombohedralAxes = !!cell?.rhombohedral && (cell.letters === 'own' || cell.letters === 'reduced');
+  return { hexagonal: number >= 143 && number <= 194 && !rhombohedralAxes };
+}
+
+/**
  * What a symbol means. `hexagonal`: the group is hexagonal or trigonal (No.
- * 143-194), where a and b are read in the orthohexagonal cell and glide by
- * half an a axis, or by half the lattice step at right angles to one.
+ * 143-194) and its letters are read in hexagonal axes (meaningContextOf),
+ * where a and b are read in the orthohexagonal cell and glide by half an a
+ * axis, or by half the lattice step at right angles to one.
  * @param {string} symbol
  * @param {{hexagonal?: boolean}} [context]
  * @returns {SymbolMeaning | null}

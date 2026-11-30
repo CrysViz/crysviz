@@ -45,7 +45,9 @@ in three families:
   is lettered as in the C-centred
   orthohexagonal cell, as the tables' extended symbols are: `b` for a plane normal to an a axis,
   `a` for one containing an a axis, `n` when half of c is added, `c` for c/2 alone — so every plane
-  of a set of equivalent planes carries the same letter (P31m `a`, P3m1 `b`, R-3c `n`).
+  of a set of equivalent planes carries the same letter (P31m `a`, P3m1 `b`, R-3c `n`). The key and
+  the legend give `a` and `b` these meanings only while the letters are read in hexagonal axes: in
+  rhombohedral axes (see **Which cell**) they are the plain ½a and ½b of that cell.
 - **Rotation & screw axes** — lines through the cell, with the usual symbol where each axis leaves
   the cell, facing along it: a lens for 2, a triangle for 3, a square for 4, a hexagon for 6. A
   screw axis nₘ has barbs turning in its screw sense — n/gcd(n, m) of them, so 4₁ has
