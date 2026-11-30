@@ -33,6 +33,7 @@ import {
   TURN_SECONDS_MIN, TURN_SECONDS_MAX, TURN_SECONDS_DEFAULT, FRAME_RATES, DEFAULT_FPS, RESOLUTIONS,
   DEFAULT_RESOLUTION, clampTurnSeconds, cleanFps, degreesPerSecond, turnFrameCount, pickBitrate,
   formatElapsed, videoFileName, recordingLimitSeconds, estimateBytes, MAX_RECORDING_BYTES,
+  isPngCaptureInProgress,
 } from '../render/index.js';
 
 /** @typedef {import('../render/videoPlan.js').VideoFormatPlan} VideoFormatPlan */
@@ -671,8 +672,18 @@ function chooseArea(confirmLabel) {
 
 // ---- Showroom 360° recording -----------------------------------------------------------
 
+/** An image export (the dialog, or the API's save_image, maybe a long tracer
+ *  render) owns the renderer while it runs; a recording started now would be
+ *  ended by its resize or would take its frames. Says so and returns true. */
+function imageExportRunning() {
+  if (!isPngCaptureInProgress()) return false;
+  setStatus('An image export is running. Record once it has finished.');
+  return true;
+}
+
 async function recordShowroom() {
   if (job || starting) return;
+  if (imageExportRunning()) return;
   stopPreview();
   setStatus('');
   starting = true;
@@ -755,14 +766,22 @@ const ESC_OWNERS = [
   '[aria-modal="true"]', '[role="dialog"]:not([aria-modal="false"])', '[role="alertdialog"]', 'dialog[open]',
   '[role="menu"]', '.cv-panel-menu', '.download-menu', '.cv-colorbar-menu-open',
   '.cv-crop-overlay', '#aboutOverlay', '.split-item.expanded', '.trajPlot.expanded', 'canvas.cv-focus-pick',
+  // Pickers and tools whose Esc closes or ends them: the periodic-table
+  // popup, a colour swatch picker, the Modify Structure window, the
+  // Selection Inspector's neighbour tool, the projection overlay.
+  '#periodicTablePopup', '.swatch-color-picker', '[data-panel-id="modifyStructure"]:not([hidden])',
+  '#siNeighboursTool.active', 'canvas.cv-proj-overlay',
 ].join(', ');
 // Inputs that take no typing (a checkbox ticked, a slider dragged mid-recording).
 const NON_TEXT_INPUTS = new Set(['checkbox', 'radio', 'button', 'submit', 'reset', 'color', 'file', 'image', 'range']);
 
-/** @param {Element | null} el */
+/** A field Esc edits in. Not a <select>: focus stays on one after a
+ *  choice, and Esc would then do nothing until the user clicked elsewhere
+ *  (an open select's own list takes its Esc before the page sees it).
+ *  @param {Element | null} el */
 function isTypingTarget(el) {
   if (!el || !(el instanceof HTMLElement)) return false;
-  if (el.isContentEditable || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT') return true;
+  if (el.isContentEditable || el.tagName === 'TEXTAREA') return true;
   return el.tagName === 'INPUT' && !NON_TEXT_INPUTS.has(/** @type {HTMLInputElement} */ (el).type);
 }
 
@@ -778,6 +797,7 @@ function escapeIsForSomethingElse(e) {
 
 async function beginFreeRecording() {
   if (job || starting) return;
+  if (imageExportRunning()) return;
   stopPreview();
   setStatus('');
   starting = true;

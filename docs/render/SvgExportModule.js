@@ -228,7 +228,9 @@ function drawBackgroundLayer(painter, width, height, bgCss, transparent) {
  * @returns {Promise<Blob>}
  */
 export async function captureSceneToSvg(opts) {
-  assertImageCaptureAllowed(); // not while a video recording owns the view
+  // Not while a video recording owns the main view; another view
+  // (opts.source) has its own renderer.
+  if (!opts?.source || opts.source.isMain) assertImageCaptureAllowed();
   // Another view (opts.source, e.g. the Selection Inspector) has no vector
   // decoder: only the main view's atoms/bonds meshes are turned into shapes.
   if (opts.source && !opts.source.isMain && opts.structure === 'vector') {

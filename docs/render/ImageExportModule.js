@@ -1002,7 +1002,9 @@ export function assertImageCaptureAllowed() {
  * @returns {Promise<Blob>}
  */
 export async function captureSceneToPng(opts) {
-  assertImageCaptureAllowed();
+  // Only the main view is the recording's: another view (opts.source, the
+  // Selection Inspector's mini view) has its own renderer.
+  if (!opts?.source || opts.source.isMain) assertImageCaptureAllowed();
   const src = sourceOf(opts);
   const margin = Math.max(0, Math.round(opts.margin || 0));
   const perspectiveTracer = !!src.pipeline?.isConverged
