@@ -65,8 +65,8 @@ import { fracToCartPoint } from '../math/index.js';
 import { latticesMatch } from './AsymmetricUnitModule.js';
 import { symmetryInputs, symmetryInputsChanged, SYMMETRY_STALE_EVENT } from './symmetryInputs.js';
 import {
-  CHAR_WIDTH, SYMBOL_SIZES, edgeMarks, planeEdgeStyles, pointSymbol, screwBarbs, screwTurn, shapePolygons,
-  sortSymbols, subscriptOrigin, symbolOutline, textAdvance, textQuads,
+  CHAR_WIDTH, SYMBOL_SIZES, edgeMarks, elementCentrings, planeEdgeStyles, pointSymbol, screwBarbs, screwTurn,
+  shapePolygons, sortSymbols, subscriptOrigin, symbolOutline, textAdvance, textQuads,
 } from './symmetrySymbols.js';
 
 /** Fired whenever what is drawn changes from outside the panel (dropped on a structure switch). */
@@ -110,9 +110,11 @@ const RING_SEGMENTS = 32;
 // wedge: switching structure drops them, a changed cell drops or follows them
 // (reconcileCell). `atoms` is what moyo read and `stale` whether the atoms on
 // screen have left it (symmetryInputs.js): then nothing is drawn, but the
-// families, chips and ticks stay for a recompute to carry over.
+// families, chips and ticks stay for a recompute to carry over. `centrings`
+// are the cell's lattice translations as the elements prove them
+// (elementCentrings): a plane's outline reads its glides against them.
 /** @type {null | {elements: any[], lattice: number[][], cell: number[][], structure: any, info: any,
- *   atoms: any, stale: boolean, symbol: any}} */
+ *   atoms: any, stale: boolean, symbol: any, centrings: number[][]}} */
 let model = null;
 
 /** Which families are drawn. Reset whenever the model goes. */
@@ -551,7 +553,7 @@ function symbolFrame(axis, lattice) {
   return [e1, e2];
 }
 
-function buildPlane(shape, element, lattice, size) {
+function buildPlane(shape, element, lattice, centrings, size) {
   const tint = element.kind === 'mirror' ? 'mirror' : 'glide';
   const corners = element.polygon.map((p) => cart(p, lattice));
   shape.layer('face', tint).polygon(corners);
@@ -559,13 +561,14 @@ function buildPlane(shape, element, lattice, size) {
   // The outline is what carries the plane at low opacity, and its style is
   // what tells the glides apart at a glance - each edge as the Tables draw
   // the plane seen edge-on along it (planeEdgeStyles): solid for m; dashed,
-  // dotted, dash-dot (with arrowheads for d) or dash-dot-dot for a glide.
+  // dotted, dash-dot (with arrowheads for d) or dash-dot-dot for a glide -
+  // its glides read against the lattice vectors in it, centrings included,
+  // not against the outline's edges.
   const edges = shape.layer('solid', tint);
   const glides = element.kind === 'mirror' ? [] : (element.glides ?? (element.glide ? [element.glide] : []));
-  // d by its letter, not by its glide's quarters: in a supercell an n's
-  // glide is a quarter of the drawn cell's vectors too.
+  // Arrows only on a d, by its letter (the conventional cell's, which names it).
   const diamond = element.symbol === 'd' || element.conventionalSymbol === 'd';
-  const styles = planeEdgeStyles(element.polygon, glides, lattice, diamond);
+  const styles = planeEdgeStyles(element.polygon, glides, lattice, diamond, { centrings, normal: element.plane?.h });
   const normal = polygonNormal(corners);
   for (let k = 0; k < corners.length; k += 1) {
     const a = corners[k];
@@ -725,7 +728,7 @@ function shapeOf(element) {
   if (shape) return shape;
   const size = metrics(model.lattice);
   shape = new Shape();
-  if (element.family === 'planes') buildPlane(shape, element, model.lattice, size);
+  if (element.family === 'planes') buildPlane(shape, element, model.lattice, model.centrings, size);
   else if (element.family === 'axes') buildAxis(shape, element, model.lattice, size);
   else buildPoint(shape, element, model.lattice, size);
   stats.shapeBuilds += 1;
@@ -923,6 +926,7 @@ export function showSymmetryElements({
     atoms: inputs ?? symmetryInputs(structure),
     stale: false,
     symbol,
+    centrings: elementCentrings(elements),
   };
   highlighted = null;
   preview = null;

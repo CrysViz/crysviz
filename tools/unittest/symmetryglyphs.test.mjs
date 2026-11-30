@@ -228,11 +228,17 @@ test('a line style per glide, read along the line and along the view, as Table 1
   // A general glide with both parts, no quarter-and-quarter: n's line, the
   // Tables' nearest for one glide with two parts.
   assert.deepEqual(style([[0, 0.5, 0.25]], B, C), { style: 'dash-dot', arrow: 0 });
-  // Told it is (or is not) a d - as the drawing does, from the letter - the
-  // arrows follow that, not the quarters: in a doubled cell an n's glide is
-  // a quarter of each cell vector, and a d's an eighth.
+  // Told it is not a d - as the drawing does, from the letter - no arrows.
   assert.deepEqual(edgeLineStyle([[0, 0.25, 0.25]], B, C, false), { style: 'dash-dot', arrow: 0 });
-  assert.deepEqual(edgeLineStyle([[0, 0.125, -0.125]], B, C, true), { style: 'dash-dot', arrow: -1 });
+  // The quarters are the lattice's, not the cell's: in a doubled cell an n's
+  // glide is a quarter of each cell vector and a d's an eighth, and with the
+  // doubled cell's centrings they read as the n and the d they are.
+  const doubledP = [[0, 0, 0], [0.5, 0, 0], [0, 0.5, 0], [0, 0, 0.5], [0.5, 0.5, 0], [0.5, 0, 0.5], [0, 0.5, 0.5],
+    [0.5, 0.5, 0.5]];
+  const doubledF = [...doubledP, ...doubledP.flatMap((c) => [[0, 0.25, 0.25], [0.25, 0, 0.25], [0.25, 0.25, 0]]
+    .map((f) => c.map((x, i) => (x + f[i]) % 1)))];
+  assert.deepEqual(edgeLineStyle([[0, 0.25, 0.25]], B, C, null, doubledP), { style: 'dash-dot', arrow: 0 });
+  assert.deepEqual(edgeLineStyle([[0, 0.125, -0.125]], B, C, true, doubledF), { style: 'dash-dot', arrow: -1 });
   assert.deepEqual(edgeLineStyle([[0, 0, 0.125]], B, C, true), { style: 'dotted', arrow: 0 }, 'no part along the line, no arrow');
 });
 
