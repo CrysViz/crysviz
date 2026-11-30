@@ -760,7 +760,7 @@ async function elementsFitAtoms(page) {
       return {
         ok: true, svg: text.startsWith('<?xml') || text.includes('<svg'), atoms: count(/class="atom/g),
         faces: count(/class="symel-face"/g), lines: count(/class="symel-line"/g),
-        glyphs: count(/class="symel-glyph"/g), balls: count(/class="symel-ball"/g),
+        glyphs: count(/class="symel-glyph"/g), balls: count(/class="symel-ball"/g), rings: count(/class="symel-ring"/g),
         labelled: /inkscape:label="m ⊥ \[001\] at z=0"/.test(text),
       };
     } catch (error) {
@@ -768,7 +768,7 @@ async function elementsFitAtoms(page) {
     }
   });
   H.check('vector SVG export draws the elements: plane faces, outlines and axes, symbols, centres',
-    svg.ok && svg.svg && svg.atoms > 0 && svg.faces >= 9 && svg.lines > 0 && svg.glyphs > 0 && svg.balls > 0
+    svg.ok && svg.svg && svg.atoms > 0 && svg.faces >= 9 && svg.lines > 0 && svg.glyphs > 0 && svg.rings > 0
       && svg.labelled, JSON.stringify(svg));
 
   // --- family off -------------------------------------------------------------

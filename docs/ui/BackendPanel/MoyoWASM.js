@@ -1412,8 +1412,13 @@ function symElTint(element) {
 }
 
 /** What the symbol means, as the key, the chips and the list rows say it. */
-function meaningLine(symbol) {
-  return symbolMeaning(symbol)?.line ?? symbol;
+function meaningLine(symbol, context = {}) {
+  return symbolMeaning(symbol, context)?.line ?? symbol;
+}
+
+/** How a group's letters read: hexagonal and trigonal groups in the orthohexagonal cell. */
+function meaningContext(number) {
+  return { hexagonal: number >= 143 && number <= 194 };
 }
 
 const SYM_EL_FAMILY_SWATCH = { planes: 'sym-el-mirror', axes: 'sym-el-axis', inversion: 'sym-el-inversion' };
@@ -1436,7 +1441,7 @@ function symbolKeyHtml(model, on) {
     const ticked = symbols.filter(isOn).length;
     const drawnHere = members.filter((e) => isSymmetryElementDrawn(e)).length;
     const rows = symbols.map((symbol) => {
-      const meaning = /** @type {any} */ (symbolMeaning(symbol));
+      const meaning = /** @type {any} */ (symbolMeaning(symbol, meaningContext(model.info.number)));
       const own = members.filter((e) => e.symbol === symbol);
       const drawn = own.filter((e) => isSymmetryElementDrawn(e)).length;
       const tick = isOn(symbol);
@@ -1466,9 +1471,9 @@ function symbolKeyHtml(model, on) {
   if (model.elements.some((e) => e.family === 'planes')) rules.push(PLANE_RULE);
   return `<details class="sym-el-key"${getPanelPref('symmetryKeyOpen') ? ' open' : ''}>
       <summary>Graphical symbols of symmetry elements</summary>
-      <p class="sym-asu-note sym-el-key-intro">Tick what to draw; hover a symbol to find it in 3D. Rotation
-        axes, inversion centres and rotoinversions as in the International Tables (Vol. A, 2.1.2); screw axes
-        and glide planes in a simplified 3D form.</p>
+      <p class="sym-asu-note sym-el-key-intro">Tick what to draw; hover a symbol to find it in 3D. Symbols as
+        in the International Tables (Vol. A, 2.1.2), set in 3D: axes where they leave the cell, plane outlines
+        drawn edge by edge as the Tables draw a plane seen edge-on.</p>
       ${groups}
       ${rules.length ? `<details class="sym-el-rules"><summary>How to read screw axes and plane outlines</summary>
         ${rules.map((rule) => `<p class="sym-asu-note sym-el-key-rule">${escapeHtml(rule)}</p>`).join('')}
@@ -1556,7 +1561,7 @@ function picksHtml(model, checked, ticked, pinnedKey) {
   ticks === on.length ? ' checked' : ''}${ticks && ticks < on.length ? ' data-mixed="true"' : ''}
           aria-label="${escapeHtml(`Pick every ${name}`)}" title="Tick every position; Checked draws just the ticked ones"><button
           type="button" class="sym-el-row${off}${pin}" data-ids="${escapeHtml(ids.join(' '))}"
-          title="${escapeHtml(`${meaningLine(e.symbol)}\nHover to find ${on.length === 1 ? 'it' : 'them'}, click to keep ${
+          title="${escapeHtml(`${meaningLine(e.symbol, meaningContext(model.info.number))}\nHover to find ${on.length === 1 ? 'it' : 'them'}, click to keep ${
   on.length === 1 ? 'it' : 'them'} lit.`)}"><span class="sym-el-swatch ${symElTint(e)}" aria-hidden="true"></span><span
           class="sym-el-symbol">${escapeHtml(e.label)}</span><span class="sym-el-locus">${escapeHtml(where)}</span></button><span
           class="sym-el-positions" data-cell="${cell}">${pills}</span></li>`;

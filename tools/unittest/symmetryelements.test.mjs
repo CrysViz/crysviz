@@ -814,7 +814,8 @@ test('dashes are centred on the line and the patterns tell the glides apart', ()
   }
   assert.equal(dashPattern('a', 1).length, 2);
   assert.equal(dashPattern('n', 1).length, 4);
-  assert.equal(dashPattern('d', 1).length, 6);
+  // d is dash-dot like n, told apart by its arrows; e is dash-dot-dot.
+  assert.equal(dashPattern('d', 1).length, 4);
   // A mirror's outline is solid: four quads, no dashes.
   assert.equal(symbolGlyph('m').polygons.length, 4);
   assert.ok(symbolGlyph('c').polygons.length > 8, 'dashes and the letter');

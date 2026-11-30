@@ -20,9 +20,14 @@ The space group and Hall symbol link to the corresponding page on
 cell, as a space-group diagram does (the button then reads **Hide Symmetry Elements**). They come
 in three families:
 
-- **Mirror & glide planes** — translucent planes clipped to the cell. A mirror `m` has a solid
-  outline; a glide plane (`a`, `b`, `c`, `n`, `d`, the double glide `e`, or a general `g`) has a
-  dashed outline (dash-dot for `n`, `e`, `g`, dash-dot-dot for `d`), a different tint, and its
+- **Mirror & glide planes** — translucent planes clipped to the cell. Their outlines follow the
+  International Tables' line styles (Vol. A, Table 1.4.1), edge by edge: each edge is drawn as the
+  Tables draw the plane seen edge-on along it — solid for a mirror `m`; dashed where the glide runs
+  along the edge and dotted where it runs along the line of sight (`a`, `b`, `c`, and a general
+  `g` by its parts); dash-dot for the diagonal glide `n`; dash-dot-dot for the double glide `e`;
+  dash-dot with arrows for the diamond glide `d`, pointing the way whose part along the line of
+  sight is positive. Looking down a cell axis you see the space-group diagram's lines. A glide
+  plane has a different tint, and its
   letter on the plane by its lowest edge. The letter follows the glide vector as the International
   Tables define it: half a cell edge for `a`/`b`/`c`; for a plane normal to a cell axis, half the
   face diagonal for `n` and a quarter of it for `d`; for a diagonal plane such as x,x,z, `n` and
@@ -40,8 +45,10 @@ in three families:
   The barbs read the same from either end of the axis (a right-handed screw looks right-handed
   from both); the screws without a hand, 2₁, 4₂ and 6₃, sweep clockwise, as in the tables. Look
   down an axis to see its symbol as the tables draw it.
-- **Inversion centres & rotoinversions** — a ball at every centre of symmetry (`-1`), and an open
-  triangle, square or hexagon at the point of each `-3`, `-4`, `-6` axis. A `-3` point is always a
+- **Inversion centres & rotoinversions** — as in the Tables (Table 1.4.5): a small open circle at
+  every centre of symmetry (`-1`), drawn as a ring that faces you; a filled triangle with an open
+  circle at each `-3` point; a square with a lens from corner to corner at each `-4` point; a
+  hexagon with a triangle on alternate corners at each `-6` point. A `-3` point is always a
   centre too; it is listed and drawn once, as the `-3` — except where a `-6` sits on the same point
   (a 6/m site), which is listed and drawn as its `-6` and its centre `-1`. Where the `-3` axis only
   touches the cell at its point (a corner of garnet's or diamond's cell), the ball alone is drawn
