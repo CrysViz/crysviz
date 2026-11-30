@@ -93,7 +93,9 @@ export {
   highlightedSymmetryElements, refreshSymmetryElementsAppearance, refreshSymmetryElementsIfStale,
   updateSymmetryElements, setSymmetrySymbolVisible, hiddenSymmetrySymbols,
   drawnSymmetryElements, symmetryElementsDrawStats, symmetryElementsVectorParts,
-  SYMMETRY_ELEMENTS_EVENT, SYMMETRY_ELEMENT_FAMILIES,
+  setSymmetryElementsChecked, checkedSymmetryElements, setSymmetryShowOnlyChecked,
+  isSymmetryShowOnlyChecked, isSymmetryElementDrawn, drawnSymmetrySymbols, symmetryTintColor,
+  SYMMETRY_ELEMENTS_EVENT, SYMMETRY_SYMBOLS_DRAWN_EVENT, SYMMETRY_ELEMENT_FAMILIES,
 } from './SymmetryElementsModule.js';
 
 export {

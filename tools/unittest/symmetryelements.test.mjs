@@ -12,6 +12,10 @@ import {
   symmetryElementsInCell, groupByLatticeTranslation, countByFamily, rowMajorOperations,
   rotationType, centringVectors, formatFraction, operationToXyz,
 } from '../../docs/ui/BackendPanel/symmetryElements.js';
+import {
+  SYMMETRY_SYMBOLS, GLYPH_HALF, symbolMeaning, symbolGlyph, symbolGlyphSvg, symbolLabel, sortSymbols,
+  barbCount, dashIntervals, dashPattern,
+} from '../../docs/render/symmetrySymbols.js';
 
 // --- a small group generator --------------------------------------------
 
@@ -487,6 +491,81 @@ test('every element is fixed by the operations it carries, and lies in the cell'
       }
     }
   }
+});
+
+// --- the key: what each symbol means and looks like ------------------------
+
+test('every symbol the elements can carry has a meaning and a glyph, and the key names no other', () => {
+  const data = JSON.parse(readFileSync(new URL('../../docs/data/symmetry_basics.json', import.meta.url), 'utf8'));
+  const seen = new Map();
+  for (const sg of data.spacegroups) {
+    for (const e of symmetryElementsInCell(sg.symops_xyz.map(parseXyz))) seen.set(e.symbol, e);
+  }
+  for (const [symbol, element] of seen) {
+    const meaning = symbolMeaning(symbol);
+    assert.ok(meaning, `${symbol} has a meaning`);
+    assert.equal(meaning.label, element.label, `${symbol}: the key writes it as the list does`);
+    assert.equal(meaning.family, element.family, `${symbol}: family`);
+    assert.ok(meaning.line.startsWith(`${element.label} — `) && meaning.short && meaning.name, symbol);
+    const glyph = symbolGlyph(symbol);
+    assert.ok(glyph && glyph.polygons.length + glyph.circles.length > 0, `${symbol} has a glyph`);
+    const points = [...glyph.polygons, ...glyph.faces].flat();
+    assert.ok(points.every(([x, y]) => Math.abs(x) <= GLYPH_HALF && Math.abs(y) <= GLYPH_HALF),
+      `${symbol}: the glyph fits its box`);
+    assert.match(symbolGlyphSvg(symbol), new RegExp(`^<svg [^>]*>.*class="sym-glyph-${meaning.tint}"`));
+  }
+  // The key's list is exactly what the groups produce (all 530 settings).
+  assert.deepEqual(sortSymbols(seen.keys()), SYMMETRY_SYMBOLS);
+  assert.equal(symbolMeaning('x'), null);
+  assert.equal(symbolMeaning('2_2'), null);
+});
+
+test('the meanings say what the user asked for, plainly', () => {
+  const line = (s) => symbolMeaning(s).line;
+  assert.equal(line('2'), '2 — twofold rotation axis: turn 180°');
+  assert.equal(line('2_1'), '2₁ — twofold screw axis: turn 180° and move ½ along the axis');
+  assert.equal(line('4_2'), '4₂ — fourfold screw axis: turn 90° and move ½ along the axis (two barbs)');
+  assert.equal(line('6_2'), '6₂ — sixfold screw axis: turn 60° and move ⅓ along the axis (three barbs)');
+  assert.match(line('3_2'), /move ⅔ along the axis \(left-handed\)$/);
+  assert.match(line('6_5'), /move ⅚ along the axis \(left-handed\)$/);
+  assert.equal(line('m'), 'm — mirror plane: reflect through the plane');
+  assert.equal(line('c'), 'c — glide plane: mirror, then move ½c');
+  assert.equal(line('n'), 'n — glide plane: mirror, then move half a diagonal');
+  assert.match(line('d'), /^d — "diamond" glide: mirror, then move ¼ of a diagonal$/);
+  assert.equal(line('e'), 'e — double glide plane: two glides through the same plane');
+  assert.match(line('g'), /^g — glide plane with a glide along no cell axis or face diagonal \(vector in the tooltip\)$/);
+  assert.match(line('-1'), /^-1 — inversion centre/);
+  for (const s of ['-3', '-4', '-6']) assert.match(line(s), /rotoinversion: turn \d+°, then invert through the point/);
+  assert.equal(symbolLabel('6_3'), '6₃');
+});
+
+test('screw glyphs: n/gcd(n, m) barbs, the subscript digit beside them', () => {
+  assert.deepEqual(['2_1', '3_1', '4_1', '4_2', '6_1', '6_2', '6_3'].map((s) => barbCount(Number(s[0]), Number(s[2]))),
+    [2, 3, 4, 2, 6, 3, 2]);
+  const triangles = (s) => symbolGlyph(s).polygons.filter((p) => p.length === 3).length;
+  // The outline is a polygon of its own; the stroke-font digit is quads.
+  assert.equal(triangles('4_2'), 2);
+  assert.equal(triangles('6_2'), 3);
+  assert.equal(triangles('4'), 0);
+  // 3 is a triangle with no barbs: one triangle, the outline.
+  assert.equal(triangles('3'), 1);
+  assert.equal(triangles('3_1'), 4);
+  const right = (s) => Math.max(...symbolGlyph(s).polygons.flat().map(([x]) => x));
+  assert.ok(right('4_2') > 1.3 && right('4') <= 1 + 1e-9, 'the digit sits right of the symbol');
+});
+
+test('dashes are centred on the line and the patterns tell the glides apart', () => {
+  for (const letter of ['a', 'n', 'd']) {
+    const dashes = dashIntervals(2.6, dashPattern(letter, 0.5));
+    assert.ok(dashes.length > 1 && dashes.every(([a, b]) => a >= 0 && b <= 2.6 && b > a), letter);
+    assert.ok(near(dashes[0][0], 2.6 - dashes[dashes.length - 1][1], 1e-9), `${letter}: centred`);
+  }
+  assert.equal(dashPattern('a', 1).length, 2);
+  assert.equal(dashPattern('n', 1).length, 4);
+  assert.equal(dashPattern('d', 1).length, 6);
+  // A mirror's outline is solid: four quads, no dashes.
+  assert.equal(symbolGlyph('m').polygons.length, 4);
+  assert.ok(symbolGlyph('c').polygons.length > 8, 'dashes and the letter');
 });
 
 // --- moyo's own output ------------------------------------------------------

@@ -23,7 +23,9 @@
 // dozen axes meet, and each then stands off along its own axis instead of on
 // one point. A glide plane has a dashed outline (dash-dot for n, d, e and g)
 // and its letter on the plane, by the edge. Rotoinversions get an open polygon
-// at their inversion point, -1 a ball.
+// at their inversion point, -1 a ball. The flat glyphs, the stroke font and
+// the dash patterns live in symmetrySymbols.js, which the card's key and the
+// legend draw from too.
 //
 // Geometry: every element is turned into flat polygons, tubes and balls once
 // (cached per element and cell) and the drawn ones are merged into one mesh
@@ -42,9 +44,20 @@ import { disposeGroup } from '../ui/WindowAndSceneControls.js';
 import { applyTransparency } from '../utils/TransparencyPolicy.js';
 import { fracToCartPoint } from '../math/index.js';
 import { latticesMatch } from './AsymmetricUnitModule.js';
+import {
+  CHAR_WIDTH, SYMBOL_SIZES, axisSymbolPolygons, dashIntervals, dashPattern, rotoinversionPolygons,
+  sortSymbols, subscriptOrigin, textAdvance, textQuads,
+} from './symmetrySymbols.js';
 
 /** Fired whenever what is drawn changes from outside the panel (dropped on a structure switch). */
 export const SYMMETRY_ELEMENTS_EVENT = 'crysviz:symmetry-elements-changed';
+
+/**
+ * Fired whenever the set of symbols drawn changes, from anywhere (a family,
+ * a chip, the checked entries, a new model, a drop): what the legend lists.
+ * detail: {symbols: string[]} in key order.
+ */
+export const SYMMETRY_SYMBOLS_DRAWN_EVENT = 'crysviz:symmetry-symbols-drawn';
 
 /** The three toggles of the card. */
 export const SYMMETRY_ELEMENT_FAMILIES = /** @type {const} */ (['planes', 'axes', 'inversion']);
@@ -83,6 +96,16 @@ const families = { planes: false, axes: false, inversion: false };
 /** @type {Set<string>} */
 const hiddenSymbols = new Set();
 
+/** The list entries the user ticked, by classKey (all copies of one element). Reset with each new model. */
+/** @type {Set<string>} */
+const checkedClasses = new Set();
+
+/** Draw only the ticked entries ("Show only checked"); families and chips still apply on top. */
+let onlyChecked = false;
+
+/** The drawn symbols last announced (SYMMETRY_SYMBOLS_DRAWN_EVENT). */
+let announcedSymbols = '';
+
 /** Ids of the elements asked to be highlighted, or null for no highlight. */
 /** @type {Set<string> | null} */
 let highlighted = null;
@@ -108,6 +131,11 @@ function planeOpacity() {
 
 function tintColor(tint) {
   return general.symmetryElementColors?.[tint] || FALLBACK_COLORS[tint];
+}
+
+/** The colour of one tint ('mirror', 'glide', 'axis', 'inversion') as the scene paints it. */
+export function symmetryTintColor(tint) {
+  return tintColor(tint);
 }
 
 function stateOpacity(part, state) {
@@ -210,18 +238,8 @@ class Layer {
     const length = axis.length();
     if (!(length > 1e-9)) return;
     axis.divideScalar(length);
-    const period = pattern.reduce((a, b) => a + b, 0);
-    const lastGap = pattern[pattern.length - 1];
-    const count = Math.max(1, Math.floor((length + lastGap) / period));
-    let at = (length - (count * period - lastGap)) / 2;
-    for (let i = 0; i < count; i += 1) {
-      for (let k = 0; k < pattern.length; k += 2) {
-        const end = Math.min(length, at + pattern[k]);
-        if (at >= 0 && end > at) {
-          this.tube(from.clone().addScaledVector(axis, at), from.clone().addScaledVector(axis, end), radius, 6);
-        }
-        at += pattern[k] + pattern[k + 1];
-      }
+    for (const [at, end] of dashIntervals(length, pattern)) {
+      this.tube(from.clone().addScaledVector(axis, at), from.clone().addScaledVector(axis, end), radius, 6);
     }
   }
 
@@ -342,147 +360,9 @@ function perpendicularBasis(axis) {
 }
 
 // ---------------------------------------------------------------------------
-// Glyphs, in a 2D frame with the symbol's circumradius as the unit
+// Letters: glide letters and screw subscripts in the stroke font of
+// symmetrySymbols.js, laid in 3D
 // ---------------------------------------------------------------------------
-
-function polygonPoints(n, radius, phase) {
-  const out = [];
-  for (let k = 0; k < n; k += 1) {
-    const angle = phase + (2 * Math.PI * k) / n;
-    out.push([radius * Math.cos(angle), radius * Math.sin(angle)]);
-  }
-  return out;
-}
-
-/** The lens of a 2-fold: two arcs meeting in points on the x axis. */
-function lensPoints(radius) {
-  const width = radius * 0.42;
-  const out = [];
-  const steps = 8;
-  for (let i = 0; i <= steps; i += 1) {
-    const s = 1 - (2 * i) / steps;
-    out.push([radius * s, width * (1 - s * s)]);
-  }
-  for (let i = 1; i < steps; i += 1) {
-    const s = -1 + (2 * i) / steps;
-    out.push([radius * s, -width * (1 - s * s)]);
-  }
-  return out;
-}
-
-/** The outline of the n-fold symbol: lens for 2, regular polygon otherwise. */
-function symbolOutline(order, radius) {
-  if (order === 2) return lensPoints(radius);
-  // Square with its edges along the frame (like the cell edges it is drawn
-  // between); triangle and hexagon with a vertex along e1.
-  return polygonPoints(order, radius, order === 4 ? Math.PI / 4 : 0);
-}
-
-function gcd(a, b) { return b ? gcd(b, a % b) : a; }
-
-/**
- * The barbs of a screw symbol n_m, sweeping round in the screw's sense (`turn`
- * +1 anticlockwise about the axis, -1 clockwise). n/gcd(n,m) of them, on
- * evenly spaced vertices, so the screws of one order tell apart in 3D:
- * 4₁ 4 barbs, 4₂ 2; 6₁ 6, 6₂ 3, 6₃ 2.
- */
-function screwBarbs(order, screw, radius, turn) {
-  const tips = order === 2
-    ? [[radius, 0], [-radius, 0]]
-    : polygonPoints(order, radius, order === 4 ? Math.PI / 4 : 0);
-  const count = order / gcd(order, screw);
-  const step = tips.length / count;
-  const out = [];
-  for (let k = 0; k < count; k += 1) {
-    const [x, y] = tips[k * step];
-    const r = Math.hypot(x, y);
-    const rx = x / r;
-    const ry = y / r;
-    const tx = -ry * turn;
-    const ty = rx * turn;
-    const tri = [
-      [x - 0.3 * radius * rx, y - 0.3 * radius * ry],
-      [x + 0.75 * radius * tx + 0.05 * radius * rx, y + 0.75 * radius * ty + 0.05 * radius * ry],
-      [x + 0.12 * radius * rx, y + 0.12 * radius * ry],
-    ];
-    out.push(turn > 0 ? tri : [tri[0], tri[2], tri[1]]);
-  }
-  return out;
-}
-
-/** An open ring: the band between an outline and the same outline scaled in, as quads. */
-function ring(points, inner) {
-  const quads = [];
-  for (let k = 0; k < points.length; k += 1) {
-    const a = points[k];
-    const b = points[(k + 1) % points.length];
-    quads.push([a, b, [b[0] * inner, b[1] * inner], [a[0] * inner, a[1] * inner]]);
-  }
-  return quads;
-}
-
-// ---------------------------------------------------------------------------
-// Letters: a small stroke font for the glide letters and screw subscripts
-// ---------------------------------------------------------------------------
-
-/** Points of an ellipse arc (degrees, anticlockwise from +x). */
-function arc(cx, cy, rx, ry, from, to, steps = 10) {
-  const out = [];
-  for (let i = 0; i <= steps; i += 1) {
-    const t = ((from + ((to - from) * i) / steps) * Math.PI) / 180;
-    out.push([cx + rx * Math.cos(t), cy + ry * Math.sin(t)]);
-  }
-  return out;
-}
-
-// Strokes in a box 0.6 wide, baseline 0, x-height 0.62, cap height 1.
-const BOWL = (from, to) => arc(0.3, 0.31, 0.26, 0.31, from, to, 14);
-const STROKES = {
-  1: [[[0.12, 0.78], [0.34, 1], [0.34, 0]]],
-  2: [[...arc(0.3, 0.72, 0.26, 0.28, 160, -30, 8), [0.04, 0], [0.58, 0]]],
-  3: [arc(0.29, 0.75, 0.25, 0.25, 150, -90, 9), arc(0.29, 0.25, 0.28, 0.25, 90, -150, 9)],
-  4: [[[0.46, 0], [0.46, 1], [0.02, 0.3], [0.6, 0.3]]],
-  5: [[[0.55, 1], [0.1, 1], [0.06, 0.55], ...arc(0.3, 0.32, 0.27, 0.32, 120, -150, 9)]],
-  a: [BOWL(0, 360), [[0.56, 0.62], [0.56, 0]]],
-  b: [BOWL(0, 360), [[0.04, 1], [0.04, 0]]],
-  c: [BOWL(40, 320)],
-  d: [BOWL(0, 360), [[0.56, 1], [0.56, 0]]],
-  e: [[[0.04, 0.33], [0.56, 0.33], ...arc(0.3, 0.31, 0.26, 0.31, 0, 320, 13)]],
-  g: [BOWL(0, 360), [[0.56, 0.62], ...arc(0.3, -0.06, 0.26, 0.2, 0, -160, 8)]],
-  n: [[[0.04, 0], [0.04, 0.62]], [[0.04, 0.4], ...arc(0.3, 0.36, 0.26, 0.26, 160, 0, 8), [0.56, 0]]],
-};
-
-/** Width of a character in the stroke font, in units of its height. */
-const CHAR_WIDTH = 0.6;
-
-/**
- * A character as convex quads (one per stroke segment, square-capped so the
- * joins close), scaled to `height`, its box's bottom-left at (x0, y0).
- */
-function strokeChar(char, height, x0, y0, weight = 0.13) {
-  const strokes = STROKES[char];
-  if (!strokes) return [];
-  const w = (weight * height) / 2;
-  const quads = [];
-  for (const line of strokes) {
-    for (let k = 0; k + 1 < line.length; k += 1) {
-      const [ax, ay] = line[k];
-      const [bx, by] = line[k + 1];
-      const len = Math.hypot(bx - ax, by - ay) * height;
-      if (!(len > 1e-9)) continue;
-      const dx = ((bx - ax) * height) / len;
-      const dy = ((by - ay) * height) / len;
-      const sx = x0 + ax * height - dx * w;
-      const sy = y0 + ay * height - dy * w;
-      const ex = x0 + bx * height + dx * w;
-      const ey = y0 + by * height + dy * w;
-      // Anticlockwise: start-right, end-right, end-left, start-left.
-      quads.push([[sx + dy * w, sy - dx * w], [ex + dy * w, ey - dx * w], [ex - dy * w, ey + dx * w],
-        [sx - dy * w, sy + dx * w]]);
-    }
-  }
-  return quads;
-}
 
 /**
  * Lay `text` in the plane (right, up) with its box's bottom-left at `origin`,
@@ -492,9 +372,8 @@ function strokeChar(char, height, x0, y0, weight = 0.13) {
  * reader, so a plane's own translucent face never washes its letter out.
  */
 function layText(layer, text, origin, right, up, height, { twoSided = false, lift = 0 } = {}) {
-  const quads = [];
-  [...text].forEach((char, i) => quads.push(...strokeChar(char, height, i * CHAR_WIDTH * height * 1.1, 0)));
-  const width = text.length * CHAR_WIDTH * height * 1.1;
+  const quads = textQuads(text, height);
+  const width = textAdvance(text, height);
   const normal = new THREE.Vector3().crossVectors(right, up).normalize();
   const near = origin.clone().addScaledVector(normal, lift);
   const far = origin.clone().addScaledVector(normal, -lift);
@@ -521,12 +400,11 @@ function metrics(lattice) {
     symbol,
     axisRadius: clamp(shortest * 0.006, 0.02, 0.045),
     outlineRadius: clamp(shortest * 0.004, 0.014, 0.03),
-    ball: symbol * 0.42,
     // How far a symbol stands off its face along the axis.
     lift: symbol * 0.55,
     dash: clamp(shortest * 0.03, 0.09, 0.3),
-    letter: symbol * 1.5,
-    subscript: symbol * 0.75,
+    letter: symbol * SYMBOL_SIZES.letter,
+    subscript: symbol * SYMBOL_SIZES.subscript,
   };
 }
 
@@ -555,15 +433,6 @@ function symbolFrame(axis, lattice) {
   const e1 = best.clone().addScaledVector(axis, -best.dot(axis)).normalize();
   const e2 = new THREE.Vector3().crossVectors(axis, e1).normalize();
   return [e1, e2];
-}
-
-/** Dash pattern of a glide plane's outline: dashed for a, b, c; dash-dot for n, e, g; dash-dot-dot for d. */
-function dashPattern(letter, dash) {
-  const gap = dash * 0.7;
-  const dot = dash * 0.25;
-  if ('abc'.includes(letter)) return [dash, gap];
-  if (letter === 'd') return [dash, gap * 0.6, dot, gap * 0.6, dot, gap * 0.6];
-  return [dash, gap * 0.7, dot, gap * 0.7];
 }
 
 function buildPlane(shape, element, lattice, size) {
@@ -635,14 +504,8 @@ function buildAxis(shape, element, lattice, size) {
 
   const [e1, e2] = symbolFrame(axis, lattice);
   const radius = size.symbol;
-  /** @type {number[][][]} */
-  const glyph = [symbolOutline(element.order, radius)];
-  if (element.screw) {
-    // A screw n_m turns right-handed for m < n/2, left-handed for m > n/2;
-    // 2_1, 4_2, 6_3 are neither and keep the right-handed barbs.
-    const turn = element.screw * 2 > element.order ? -1 : 1;
-    glyph.push(...screwBarbs(element.order, element.screw, radius, turn));
-  }
+  // Outline and screw barbs, shared with the card's key (symmetrySymbols.js).
+  const glyph = axisSymbolPolygons(element.order, element.screw, radius);
   solid.glyph(glyph, start, e1, e2);
   solid.glyph(glyph, end, e1, e2);
 
@@ -651,11 +514,11 @@ function buildAxis(shape, element, lattice, size) {
   // end's digit, not also the far end's mirrored through it.
   if (element.screw) {
     const text = shape.layer('text', 'axis');
-    const h = size.subscript;
+    const [along, down] = subscriptOrigin(radius);
     for (const [centre, outward] of [[start, -1], [end, 1]]) {
       const right = e1.clone().multiplyScalar(outward);
-      const origin = centre.clone().addScaledVector(right, radius * 1.15).addScaledVector(e2, -radius * 0.9 - h * 0.55);
-      layText(text, String(element.screw), origin, right, e2, h);
+      const origin = centre.clone().addScaledVector(right, along).addScaledVector(e2, down);
+      layText(text, String(element.screw), origin, right, e2, size.subscript);
     }
   }
 }
@@ -682,18 +545,15 @@ function buildPoint(shape, element, lattice, size) {
       }
     }
     const [e1, e2] = symbolFrame(axis, lattice);
-    const radius = size.symbol * 0.9;
-    const glyph = ring(symbolOutline(element.order, radius), 0.62);
-    if (element.order === 4) glyph.push(lensPoints(radius * 0.5));
-    if (element.order === 6) glyph.push(polygonPoints(3, radius * 0.45, 0));
+    const glyph = rotoinversionPolygons(element.order, size.symbol * SYMBOL_SIZES.rotoinversion);
     solid.glyph(glyph, centre, e1, e2);
     // A -3's point is a centre of symmetry and gets the full -1 ball; the
     // point of a -4 or -6 is not, and gets a smaller one.
-    balls.ball(centre, element.centre ? size.ball : size.ball * 0.6);
+    balls.ball(centre, size.symbol * (element.centre ? SYMBOL_SIZES.ball : SYMBOL_SIZES.smallBall));
   } else {
     // A -1, or the centre of a -3 whose axis leaves the cell right there
     // (drawn with the neighbouring cell's picture, not this one's).
-    balls.ball(centre, size.ball);
+    balls.ball(centre, size.symbol * SYMBOL_SIZES.ball);
   }
 }
 
@@ -721,10 +581,16 @@ function shapeOf(element) {
 // Merging
 // ---------------------------------------------------------------------------
 
-/** The elements drawn now: family on, symbol not hidden. */
+/** Whether an element is drawn: family on, symbol not hidden, and ticked if only the ticked are shown. */
+function isDrawn(element) {
+  return families[element.family] && !hiddenSymbols.has(element.symbol)
+    && (!onlyChecked || checkedClasses.has(element.classKey));
+}
+
+/** The elements drawn now. */
 function drawnElements() {
   if (!model) return [];
-  return model.elements.filter((e) => families[e.family] && !hiddenSymbols.has(e.symbol));
+  return model.elements.filter(isDrawn);
 }
 
 /** The highlighted ids that are actually drawn; null when none are. */
@@ -844,10 +710,14 @@ function notify() {
  * @param {any} [options.info] what the panel wants to keep with them
  *   (space group, tolerance)
  * @param {string[]} [options.hidden] symbols to start hidden
+ * @param {string[]} [options.checked] classKeys of the entries to start ticked
+ * @param {boolean} [options.onlyChecked] start drawing only the ticked entries
  * @param {Partial<Record<string, boolean>>} [options.families] families to
  *   switch on or off with them; the others keep their state
  */
-export function showSymmetryElements({ elements, lattice, structure, info = null, hidden = [], families: on = {} }) {
+export function showSymmetryElements({
+  elements, lattice, structure, info = null, hidden = [], checked = [], onlyChecked: only = false, families: on = {},
+}) {
   model = {
     elements,
     lattice: lattice.map((row) => [...row]),
@@ -858,6 +728,9 @@ export function showSymmetryElements({ elements, lattice, structure, info = null
   highlighted = null;
   hiddenSymbols.clear();
   for (const symbol of hidden) hiddenSymbols.add(symbol);
+  checkedClasses.clear();
+  for (const key of checked) checkedClasses.add(key);
+  onlyChecked = !!only;
   for (const family of SYMMETRY_ELEMENT_FAMILIES) {
     if (family in on) families[family] = !!on[family];
   }
@@ -876,12 +749,60 @@ export function hiddenSymmetrySymbols() {
   return [...hiddenSymbols];
 }
 
+/**
+ * Tick or untick list entries (classKeys: every copy of one element). Only
+ * redraws when it changes what is drawn, i.e. under "Show only checked".
+ * @param {Iterable<string>} classKeys
+ * @param {boolean} on
+ */
+export function setSymmetryElementsChecked(classKeys, on) {
+  for (const key of classKeys) {
+    if (on) checkedClasses.add(key);
+    else checkedClasses.delete(key);
+  }
+  if (onlyChecked) updateSymmetryElements();
+}
+
+/** The classKeys of the ticked entries. */
+export function checkedSymmetryElements() {
+  return [...checkedClasses];
+}
+
+/** Draw only the ticked entries, or everything the families and chips allow. */
+export function setSymmetryShowOnlyChecked(on) {
+  if (onlyChecked === !!on) return;
+  onlyChecked = !!on;
+  updateSymmetryElements();
+}
+
+/** Whether only the ticked entries are drawn. */
+export function isSymmetryShowOnlyChecked() {
+  return onlyChecked;
+}
+
+/** Whether this element is drawn now (family, chip and ticks). */
+export function isSymmetryElementDrawn(element) {
+  return !!model && isDrawn(element);
+}
+
+/** The symbols drawn now, in key order - what a legend lists. */
+export function drawnSymmetrySymbols() {
+  if (!symmetryElementsModel()) return [];
+  return sortSymbols(new Set(drawnElements().map((e) => e.symbol)));
+}
+
+function resetSettings() {
+  highlighted = null;
+  hiddenSymbols.clear();
+  checkedClasses.clear();
+  onlyChecked = false;
+}
+
 /** Forget the elements and switch every family off. */
 export function hideSymmetryElements() {
   model = null;
   for (const family of SYMMETRY_ELEMENT_FAMILIES) families[family] = false;
-  highlighted = null;
-  hiddenSymbols.clear();
+  resetSettings();
   updateSymmetryElements();
 }
 
@@ -910,7 +831,7 @@ export function isSymmetryElementsVisible() {
   return !!symmetryElementsModel() && SYMMETRY_ELEMENT_FAMILIES.some((f) => families[f]);
 }
 
-/** Ids of the elements drawn now (family on, symbol shown). */
+/** Ids of the elements drawn now (family on, symbol shown, ticked if only the ticked are). */
 export function drawnSymmetryElements() {
   return groups.symmetryElementsGroup ? [...groups.symmetryElementsGroup.userData.drawnIds] : [];
 }
@@ -928,8 +849,9 @@ export function symmetryElementsDrawStats() {
 
 /**
  * Highlight some elements and dim the rest, or clear with null/empty. Only
- * drawn elements light up: an entry whose symbol is hidden by its chip
- * highlights nothing and dims nothing. Hovering a list is many calls in a
+ * drawn elements light up: an entry whose symbol is hidden by its chip (or
+ * that is not ticked under "Show only checked") highlights nothing and dims
+ * nothing. Hovering a list is many calls in a
  * row; each swaps materials and merges just the picked elements.
  * @param {Iterable<string> | null} ids
  */
@@ -1016,13 +938,27 @@ export function refreshSymmetryElementsIfStale() {
   if (model && !latticesMatch(model.cell, model.structure?.lattice)) updateSymmetryElements();
 }
 
+/** Tell the legend when the symbols drawn have changed. */
+function announceDrawnSymbols() {
+  const symbols = drawnSymmetrySymbols();
+  const key = symbols.join(' ');
+  if (key === announcedSymbols) return;
+  announcedSymbols = key;
+  document.dispatchEvent(new CustomEvent(SYMMETRY_SYMBOLS_DRAWN_EVENT, { detail: { symbols } }));
+}
+
 /**
  * Rebuild the scene group from the stored state. Called from
  * updateVisualization (so the elements survive every redraw, and so a
- * structure switch drops them) and whenever a family or chip is toggled.
+ * structure switch drops them) and whenever a family, chip or tick changes.
  * Element shapes come from the cache: this only merges.
  */
 export function updateSymmetryElements() {
+  rebuild();
+  announceDrawnSymbols();
+}
+
+function rebuild() {
   disposeGroup(groups.symmetryElementsGroup);
   groups.symmetryElementsGroup = null;
 
@@ -1033,8 +969,7 @@ export function updateSymmetryElements() {
   reconcileCell();
   if (had && !model) {
     for (const family of SYMMETRY_ELEMENT_FAMILIES) families[family] = false;
-    highlighted = null;
-    hiddenSymbols.clear();
+    resetSettings();
     notify();
   }
   if (!model) {
