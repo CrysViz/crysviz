@@ -279,7 +279,7 @@ function overlayTraces(overlays, kind, size, units, axes = {}) {
     else if (kind === 'P' && o.pv) fn = (V) => f.pressure(V, ...o.pv);
     else if (kind === 'P' && o.ev) fn = (V) => f.pressure(V, o.ev[1], o.ev[2], o.ev[3]);
     if (!fn && !ys) continue;
-    const group = `overlay:${o.name}`;
+    const group = `overlay:${o.id ?? o.name}`;
     if (fn) {
       const lo = Math.min(...o.volumes);
       const hi = Math.max(...o.volumes);
@@ -694,7 +694,7 @@ export async function plotDH(plotId, ctx, isExpanded = false) {
   /** @type {any[]} */
   const data = [];
   for (const c of ctx.curves) {
-    const group = `dh:${c.name}`;
+    const group = `dh:${c.id ?? c.name}`;
     data.push({
       x: c.pressures, y: c.dh, mode: 'lines', type: 'scatter', name: c.name, legendgroup: group, showlegend: false,
       line: { color: c.color, width: 1.5, dash: 'dot' }, hoverinfo: 'skip',

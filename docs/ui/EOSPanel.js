@@ -117,6 +117,15 @@ const compare = {
 };
 /** The rows the Compare list shows, in its order (its ticks index them). */
 let compareRows = [];
+/** A compared row's own id (names can repeat: eos_bm3_7_structures twice). */
+const compareIds = new WeakMap();
+let nextCompareId = 1;
+function compareIdOf(container) {
+  if (!compareIds.has(container)) compareIds.set(container, `cmp${nextCompareId++}`);
+  return compareIds.get(container);
+}
+// Generation of the reference refit (refitReference).
+let referenceGeneration = 0;
 
 // The "From loaded structures" choices, kept across rebuilds (a structure
 // switch rebuilds this window): which set ('auto' until picked: the checked
@@ -908,7 +917,9 @@ function startFollowing() {
   const body = builtBody();
   if (!body) return Promise.resolve(null);
   const source = structSourceNow();
-  if (source === 'trajectory' && !selectedTrajectoryContainer()) {
+  // "Selected trajectory" with none selected (structSourceNow gives null):
+  // say so, rather than fitting the ticked rows instead.
+  if (source === null || (source === 'trajectory' && !selectedTrajectoryContainer())) {
     setStatus(body, 'Select a trajectory (a file with 2+ frames) in the Files window first.');
     return Promise.resolve(null);
   }
@@ -974,7 +985,8 @@ onActiveStructureChange(() => {
   updateTrajectoryButton(builtBody());
   if (state.follow) {
     scheduleFollowRefresh();
-  } else if (state.framePoints) {
+  } else if (state.framePoints || compare.checked.size) {
+    // The ring moves; a compared row that was deleted leaves the plots.
     safeRedraw('ev-plot');
     safeRedraw('pv-plot');
   }
@@ -1038,6 +1050,8 @@ function checkMarks() {
   const vol = (k) => state.volumes[k];
   for (const ch of sc?.spaceGroups?.changes ?? []) bands.push([vol(ch.between[0]), vol(ch.between[1])]);
   for (const st of sc?.cellSteps ?? []) bands.push([vol(st.between[0]), vol(st.between[1])]);
+  // Only bands of these points (checks of other points never draw).
+  for (let i = bands.length - 1; i >= 0; i--) if (!bands[i]?.every(Number.isFinite)) bands.splice(i, 1);
   const seen = new Set();
   const unique = bands.filter((b) => {
     const key = b.map((x) => x.toFixed(6)).join(':');
@@ -1283,7 +1297,7 @@ function renderChecks() {
     return el;
   };
   const head = add('h4', 'eos-checks-title', 'Checks');
-  head.title = 'Each point predicted by a fit to the others (flagged at 4× the scatter, never less than 1 meV/atom or 0.1 GPa); '
+  head.title = 'Each point predicted by a fit to the others (flagged at 4× the scatter, more with few points, never less than 1 meV/atom or 0.1 GPa); '
     + 'two EOS branches against one curve (needs 5 points per branch for P–V, 6 for E–V); K₀ up to 500 GPa, K₀′ 1–12, '
     + 'at most 30 % volume loss from 0 to 10 GPa; space groups at 0.001, 0.01 and 0.1 Å; cell-shape steps.';
   if (state.checksRunning) {
@@ -1410,8 +1424,8 @@ function compareEntries() {
     }
   }
   return [...compare.checked].map((container) => ({
-    container, fit: savedFitOf(container), name: container.fileName ?? 'EOS', color: compare.colors.get(container),
-    nAtoms: atomCountOf(container),
+    container, id: compareIdOf(container), fit: savedFitOf(container), name: container.fileName ?? 'EOS',
+    color: compare.colors.get(container), nAtoms: atomCountOf(container),
   }));
 }
 
@@ -1434,7 +1448,7 @@ function compareView() {
   const norm = normalisation(compare.choice, counts);
   const perAtom = norm.mode === 'atom';
   const units = perAtom ? { volume: 'Å³/atom', energy: 'eV/atom' } : { volume: 'Å³', energy: 'eV' };
-  const overlays = entries.map((e) => overlayOf(e.fit, { name: e.name, color: e.color, nAtoms: e.nAtoms, perAtom }));
+  const overlays = entries.map((e) => overlayOf(e.fit, { id: e.id, name: e.name, color: e.color, nAtoms: e.nAtoms, perAtom }));
   let dh = null;
   let dhNote = '';
   if (compare.showDH && overlays.length) {
@@ -1457,8 +1471,8 @@ function compareView() {
           missing.push(o.name);
           continue;
         }
-        curves.push({ name: o.name, color: o.color, pressures: d.pressures, dh: d.dh, inside: d.inside });
-        for (const c of d.crossings) crossings.push({ name: o.name, color: o.color, ...c });
+        curves.push({ id: o.id, name: o.name, color: o.color, pressures: d.pressures, dh: d.dh, inside: d.inside });
+        for (const c of d.crossings) crossings.push({ id: o.id, name: o.name, color: o.color, ...c });
       }
       dh = { curves, crossings, unit: perAtom ? 'meV/atom' : 'meV/cell', refName: 'the fit shown' };
       if (missing.length) dhNote = `No ΔH for ${missing.join(', ')}: no E–V fit, or no pressures it shares with the fit shown.`;
@@ -1484,7 +1498,7 @@ function compareTableRows(view) {
   for (const o of view.overlays) {
     rows.push({
       name: o.name, color: o.color, form: o.form, nAtoms: o.nAtoms, h: headline(o.ev, o.pv),
-      crossings: view.dh ? view.dh.crossings.filter((c) => c.name === o.name) : null,
+      crossings: view.dh ? view.dh.crossings.filter((c) => c.id === o.id) : null,
     });
   }
   return rows;
@@ -1687,6 +1701,9 @@ export async function showStoredEOS(container) {
   const body = builtBody();
   if (!body) return false;
   fitGeneration += 1; // a fit still running must not replace this one
+  // The previous fit's checks (marks, branches) belong to its points.
+  clearChecks();
+  referenceGeneration += 1; // a reference refit under way is for the old data
   stopFollowing();
   pickForm(fit.form);
   state.originalColumnData = {
@@ -1752,6 +1769,9 @@ function rescaleReference() {
  *  status line to the main refit. */
 async function refitReference(container, { quiet = false } = {}) {
   if (!state.referenceRawParsed) return;
+  // A refit that ends after newer reference data (another file, a saved
+  // EOS's own reference) must not put its curve on them.
+  const generation = ++referenceGeneration;
   // Reference curves render into the P-V plot, which only exists once a
   // primary fit produced something to show.
   if (!quiet && (state.pvResult || state.evResult)) ensurePlotsWindowOpen();
@@ -1761,8 +1781,10 @@ async function refitReference(container, { quiet = false } = {}) {
   await redraw('pv-plot');
   try {
     setPyodideStatus(container, 'Fitting reference…');
-    state.referenceFit = await fitReferencePV(state.referenceRaw.volumes, state.referenceRaw.pressures,
+    const fit = await fitReferencePV(state.referenceRaw.volumes, state.referenceRaw.pressures,
       (text) => setPyodideStatus(container, text), { form: eosFormChoice });
+    if (generation !== referenceGeneration) return;
+    state.referenceFit = fit;
     await redraw('pv-plot');
     if (!quiet) setStatus(container, 'Reference data loaded.');
   } catch (error) {
@@ -1798,6 +1820,7 @@ async function handleReferenceFile(container, file) {
 }
 
 async function resetReference(container) {
+  referenceGeneration += 1; // a refit under way is of the data being cleared
   state.referenceRawParsed = null;
   state.referenceRaw = null;
   state.referenceFit = null;
@@ -1850,6 +1873,9 @@ function flashCopied(el) {
  *  blocks: delegated so they survive the innerHTML rebuild each time
  *  addEOSPanel reruns (and the Checks box's re-render). */
 function wireCopyToClipboard(container) {
+  // The body element outlives rebuilds (only its content is replaced): once.
+  if (container.dataset.eosCopyWired) return;
+  container.dataset.eosCopyWired = '1';
   container.addEventListener('click', (e) => {
     const target = /** @type {HTMLElement} */ (e.target);
     const button = /** @type {HTMLElement|null} */ (target.closest('[data-eos-copy]'));
@@ -2217,6 +2243,8 @@ export function addEOSPanel(target = 'cvPanelBody-eos') {
     if (state.evResult) safeRedraw('ev-plot');
     safeRedraw('pv-plot');
   }
+  // The Checks list (warnings, Fit two branches, …) of the fit shown.
+  renderChecks();
   if (dataInfoText) setDataInfo(container, dataInfoText);
   if (statusText) setStatus(container, statusText);
 }

@@ -123,3 +123,21 @@ test('fits with no pressures in common: all extrapolated; headline parameters fr
   assert.deepEqual(headline(null, [41, 99, 4.4]), { V0: 41, K0: 99, K0Prime: 4.4, E0: null });
   assert.equal(headline(null, null), null);
 });
+
+test('identical fits have no crossing; a crossing beyond 0.6 V0 (points squeezed further) is found', () => {
+  const f = { ev: [-100, 40, 100, 4.5], form: 'bm3', volumes: [20, 25, 30, 35, 40, 42] };
+  assert.equal(enthalpyDifference(f, { ...f }).crossings.length, 0);
+  const o = { ev: [-97.5, 36, 120, 4.5], form: 'bm3', volumes: [18, 22, 26, 30, 34, 37.8] };
+  const d = enthalpyDifference(f, o);
+  assert.equal(d.crossings.length, 1, JSON.stringify(d.crossings));
+  assert.ok(d.crossings[0].pressure > 200 && d.crossings[0].pressure < 250, String(d.crossings[0].pressure));
+  assert.ok(Math.abs(volumeAtPressure(f.ev, 'bm3', eosForm('bm3').pressure(21, 40, 100, 4.5), f.volumes) - 21) < 1e-8);
+});
+
+test('an overlay of a fit that did not converge draws no curve', () => {
+  const fit = { form: 'bm3', volumes: [36, 40], energies: [-9.9, -10], pressures: [5, 0],
+    evResult: { params: [-10, 40, 100, 4.5], failed: 'not-converged' }, pvResult: { params: [40, 101, 4.4], failed: null } };
+  const o = overlayOf(fit, { id: 'a', name: 'a', color: '#000', nAtoms: 2, perAtom: false });
+  assert.equal(o.ev, null);
+  assert.deepEqual(o.pv, [40, 101, 4.4]);
+});

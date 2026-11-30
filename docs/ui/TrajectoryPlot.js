@@ -28,7 +28,7 @@
 import { loadPlotly } from '../utils/plotlyLoader.js';
 import { expandSplitItem, closeExpandedSplitItem } from './panels/SideDock.js';
 import { exportHistogramPNG } from './AnalysisPanels/histogramPlotly.js';
-import { withPlotFontScale, PLOT_FONT_SIZES } from './plotFontScale.js';
+import { withPlotFontScale, PLOT_FONT_SIZES, getPlotFontScale } from './plotFontScale.js';
 
 // Default id for the chart div — there is only ever one trajectory plot
 // instance (see plotTheme below), so a fixed id is safe and is what lets
@@ -400,7 +400,7 @@ export function createTrajectoryPlot(hostEl, options = {}) {
   // histograms' isExpanded sizing — the compact panel's tuned sizes read as
   // tiny once stretched across a 90vw/90vh fullscreen canvas.
   function chartSizes() {
-    return isExpanded
+    const sizes = isExpanded
       ? { base: 15, legend: 14, xTitle: 15, rowLabel: 15, tick: 14, scale: 1.5 }
       : {
         // The card view at the size every chart shares (ui/plotFontScale.js);
@@ -408,6 +408,14 @@ export function createTrajectoryPlot(hostEl, options = {}) {
         base: PLOT_FONT_SIZES.base, legend: PLOT_FONT_SIZES.legend, xTitle: PLOT_FONT_SIZES.title,
         rowLabel: PLOT_FONT_SIZES.title, tick: PLOT_FONT_SIZES.tick, scale: 1,
       };
+    // At the plot font size (the slider): the row labels' room, the margins
+    // and the tick spacing grow with the fonts, so nothing is clipped; the
+    // layout goes to withPlotFontScale already scaled (prescaled).
+    const f = getPlotFontScale();
+    return {
+      base: sizes.base * f, legend: sizes.legend * f, xTitle: sizes.xTitle * f,
+      rowLabel: sizes.rowLabel * f, tick: sizes.tick * f, scale: sizes.scale * f,
+    };
   }
 
   // A legend only where a plot holds more than one line (T and T target);
@@ -673,7 +681,7 @@ export function createTrajectoryPlot(hostEl, options = {}) {
   function markerAnnotations() {
     if (!markers.length) return [];
     const color = markerColor();
-    const size = isExpanded ? 12 : 9;
+    const size = (isExpanded ? 12 : 9) * getPlotFontScale();
     return markers.map((m) => ({
       x: m.x, y: 1, xref: 'x', yref: 'paper',
       text: m.label, showarrow: false, textangle: -90,
@@ -725,7 +733,10 @@ export function createTrajectoryPlot(hostEl, options = {}) {
     const plotted = plottedSeries();
     layoutSig = sigOf(plotted);
     arrangement = chooseArrangement(plotted);
-    inFlight = Plotly.react(plotDiv, buildTraces(plotted), withPlotFontScale(plotId, buildLayout(plotted), config), config);
+    // Drawn at the plot font size (chartSizes); a slider move redraws through
+    // drawFull, so no other Plotly call overlaps this chart's.
+    inFlight = Plotly.react(plotDiv, buildTraces(plotted),
+      withPlotFontScale(plotId, buildLayout(plotted), config, { prescaled: true, onRescale: () => { void drawFull(); } }), config);
     try {
       await inFlight;
     } catch (error) {

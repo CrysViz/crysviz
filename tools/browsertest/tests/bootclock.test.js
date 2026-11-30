@@ -7,7 +7,7 @@
 //   - the navigation entry on the same clock (fetchStart shifted too): the
 //     counter counts from the page's own fetch
 //   - the navigation entry stale as well (fetchStart near 0): the counter
-//     counts from the first script instead
+//     counts from the first script instead (it looks over ten minutes old)
 // and on a healthy clock, a later load (setLoadStep after start-up) still
 // shows its seconds from 2 s on.
 'use strict';
@@ -68,7 +68,7 @@ const maxSeconds = (shown) => Math.max(0, ...shown.map((t) => parseInt(t, 10)).f
     const now = performance.now();
     return { start: loadStartTime(), now };
   });
-  H.check('loadStartTime() falls back to now when the navigation looks over a minute old',
+  H.check('loadStartTime() falls back to now when the navigation looks over ten minutes old',
     Math.abs(fallback.start - fallback.now) < 1000, JSON.stringify(fallback));
   await run.browser.close();
 

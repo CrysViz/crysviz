@@ -181,6 +181,48 @@ class EOSAnalysisTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "form must be one of"):
             self.eos.fit_eos([1, 2, 3], [1, 2, 3], form="murnaghan")
 
+    def test_no_jump_where_only_the_form_misfits(self):
+        # Vinet data over 0-214 GPa fitted as BM3: BM3 misfits smoothly, but
+        # a smooth Vinet curve fits; that is no jump.
+        V = np.linspace(0.6, 1.05, 14) * 40
+        P = self.eos.pressure(V, 40, 100, 6, "vinet")
+        E = self.eos.energy(V, -10, 40, 100, 6, "vinet")
+        self.assertFalse(self.eos.analyze_eos(V, E, P, form="bm3")["transition"]["found"])
+
+    def test_a_jump_is_found_even_when_one_form_cannot_refit(self):
+        from scipy.optimize import brentq
+        A, B = (-100, 40, 100, 4.5), (-99, 34, 140, 4.5)
+
+        def v_at(p, par):
+            return brentq(lambda v: self.eos.pressure(v, *par[1:]) - p, 0.2 * par[1], 1.5 * par[1])
+
+        def h(par, p):
+            v = v_at(p, par)
+            return self.eos.energy(v, *par) + p * v * 0.006241509
+        pt = brentq(lambda p: h(A, p) - h(B, p), 0, 100)
+        ps = np.linspace(0, 67, 14)
+        V = [v_at(p, A if p < pt else B) for p in ps]
+        E = [self.eos.energy(v, *(A if p < pt else B)) for v, p in zip(V, ps)]
+        t = self.eos.analyze_eos(V, E, ps, form="vinet")["transition"]
+        self.assertTrue(t["found"], t)
+        self.assertAlmostEqual(t["pressure"], pt, delta=0.5)
+
+    def test_no_volume_step_on_a_smooth_wide_range(self):
+        # K grows from 50 to ~1000 GPa over 0-200 GPa: no step is a jump.
+        from scipy.optimize import brentq
+        for ps in (np.arange(0, 201, 20.0), np.arange(-5, 146, 10.0)):
+            V = [brentq(lambda v: self.eos.pressure(v, 40, 50, 5) - p, 8, 60) for p in ps]
+            self.assertEqual(self.eos.volume_steps(V, ps), [], ps)
+
+    def test_clean_small_sets_are_rarely_flagged(self):
+        # 7 P-V points of BM3 leave 3 degrees of freedom: heavy tails, so the
+        # threshold rises (about 1 % false alarms instead of ~15 %).
+        rng = np.random.default_rng(3)
+        V = np.linspace(34, 46, 7)
+        flagged = sum(bool(self.eos.find_outliers(V, None, self.eos.pressure(V, 40, 100, 4.5) + rng.normal(0, 0.3, 7))["points"])
+                      for _ in range(60))
+        self.assertLessEqual(flagged, 3)
+
     def test_fast_enough_to_run_after_every_fit(self):
         V, E, P = self.data(volumes=np.linspace(32, 48, 20))
         start = time.perf_counter()

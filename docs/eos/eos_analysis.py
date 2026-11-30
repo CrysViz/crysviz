@@ -471,6 +471,20 @@ def _loo_scores(form, quantity, V, y, params, floor):
     return r, score
 
 
+def _outlier_threshold(base, n, dof):
+    """The score a point must pass to be called an outlier: ``base`` (4), or
+    more with few points. The score is Student-t distributed with ``dof``
+    degrees of freedom, whose tails are heavy when dof is small (7 P–V
+    points of BM3: 3): there 4 would flag a point of clean data in about one
+    set in seven. The t quantile that a set of n clean points passes only
+    once in a hundred (two-sided, Bonferroni over the n points) is the
+    floor, so the false-alarm rate stays near 1 % whatever the size."""
+    if dof < 1:
+        return math.inf
+    from scipy.stats import t as student_t
+    return max(float(base), float(student_t.ppf(1.0 - 0.01 / (2.0 * n), dof)))
+
+
 def find_outliers(volumes, energies=None, pressures=None, form="bm3", n_atoms=None, **settings):
     """Points that do not fit. Each point is predicted by a fit to all the
     others (leave-one-out), and the miss is measured against the scatter of
@@ -510,7 +524,8 @@ def find_outliers(volumes, energies=None, pressures=None, form="bm3", n_atoms=No
             if not np.any(np.isfinite(score)):
                 break
             k = int(np.nanargmax(score))
-            if not score[k] > s["outlier_threshold"]:
+            dof = len(remaining) - 1 - _free_count(form, quantity)
+            if not score[k] > _outlier_threshold(s["outlier_threshold"], len(remaining), dof):
                 break
             i = int(remaining[k])
             points.append({"index": i, "volume": float(V[i]), "quantity": quantity,
@@ -633,15 +648,30 @@ def find_transition(volumes, energies=None, pressures=None, form="bm3", n_atoms=
     Vs, ys = V[order], y[order]
     floor = _floor(quantity, n_atoms, s)
 
-    sse1, params1 = _sse(form, quantity, Vs, ys)
+    tiny = (floor * 1e-6) ** 2 * n
+
+    def single(f):
+        # One smooth curve of form f over all points: its leave-one-out
+        # scatter (a refit that fails counts against it, as inf) and BIC.
+        sse, params = _sse(f, quantity, Vs, ys)
+        if params is None:
+            return None
+        loo = _loo(f, quantity, Vs, ys, params)
+        cv = float(np.sqrt(np.mean(loo ** 2))) if np.all(np.isfinite(loo)) else math.inf
+        bic = n * math.log(max(sse, tiny) / n) + _free_count(f, quantity) * math.log(n)
+        return cv, bic
+
+    # Two branches must beat every smooth curve on offer, not only the form
+    # asked for: data one form fits badly (Vinet data across 200 GPa fitted
+    # with BM3) are no jump, and a form whose refit fails cannot hide one.
+    singles = [r for r in (single(f) for f in dict.fromkeys([form, "bm3", "vinet"])) if r is not None]
     result["checked"] = True
-    if params1 is None:
+    if not singles:
         result["reason"] = "the single fit failed"
         return result
-    loo1 = _loo(form, quantity, Vs, ys, params1)
-    # A refit that fails counts against its curve (never silently skipped).
-    cv1 = float(np.sqrt(np.mean(loo1 ** 2))) if np.all(np.isfinite(loo1)) else math.inf
-    result["single_cv"] = cv1
+    cv1 = min(r[0] for r in singles)
+    bic1 = min(r[1] for r in singles)
+    result["single_cv"] = cv1 if math.isfinite(cv1) else None
 
     best = None
     for k in range(m, n - m + 1):
@@ -657,15 +687,15 @@ def find_transition(volumes, energies=None, pressures=None, form="bm3", n_atoms=
     sse2, k, pa, pb = best
     loo2 = np.concatenate([_loo(form, quantity, Vs[:k], ys[:k], pa), _loo(form, quantity, Vs[k:], ys[k:], pb)])
     cv2 = float(np.sqrt(np.mean(loo2 ** 2))) if np.all(np.isfinite(loo2)) else math.inf
-    if not math.isfinite(cv1) or not math.isfinite(cv2):
-        result["reason"] = "a leave-one-out refit failed"
+    if not math.isfinite(cv2):
+        result["reason"] = "a leave-one-out refit of a branch failed"
         result["found"] = False
         return result
-    tiny = (floor * 1e-6) ** 2 * n
     p_single = _free_count(form, quantity)
-    bic1 = n * math.log(max(sse1, tiny) / n) + p_single * math.log(n)
     bic2 = n * math.log(max(sse2, tiny) / n) + (2 * p_single + 1) * math.log(n)
-    improvement = cv1 / max(cv2, floor * 1e-3)
+    # No smooth curve could be cross-validated at all: as large as it gets
+    # (kept finite for JSON).
+    improvement = min(cv1 / max(cv2, floor * 1e-3), 1e6)
     result["improvement"] = float(improvement)
     result["branch_cv"] = cv2
     found = bool(improvement >= s["transition_improvement"] and cv1 > 2 * floor and bic2 < bic1)
@@ -716,9 +746,10 @@ def find_transition(volumes, energies=None, pressures=None, form="bm3", n_atoms=
 def volume_steps(volumes, pressures, form="bm3", **settings):
     """Volume steps between neighbouring points (by volume) that the
     compressibility cannot explain. Each pair of neighbours gives a local
-    bulk modulus K = -V dP/dV; their median is the material's (one jump
-    cannot move a median), and a step is flagged when it is step_ratio times
-    larger than that K predicts for its pressure step (dV = V dP / K). No
+    bulk modulus K = -V dP/dV; from 4 pairs on their robust trend K(P)
+    gives the material's K at each pair's pressure (one jump cannot move it;
+    fewer pairs: their median), and a step is flagged when it is step_ratio
+    times larger than that K predicts for its pressure step (dV = V dP / K). No
     fit is involved, so a jump that spoils the fit cannot hide here, and it
     works from 4 points, where find_transition needs more. Returns
     ``[{"between": [index, index], "volumes", "pressures", "ratio"}]``.
@@ -739,13 +770,32 @@ def volume_steps(volumes, pressures, form="bm3", **settings):
             continue
         vm = 0.5 * float(V[a] + V[b])
         pairs.append((int(a), int(b), dv, vm, float(P[a] - P[b])))
-    ks = [vm * dp / dv for _, _, dv, vm, dp in pairs if dp > 0]
-    if len(ks) < 2:
+    local = [(0.5 * (float(P[a]) + float(P[b])), vm * dp / dv) for a, b, dv, vm, dp in pairs if dp > 0]
+    if len(local) < 2:
         return []
+    ks = np.array([k for _, k in local])
+    pm = np.array([p for p, _ in local])
     k_typ = float(np.median(ks))
+    # K grows with pressure (K0 + K0' P): over a wide range one typical K
+    # would call the soft low-pressure steps jumps. From 4 pairs on, each
+    # pair is held against the trend K(P) at its own pressure, a Theil–Sen
+    # line (medians of slopes and offsets, so a jump cannot bend it).
+    slope = intercept = None
+    if len(local) >= 4:
+        slopes = [(ks[j] - ks[i]) / (pm[j] - pm[i]) for i in range(len(pm)) for j in range(i + 1, len(pm)) if pm[j] != pm[i]]
+        if slopes:
+            slope = float(np.median(slopes))
+            intercept = float(np.median(ks - slope * pm))
+
+    def k_at(p_mid):
+        if slope is None:
+            return k_typ
+        # Never below a tenth of the typical K: the line must not explain a
+        # jump by running towards zero.
+        return max(intercept + slope * p_mid, 0.1 * k_typ)
     out = []
     for a, b, dv, vm, dp in pairs:
-        expected = max(abs(dp), s["pressure_floor_gpa"]) * vm / k_typ
+        expected = max(abs(dp), s["pressure_floor_gpa"]) * vm / k_at(0.5 * (float(P[a]) + float(P[b])))
         ratio = dv / expected
         if ratio > s["step_ratio"]:
             out.append({"between": [a, b], "volumes": [float(V[a]), float(V[b])],

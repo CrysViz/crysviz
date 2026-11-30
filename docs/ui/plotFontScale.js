@@ -35,8 +35,9 @@ export const PLOT_TICK_PX = Object.freeze({ min: 7, max: 28, default: PLOT_FONT_
 // Plotly's own base font size, used when a layout leaves it unset.
 const PLOTLY_BASE_FONT = 12;
 
-/** @type {Map<string, {scale: number, config: object}>} plot id -> the font
- *  scale it is drawn at, and the config its module draws with */
+/** @type {Map<string, {scale: number, config: object, onRescale?: (() => void) | null}>}
+ *  plot id -> the font scale it is drawn at, the config its module draws
+ *  with, and its own redraw for a size change (withPlotFontScale) */
 const drawn = new Map();
 
 /** The tick labels' size (whole px) at a font scale. */
@@ -113,15 +114,22 @@ export function scaleLayoutFonts(layout, scale) {
  * it (and the draw's config) for the slider's redraws, makes sure the
  * chart's card has its slider, and returns the layout scaled to the chart's
  * font size.
+ *
+ * A chart that lays itself out by its font sizes (the Trajectory plot: row
+ * labels and margins sized from them, Plotly calls kept from overlapping)
+ * passes `prescaled`: it built the layout at getPlotFontScale() already, so
+ * it is returned as it is; and `onRescale`: the slider then asks the module
+ * to redraw (through its own queue) instead of re-scaling the live layout.
  * @param {string} plotId
  * @param {object} layout
  * @param {object} [config] the config the module draws with
+ * @param {{ prescaled?: boolean, onRescale?: (() => void) | null }} [options]
  */
-export function withPlotFontScale(plotId, layout, config = { responsive: true, displayModeBar: false }) {
+export function withPlotFontScale(plotId, layout, config = { responsive: true, displayModeBar: false }, { prescaled = false, onRescale = null } = {}) {
   const scale = getPlotFontScale();
-  drawn.set(plotId, { scale, config });
+  drawn.set(plotId, { scale, config, onRescale });
   mountPlotFontSlider(plotId);
-  return scaleLayoutFonts(layout, scale);
+  return prescaled ? layout : scaleLayoutFonts(layout, scale);
 }
 
 /** Redraw one chart at the remembered font size: its live layout scaled by
@@ -133,6 +141,12 @@ export async function rescalePlot(plotId) {
   if (!was || !el || !Array.isArray(el.data) || !el.layout) return;
   const scale = getPlotFontScale();
   if (scale === was.scale) return;
+  if (was.onRescale) {
+    // The module redraws at the new size itself (withPlotFontScale).
+    drawn.set(plotId, { ...was, scale });
+    was.onRescale();
+    return;
+  }
   const Plotly = await loadPlotly();
   if (!document.body.contains(el)) return;
   drawn.set(plotId, { ...was, scale });

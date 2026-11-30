@@ -175,7 +175,7 @@ export function detectColumns(lines) {
 const headerWord = (tok) => tok.toLowerCase().match(/^[a-z]+/)?.[0] || '';
 const isPHeader = (c) => c === 'p' || c.startsWith('press');
 const isVHeader = (c) => c === 'v' || c.startsWith('vol');
-const isErrHeader = (c) => c === 'e' || c.startsWith('err') || c.startsWith('sigma') || c.startsWith('unc');
+const isErrHeader = (c) => c === 'e' || c === 'sd' || c === 'dp' || c.startsWith('err') || c.startsWith('sig') || c.startsWith('std') || c.startsWith('unc');
 
 /** Parse a reference comparison file: pressure, volume, error columns, in any
  *  order — detected directly from the first line's tokens (P/p, V/v,
@@ -183,18 +183,25 @@ const isErrHeader = (c) => c === 'e' || c.startsWith('err') || c.startsWith('sig
  *  conventional P/V/error order for whichever isn't recognized. */
 export function parseReferenceData(lines) {
   // Comment lines (# ! %) are not data; the last one before the data whose
-  // words are all names is the header ("# P V err"), its marker no column —
+  // words are all names, naming P and V, is the header ("# P V err"), its
+  // marker no column —
   // as detectColumns reads a data file. A header can also be the first line
   // without a marker ("P V err").
   const isComment = (line) => /^\s*[#!%]/.test(line);
   const words = (line) => line.trim().replace(/^[#!%]+\s*/, '').split(/\s+/).filter(Boolean);
   const isNameRow = (tokens) => tokens.length > 1 && tokens.every((t) => !Number.isFinite(Number(t)));
+  // A comment is the header only when it is column names and nothing else,
+  // P and V among them: a remark ("# MgO, Speziale et al.", "# volumes and
+  // pressures of MgO") must not replace it or be read as one.
+  const isColumn = (t) => { const c = headerWord(t); return isPHeader(c) || isVHeader(c) || isErrHeader(c); };
+  const namesPV = (tokens) => tokens.every(isColumn)
+    && tokens.some((t) => isPHeader(headerWord(t))) && tokens.some((t) => isVHeader(headerWord(t)));
   let commentHeader = null;
   const rows = [];
   for (const line of lines) {
     if (!line.trim()) continue;
     if (isComment(line)) {
-      if (!rows.length && isNameRow(words(line))) commentHeader = words(line);
+      if (!rows.length && isNameRow(words(line)) && namesPV(words(line))) commentHeader = words(line);
       continue;
     }
     rows.push(line);

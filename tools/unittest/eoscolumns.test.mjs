@@ -47,3 +47,12 @@ test('reference data: a plain header, a reordered header and no header still wor
   assert.equal(bare.hasHeaders, false);
   assert.deepEqual(bare.pressures, [10.5, 5.2]);
 });
+
+test('reference data: a descriptive comment is not taken for the header', () => {
+  // A remark before the data: the conventional P V err order stays.
+  const a = parseReferenceData(['# volumes and pressures of MgO', '0 70 0.1', '10 65 0.2']);
+  assert.deepEqual([a.pressures, a.volumes, a.errors], [[0, 10], [70, 65], [0.1, 0.2]]);
+  // A real header, then a remark: the header counts.
+  const b = parseReferenceData(['# V(A3) P(GPa) sigP', '# MgO Speziale et al', '70 0 0.1', '65 10 0.2']);
+  assert.deepEqual([b.volumes, b.pressures], [[70, 65], [0, 10]]);
+});

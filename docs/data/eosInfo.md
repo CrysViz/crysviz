@@ -51,11 +51,13 @@ Every fit is checked in the background, and the **Checks** list at the top of th
 it found; flagged points are marked on the plots (open diamonds) and a jump's volume gap is shaded.
 
 - **Points that do not fit.** Each point is predicted by a fit to all the others (leave-one-out). A
-  point that this misses by more than 4× the scatter of that fit (never less than 1 meV per atom for
-  energies, 0.1 GPa for pressures) is flagged — a failed relaxation, or a point of another phase.
+  point that this misses by more than 4× the scatter of that fit (more with few points, so that
+  clean data are flagged about once in a hundred sets; never less than 1 meV per atom for energies,
+  0.1 GPa for pressures) is flagged — a failed relaxation, or a point of another phase.
   Needs 6 points.
 - **A jump: two branches.** Every split between neighbouring volumes is fitted as two EOS branches;
-  when two branches predict the points left out far better (4×) than one curve, the jump is reported
+  when two branches predict the points left out far better (4×) than any one smooth curve (the chosen
+  form, BM3 or Vinet), the jump is reported
   with the transition pressure — where the two branches' enthalpies cross — and the volume collapse.
   **Fit two branches** shows both branches' fits; **Back to one fit** returns. A relaxation series
   that starts each point from the previous one can stay on a phase past the transition (hysteresis):

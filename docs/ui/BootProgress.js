@@ -34,9 +34,11 @@ let tickTimer = 0;
  *  load is shown (the start-up's from loadStartTime()). */
 let startedAt = /** @type {number|null} */ (null);
 
-/** A start-up's first script runs within moments of its navigation: a
- *  navigation that looks longer ago than this is on a stale clock. */
-const MAX_BOOT_LEAD_MS = 60000;
+/** A start-up's first script runs well within this of its navigation, also
+ *  on a slow link (the page and its first ~70 module files): a navigation
+ *  that looks longer ago is on a stale clock, which is off by the age of the
+ *  window (minutes to hours). */
+const MAX_BOOT_LEAD_MS = 10 * 60 * 1000;
 
 const BOOT_SCRIPTS_KEY = 'crysviz.bootScripts';
 /** Script files a start-up fetches, for a first visit (what this version
