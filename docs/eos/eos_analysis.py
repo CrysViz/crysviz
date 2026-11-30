@@ -483,13 +483,15 @@ def find_outliers(volumes, energies=None, pressures=None, form="bm3", n_atoms=No
 
     Returns ``{"checked", "reason", "points": [{"index", "volume", "quantity",
     "residual", "score"}], "scale": {quantity: noise floor}}``, worst first;
-    indices are the input order. Needs min_points_outliers points."""
+    indices are the input order. Needs min_points_outliers points: with
+    fewer, nothing is tested (checked False) and ``needed`` says how many."""
     s = _settings(settings)
     _check_form(form)
     V = np.asarray(volumes, dtype=float)
     n = len(V)
     if n < s["min_points_outliers"]:
-        return {"checked": False, "reason": f"needs {s['min_points_outliers']} points, has {n}", "points": [], "scale": {}}
+        return {"checked": False, "reason": f"needs {s['min_points_outliers']} points, has {n}",
+                "needed": int(s["min_points_outliers"]), "points": [], "scale": {}}
     E = None if energies is None else np.asarray(energies, dtype=float)
     P = None if pressures is None else np.asarray(pressures, dtype=float)
     points, scales = [], {}
@@ -595,6 +597,9 @@ def find_transition(volumes, energies=None, pressures=None, form="bm3", n_atoms=
     single curve misses by more than twice the noise floor, and BIC prefers
     two branches.
 
+    With too few points nothing is tested: checked False, ``needed`` (all
+    points) and ``per_branch`` say how many it takes.
+
     Returns ``{"checked", "reason", "found", "improvement", "split":
     {"low_volume": [indices], "high_volume": [indices]}, "between":
     [index, index], "volumes": [V, V], "branches": {"low_volume": fit_eos,
@@ -621,6 +626,8 @@ def find_transition(volumes, energies=None, pressures=None, form="bm3", n_atoms=
     if n < 2 * m:
         fit_name = "P–V" if quantity == "pressure" else "E–V"
         result["reason"] = f"needs {2 * m} points ({m} per branch for the {fit_name} fit), has {n}"
+        result["needed"] = 2 * m
+        result["per_branch"] = m
         return result
     order = np.argsort(V, kind="stable")
     Vs, ys = V[order], y[order]

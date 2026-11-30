@@ -61,7 +61,7 @@ function read(page) {
     await H.finish(browser);
     return;
   }
-  H.check('a well-determined fit completes, with errors', good.status === 'Fit complete.' && good.shown
+  H.check('a well-determined fit completes, with errors', /^Fit complete\./.test(good.status) && good.shown
     && good.pv.every((t, i) => i === 3 || / ± /.test(t)), JSON.stringify(good));
 
   const three = await load(page, 'three.dat', THREE_PV);
@@ -98,7 +98,7 @@ function read(page) {
   H.check('a failed fit closes the plots window (nothing to show)', !plotsOpen, String(plotsOpen));
 
   const again = await load(page, 'good.dat', GOOD);
-  H.check('the next good file fits and shows again', again.status === 'Fit complete.' && again.shown, JSON.stringify(again));
+  H.check('the next good file fits and shows again', /^Fit complete\./.test(again.status) && again.shown, JSON.stringify(again));
 
   // The simulated failure logs its own console.error; nothing else may.
   const other = errors.filter((e) => !/simulated SciPy failure/.test(e));

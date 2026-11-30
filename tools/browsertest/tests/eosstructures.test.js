@@ -179,7 +179,7 @@ const RELAX_NAMES = { 40: 'relax_c', 36: 'relax_a', 44: 'relax_e', 38: 'relax_b'
     return;
   }
   H.check('Fit structures opens the plots and fits the five relaxed end points',
-    fit5.status === 'Fit complete.' && fit5.plotsOpen && fit5.shown && fit5.ev.n === 5 && fit5.pv.n === 5, JSON.stringify(fit5));
+    /^Fit complete\./.test(fit5.status) && fit5.plotsOpen && fit5.shown && fit5.ev.n === 5 && fit5.pv.n === 5, JSON.stringify(fit5));
   H.check('E–V fit recovers V0, K0, K0\' and E0 of the EOS the end points lie on',
     onTruth(fit5.ev) && near(fit5.ev.E0, E0, 1e-4), JSON.stringify(fit5.ev));
   H.check('P–V fit (pressure from each frame\'s stress) recovers them too', onTruth(fit5.pv), JSON.stringify(fit5.pv));
@@ -224,7 +224,7 @@ const RELAX_NAMES = { 40: 'relax_c', 36: 'relax_a', 44: 'relax_e', 38: 'relax_b'
   await setChecked([plainName], true);
   const withPlain = await settled((r) => /Left out/.test(r.info) && r.ev.n === 5);
   H.check('a ticked structure with no energy or stress is left out by name; the rest still fit',
-    withPlain.status === 'Fit complete.' && withPlain.ev.n === 5 && onTruth(withPlain.ev)
+    /^Fit complete\./.test(withPlain.status) && withPlain.ev.n === 5 && onTruth(withPlain.ev)
       && withPlain.info.includes(`Left out with neither an energy nor a stress: ${plainName}.`), JSON.stringify(withPlain));
   await setChecked([plainName], false);
   await settled((r) => !/Left out/.test(r.info) && r.ev.n === 5);
@@ -242,7 +242,7 @@ const RELAX_NAMES = { 40: 'relax_c', 36: 'relax_a', 44: 'relax_e', 38: 'relax_b'
       && /Untick the ones that differ\.$/.test(mixed.status) && !mixed.shown, JSON.stringify(mixed));
   await setChecked(['relax_double'], false);
   const unmixed = await settled((r) => r.ev.n === 5 && r.shown);
-  H.check('unticking it fits the five again', unmixed.status === 'Fit complete.' && onTruth(unmixed.ev), JSON.stringify(unmixed.ev));
+  H.check('unticking it fits the five again', /^Fit complete\./.test(unmixed.status) && onTruth(unmixed.ev), JSON.stringify(unmixed.ev));
 
   // ---- 4. Frame of each: last vs shown ---------------------------------------------
   await page.evaluate(() => {
@@ -299,7 +299,7 @@ const RELAX_NAMES = { 40: 'relax_c', 36: 'relax_a', 44: 'relax_e', 38: 'relax_b'
   const evOnly = await settled((r) => /scan_nostress/.test(r.info) && r.ev.n === 5 && r.shown);
   H.check('selecting another trajectory refits to it (no Fit press)', /^scan_nostress: 5 frames/.test(evOnly.info), evOnly.info);
   H.check('frames without stress: an E–V fit that recovers the EOS, no P–V table',
-    evOnly.status === 'Fit complete.' && onTruth(evOnly.ev) && evOnly.evShown && !evOnly.pvShown
+    /^Fit complete\./.test(evOnly.status) && onTruth(evOnly.ev) && evOnly.evShown && !evOnly.pvShown
       && /no stress: E–V fit only/.test(evOnly.info), JSON.stringify(evOnly));
   H.check('the P–V card shows the pressure the E–V fit implies, without data points',
     JSON.stringify(evOnly.pvNames) === '["P from E-V"]' && /^from E-V/.test(evOnly.pvAnno) && evOnly.pvData === null,
@@ -330,7 +330,7 @@ const RELAX_NAMES = { 40: 'relax_c', 36: 'relax_a', 44: 'relax_e', 38: 'relax_b'
       && short.shown && /^scan_traj: 5 frames/.test(short.info) && onTruth(short.pv) && short.ring === null, JSON.stringify(short));
   await selectRow('scan_traj');
   const cleared = await settled((r) => !/Too few/.test(r.status));
-  H.check('selecting a full trajectory again clears the warning', cleared.status === 'Fit complete.'
+  H.check('selecting a full trajectory again clears the warning', /^Fit complete\./.test(cleared.status)
     && near(cleared.ring?.[0], 44, 1e-6), JSON.stringify({ status: cleared.status, ring: cleared.ring }));
 
   // ---- 8. Reset stops following -------------------------------------------------------

@@ -125,8 +125,10 @@ const outcar = (V, cOverA, [E0, V0, K0, K0P]) => {
   }
   H.check('a clean fit: the Checks list says nothing is wrong, and why the outlier and jump checks did not run',
     clean.title === 'Checks' && clean.items[0]?.kind === 'ok' && /No outliers, jumps or unusual parameters \(5 points\)/.test(clean.items[0].text)
-      && has(clean, /^Outlier check: needs 6 points, has 5\.$/) && has(clean, /^Jump check: needs 10 points \(5 per branch for the P–V fit\), has 5\.$/)
+      && has(clean, /^Not tested for outliers: needs 6 points, has 5\.$/) && has(clean, /^Not tested for jumps: needs 10 points \(5 per branch for the P–V fit\), has 5\.$/)
       && !clean.items.some((i) => i.kind === 'warn'), JSON.stringify(clean.items));
+  H.check('the status line says what was not tested, and why',
+    clean.status === 'Fit complete. Too few points to test for outliers (needs 6) or jumps (needs 10).', clean.status);
   H.check('a clean fit: no marks on the plots, no buttons', !clean.evBands.length && !clean.evFlagged.length && !clean.buttons.length,
     JSON.stringify(clean));
   await setChecked(five.map(([n]) => n), false);
@@ -140,7 +142,8 @@ const outcar = (V, cOverA, [E0, V0, K0, K0P]) => {
     return `${V} ${e.toFixed(8)} ${p.toFixed(6)}`;
   });
   await dropFile('bad_point.dat', ['# V E P', ...rows].join('\n'));
-  const bad = await settled((r) => r.items.length > 0 && /bad_point/.test(r.status + JSON.stringify(r.items)) || r.items.some((i) => /does not fit/.test(i.text)));
+  const bad = await settled((r) => r.items.some((i) => /does not fit/.test(i.text)));
+  H.check('with enough points everything is tested: the status line is just the fit\'s', bad.status === 'Fit complete.', bad.status);
   H.check('a bad point in a data file: flagged by its volume, for its energy and its pressure',
     has(bad, /^the point at V = 43\.00 Å³ does not fit: left out, its energy misses the curve by/)
       && has(bad, /^the point at V = 43\.00 Å³ does not fit: left out, its pressure misses/), JSON.stringify(bad.items));
@@ -217,12 +220,13 @@ const outcar = (V, cOverA, [E0, V0, K0, K0P]) => {
     .map((V) => `${V.toFixed(6)} ${bmE(V, ...OPEN).toFixed(8)} ${bmP(V, OPEN[1], OPEN[2], OPEN[3]).toFixed(6)}`);
   await dropFile('many.dat', ['# V E P', ...many].join('\n'));
   const waiting = await settled((r) => r.buttons.includes('eosRunJumpsBtn'));
-  H.check('160 points: the outlier and jump checks wait for Check for jumps',
-    has(waiting, /wait for a click with 160 points/) && waiting.buttons.includes('eosRunJumpsBtn'), JSON.stringify(waiting.items));
+  H.check('160 points: the outlier and jump checks wait for Check for jumps, and the status line says so',
+    has(waiting, /wait for a click with 160 points/) && waiting.buttons.includes('eosRunJumpsBtn')
+      && waiting.status === 'Fit complete. Outliers and jumps not tested yet (160 points): press Check for jumps.', JSON.stringify([waiting.status, waiting.items]));
   await H.clickById(page, 'eosRunJumpsBtn');
   const ran = await settled((r) => !r.buttons.includes('eosRunJumpsBtn') && r.items.length > 0, 180000);
-  H.check('Check for jumps runs them', /No outliers, jumps or unusual parameters \(160 points\)/.test(ran.items[0]?.text ?? '') && !has(ran, /wait for a click/),
-    JSON.stringify(ran.items));
+  H.check('Check for jumps runs them, and the status line drops the note', /No outliers, jumps or unusual parameters \(160 points\)/.test(ran.items[0]?.text ?? '')
+    && !has(ran, /wait for a click/) && ran.status === 'Fit complete.', JSON.stringify([ran.status, ran.items]));
 
   H.check('no page errors', errors.length === 0, errors[0] || '');
   await H.finish(browser);

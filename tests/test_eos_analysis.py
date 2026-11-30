@@ -165,7 +165,10 @@ class EOSAnalysisTests(unittest.TestCase):
         r = self.eos.analyze_eos(V, E, P)
         self.assertFalse(r["outliers"]["checked"])
         self.assertIn("needs 6 points", r["outliers"]["reason"])
+        self.assertEqual(r["outliers"]["needed"], 6)
         self.assertFalse(r["transition"]["checked"])
+        self.assertEqual((r["transition"]["needed"], r["transition"]["per_branch"]), (10, 5))
+        self.assertEqual(r["outliers"]["points"], [], "not tested: nothing flagged")
 
     def test_bm2_and_vinet_checks_run(self):
         for form, k0p in (("bm2", 4.0), ("vinet", 4.5)):

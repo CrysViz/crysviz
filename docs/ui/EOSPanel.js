@@ -91,6 +91,9 @@ const state = {
 const JUMP_CHECK_MAX = 150;
 /** Only the newest checks may show. */
 let checkGeneration = 0;
+/** The status line the shown fit set ("Fit complete.", ...): the checks add
+ *  what they could not test to it, while it is still the one on show. */
+let lastFitStatus = null;
 
 // The "From loaded structures" choices, kept across rebuilds (a structure
 // switch rebuilds this window): which set ('auto' until picked: the checked
@@ -379,6 +382,7 @@ async function fitAndDisplay(container, { openPlots = true } = {}) {
     if (evResult) await redraw('ev-plot');
     await redraw('pv-plot');
     setStatus(container, unconverged || 'Fit complete.');
+    lastFitStatus = statusText;
     // The checks run behind the shown fit; their marks appear when done.
     runChecks().catch((error) => console.error('EOS checks failed:', error));
     return { pvResult, evResult };
@@ -1071,8 +1075,28 @@ export async function runChecks({ jumps } = {}) {
     if (generation === checkGeneration) state.checksRunning = false;
   }
   renderChecks();
+  updateUntestedStatus();
   safeRedraw('ev-plot');
   safeRedraw('pv-plot');
+}
+
+/** What the checks could not test, in a sentence for the status line, or ''. */
+function untestedSentence(c) {
+  if (!c || c.error) return '';
+  if (c.jumpsSkipped) return `Outliers and jumps not tested yet (${c.n_points} points): press Check for jumps.`;
+  const parts = [];
+  if (!c.outliers?.checked && Number.isInteger(c.outliers?.needed)) parts.push(`outliers (needs ${c.outliers.needed})`);
+  if (!c.transition?.checked && Number.isInteger(c.transition?.needed)) parts.push(`jumps (needs ${c.transition.needed})`);
+  return parts.length ? `Too few points to test for ${parts.join(' or ')}.` : '';
+}
+
+/** The fit's status line, plus what was not tested — while it is still the
+ *  fit's (a later message, e.g. a created trajectory, stays). */
+function updateUntestedStatus() {
+  const body = builtBody();
+  if (!body || lastFitStatus === null || !statusText.startsWith(lastFitStatus)) return;
+  const extra = untestedSentence(state.checks);
+  setStatus(body, extra ? `${lastFitStatus} ${extra}` : lastFitStatus);
 }
 
 /** The checks' findings as list items: {kind: 'warn' | 'note' | 'ok', text}. */
@@ -1165,8 +1189,8 @@ function checkItems() {
   if (c.jumpsSkipped) {
     items.push({ kind: 'note', skipped: true, text: `The outlier and jump checks wait for a click with ${c.n_points} points (they refit the curve about ${c.n_points * 3} times).` });
   } else {
-    if (!c.outliers?.checked && c.outliers?.reason) items.push({ kind: 'note', text: `Outlier check: ${c.outliers.reason}.` });
-    if (!t.checked && t.reason) items.push({ kind: 'note', text: `Jump check: ${t.reason}.` });
+    if (!c.outliers?.checked && c.outliers?.reason) items.push({ kind: 'note', text: `Not tested for outliers: ${c.outliers.reason}.` });
+    if (!t.checked && t.reason) items.push({ kind: 'note', text: `Not tested for jumps: ${t.reason}.` });
   }
   if (!items.some((i) => i.kind === 'warn')) {
     items.unshift({ kind: 'ok', text: `No outliers, jumps or unusual parameters (${c.n_points} points).` });
@@ -1419,6 +1443,7 @@ export async function showStoredEOS(container) {
   if (fit.evResult) await redraw('ev-plot');
   await redraw('pv-plot');
   setStatus(body, `Saved ${eosForm(fit.form).label} fit shown. Pick another equation of state to refit its points.`);
+  lastFitStatus = statusText;
   runChecks().catch((error) => console.error('EOS checks failed:', error));
   return true;
 }

@@ -309,7 +309,7 @@ const NAMES = { 36: 'relax_a', 38: 'relax_b', 40: 'relax_c', 42: 'relax_d', 44: 
   await H.setSelect(page, 'eosForm', 'vinet');
   const refit = await settled((r) => /Vinet/.test(r.evTitle));
   H.check('switching the form refits the saved points (Vinet: K0\' fitted again)',
-    refit.status === 'Fit complete.' && refit.ev.K0PText !== '4 (fixed)' && near(refit.ev.V0, V0, 0.2), JSON.stringify(refit.ev));
+    /^Fit complete\./.test(refit.status) && refit.ev.K0PText !== '4 (fixed)' && near(refit.ev.V0, V0, 0.2), JSON.stringify(refit.ev));
 
   // ---- 5. Show saved EOS -----------------------------------------------------------------
   await selectRow('relax_a');
