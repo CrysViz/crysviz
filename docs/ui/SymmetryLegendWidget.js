@@ -22,7 +22,9 @@
 // only checked" takes symbols off it (SYMMETRY_SYMBOLS_DRAWN_EVENT), and
 // with nothing drawn there is no legend. The glyphs and words come from
 // render/symmetrySymbols.js, the same definitions the scene and the card's
-// key use.
+// key use; in a trigonal or hexagonal group (No. 143-194) the words for a
+// and b are those of the orthohexagonal letters (symbolMeaning's
+// `hexagonal`), as the card's key says them.
 
 import { makeColorBarDraggable } from './ColorBarDrag.js';
 import { getPanelPref, setPanelPref } from './panels/PanelManager.js';
@@ -34,7 +36,7 @@ import {
   drawnSymmetrySymbols, symmetryElementsModel, symmetryTintColor, SYMMETRY_SYMBOLS_DRAWN_EVENT,
 } from '../render/SymmetryElementsModule.js';
 import {
-  GLYPH_HALF, subscriptScrews, symbolGlyph, symbolGlyphSvg, symbolLabel, symbolMeaning,
+  GLYPH_HALF, shapePolygons, subscriptScrews, symbolGlyph, symbolGlyphSvg, symbolLabel, symbolMeaning,
 } from '../render/symmetrySymbols.js';
 import { computeContentScreenBox } from '../render/ImageExportModule.js';
 
@@ -52,6 +54,14 @@ export const SYMMETRY_LEGEND_EVENT = 'crysviz:symmetry-legend-changed';
 
 /** Gap kept from #view's edges when the legend first appears. */
 const FIRST_INSET = 14;
+
+/** Stroke closing the seams between the convex pieces of a glyph's shape in an export, in output pixels. */
+const SEAM_PX = 0.6;
+
+/** Space groups 143-194 are trigonal and hexagonal: their a and b glides read in the orthohexagonal cell. */
+function isHexagonalGroup(number) {
+  return Number(number) >= 143 && Number(number) <= 194;
+}
 
 /** @type {{wrapper: HTMLElement, body: HTMLElement, title: HTMLElement, list: HTMLElement,
  *   drag: ReturnType<typeof makeColorBarDraggable>, destroy: () => void} | null} */
@@ -119,8 +129,9 @@ function fill(symbols) {
   if (!widget) return;
   const model = symmetryElementsModel();
   widget.title.textContent = model?.info?.hm ? `Symmetry elements, ${subscriptScrews(model.info.hm)}` : 'Symmetry elements';
+  const context = { hexagonal: isHexagonalGroup(model?.info?.number) };
   widget.list.innerHTML = symbols.map((symbol) => {
-    const meaning = symbolMeaning(symbol);
+    const meaning = symbolMeaning(symbol, context);
     if (!meaning) return '';
     return `<div class="symel-legend-row" data-symbol="${escapeHtml(symbol)}" title="${escapeHtml(meaning.line)}">`
       + `${symbolGlyphSvg(symbol, { className: 'sym-glyph symel-legend-glyph', size: 24 })}`
@@ -341,8 +352,21 @@ function drawGlyph(painter, symbol, out) {
   const color = symmetryTintColor(glyph.tint);
   const label = `${symbolLabel(symbol)} symbol`;
   for (const face of glyph.faces) painter.polygon(at(face), { fill: withAlpha(color, glyph.faceAlpha), label });
+  // A shape with a hole (a -3's triangle, a -4's open square) in convex
+  // pieces, each edged in its own colour so no seam shows between them.
+  for (const shape of glyph.shapes) {
+    for (const poly of shapePolygons(shape)) {
+      painter.polygon(at(poly), { fill: color, stroke: color, lineWidth: SEAM_PX, label });
+    }
+  }
   for (const poly of glyph.polygons) painter.polygon(at(poly), { fill: color, label });
-  for (const c of glyph.circles) painter.circle(cx + c.x * scale, cy - c.y * scale, c.r * scale, { fill: color, label });
+  for (const c of glyph.circles) {
+    const x = cx + c.x * scale;
+    const y = cy - c.y * scale;
+    // An open circle (a centre of symmetry) is a stroke along its middle.
+    if (c.inner) painter.circle(x, y, ((c.r + c.inner) / 2) * scale, { stroke: color, lineWidth: (c.r - c.inner) * scale, label });
+    else painter.circle(x, y, c.r * scale, { fill: color, label });
+  }
 }
 
 /** Text of an element of the legend, at its own on-screen box and computed font. */

@@ -601,7 +601,7 @@ export function buildVectorStructure(ctx) {
     atoms: 0, bondHalves: 0, cellEdges: 0, polyFaces: 0,
     polyEdges: 0, arrows: 0, measurementLines: 0, measurementMarkers: 0,
     asuFaces: 0, asuEdges: 0, asuRings: 0,
-    symelFaces: 0, symelLines: 0, symelGlyphs: 0, symelBalls: 0,
+    symelFaces: 0, symelLines: 0, symelGlyphs: 0, symelBalls: 0, symelRings: 0,
   };
 
   const onPage = (minX, minY, maxX, maxY) =>
@@ -912,6 +912,25 @@ export function buildVectorStructure(ctx) {
     });
     counts.symelBalls++;
   });
+  // A centre of symmetry: the Tables' small open circle, facing the camera as
+  // on screen, so a stroked circle at its projected centre.
+  symel.rings.forEach((ring, i) => {
+    const p = project(ring.centre.x, ring.centre.y, ring.centre.z);
+    if (!p) return;
+    const outer = radiusPx(ring.centre.x, ring.centre.y, ring.centre.z, ring.radius);
+    const inner = radiusPx(ring.centre.x, ring.centre.y, ring.centre.z, ring.inner);
+    if (!(outer - inner > 0.02) || !onPage(p.x - outer, p.y - outer, p.x + outer, p.y + outer)) return;
+    const hex = hexFromColor(ring.color);
+    const alpha = ring.alpha < 0.999 ? ` stroke-opacity="${fmt(ring.alpha)}"` : '';
+    prims.push({
+      depth: p.depth,
+      svg: `<circle id="${prefix}symel-ring-${i}" class="symel-ring"`
+        + ` inkscape:label="${esc(ring.label)}"`
+        + ` cx="${fmt(p.x)}" cy="${fmt(p.y)}" r="${fmt((outer + inner) / 2)}"`
+        + ` fill="none" stroke="${hex}" stroke-width="${fmt(outer - inner)}"${alpha}/>`,
+    });
+    counts.symelRings++;
+  });
 
   // ---- force / spin arrows: shaft line + triangular head
   arrowEntries().forEach((arrow, i) => {
@@ -1040,7 +1059,7 @@ export function estimateVectorPrimitiveCount() {
   total += asu.edges.length + asu.rings.length;
   const symel = symmetryElementsVectorParts();
   total += symel.faces.reduce((n, face) => n + face.points.length - 2, 0);
-  total += symel.segments.length + symel.balls.length;
+  total += symel.segments.length + symel.balls.length + symel.rings.length;
   // Letters are laid twice and only the copy facing the camera is written.
   const oneSided = symel.polygons.filter((poly) => poly.oneSided).length;
   total += symel.polygons.length - oneSided + Math.ceil(oneSided / 2);

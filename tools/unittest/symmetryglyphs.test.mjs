@@ -1,18 +1,26 @@
-// render/symmetrySymbols.js: the glyphs of the screw axes and what the key
-// says about them and about the glide planes.
+// render/symmetrySymbols.js: the glyphs of the screw axes, the inversion
+// points and the plane outlines, and what the key says about them.
 //
-// The screw symbols are pinned to the International Tables (Vol. A, symbols
-// of symmetry axes normal to the plane of projection) as Ulrich Müller's
-// cryst font draws them (CTAN fonts/cryst, which follows the Tables): an
-// n-gon with n/gcd(n, m) tails on evenly spaced corners and nothing inside,
+// The symbols are pinned to the International Tables (Vol. A, chapter 1.4,
+// "Graphical symbols for symmetry elements") as Ulrich Müller's cryst font
+// draws them (CTAN fonts/cryst, which follows the Tables). Screws: an n-gon
+// with n/gcd(n, m) tails on evenly spaced corners and nothing inside,
 // sweeping anticlockwise for a right-handed screw and clockwise for a
 // left-handed one when the axis points at the viewer; 2₁, 4₂ and 6₃ have no
-// hand and the Tables draw them clockwise.
+// hand and the Tables draw them clockwise. Points (Table 1.4.5): -1 a small
+// open circle, -3 a filled triangle with an open circle in it, -4 an open
+// square with a filled lens from corner to corner, -6 an open hexagon with a
+// filled triangle on alternate corners. Planes (Table 1.4.1): the line style
+// says how the plane glides relative to the view - dashed along the line,
+// dotted along the line of sight, dash-dot for n, dash-dot with arrows for
+// d, dash-dot-dot for e - so each edge of a 3D outline is styled for the
+// plane seen edge-on along it.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  PLANE_RULE, SCREW_RULE, barbCount, dashPattern, screwBarbs, screwHand, screwTurn, symbolGlyph, symbolMeaning,
-  symbolOutline,
+  LINE_STYLES, PLANE_RULE, SCREW_RULE, SYMBOL_SIZES, barbCount, dashPattern, edgeLineStyle, edgeMarks,
+  letterLineStyle, linePattern, planeEdgeStyles, pointSymbol, screwBarbs, screwHand, screwTurn, shapePolygons,
+  symbolGlyph, symbolGlyphSvg, symbolMeaning, symbolOutline,
 } from '../../docs/render/symmetrySymbols.js';
 
 /** The Tables' screw symbols: tails, which corners of the n-gon carry them, and the sweep. */
@@ -173,16 +181,218 @@ test('g is the glide no other letter names, not "no face diagonal"', () => {
   assert.match(g.meaning, /vector in the tooltip/);
 });
 
-test('the plane rule says the dash styles the planes are drawn with', () => {
-  const style = (letter) => ({ 2: 'dashed', 4: 'dash-dot', 6: 'dash-dot-dot' })[dashPattern(letter, 1).length];
-  const groups = {};
-  for (const letter of 'abcndeg') (groups[style(letter)] ??= []).push(letter);
-  assert.deepEqual(groups, { dashed: ['a', 'b', 'c'], 'dash-dot': ['n', 'e', 'g'], 'dash-dot-dot': ['d'] });
+test('in hexagonal groups a and b say the glide the orthohexagonal letters stand for', () => {
+  const hex = { hexagonal: true };
+  const b = symbolMeaning('b', hex);
+  // P6_3/mmc's b: (½, 1, 0) on a plane normal to a, half the lattice step
+  // at right angles to that a axis - never ½b of the hexagonal cell.
+  assert.match(b.meaning, /normal to an a axis/);
+  assert.match(b.meaning, /½\(a\+2b\)/);
+  assert.doesNotMatch(b.meaning, /move ½b/);
+  assert.match(b.short, /½\(a\+2b\)/);
+  const a = symbolMeaning('a', hex);
+  assert.match(a.meaning, /containing an a axis: mirror, then move half that axis/);
+  assert.match(a.meaning, /½a, ½b or ½\(a\+b\)/);
+  assert.ok(a.line.startsWith('a — ') && b.line.startsWith('b — '));
+  // Elsewhere, and for every other letter, the plain meanings.
+  assert.equal(symbolMeaning('b').meaning, 'glide plane: mirror, then move ½b');
+  assert.equal(symbolMeaning('a', { hexagonal: false }).short, 'glide plane, ½a shift');
+  for (const s of ['m', 'c', 'n', 'd', 'e', 'g', '6_3', '-6', '-1']) {
+    assert.deepEqual(symbolMeaning(s, hex), symbolMeaning(s), `${s}: the same in hexagonal axes`);
+  }
+});
+
+// --- plane outlines: Table 1.4.1, edge by edge --------------------------------
+
+test('a line style per glide, read along the line and along the view, as Table 1.4.1 reads it', () => {
+  const style = (glides, along, across) => edgeLineStyle(glides, along, across);
+  const [A, B, C] = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
+  assert.deepEqual(style([], A, B), { style: 'solid', arrow: 0 }, 'a mirror');
+  assert.deepEqual(style([[0, 0, 0]], A, B), { style: 'solid', arrow: 0 }, 'a mirror, glide zero');
+  // A c-glide plane normal to a: seen down b its line runs along c, the
+  // glide along it - dashed; seen down c the glide is along the view - dotted.
+  assert.deepEqual(style([[0, 0, 0.5]], C, B), { style: 'dashed', arrow: 0 });
+  assert.deepEqual(style([[0, 0, 0.5]], B, C), { style: 'dotted', arrow: 0 });
+  // n: one glide with both parts; the glide is only fixed modulo the lattice.
+  assert.deepEqual(style([[0, 0.5, 0.5]], B, C), { style: 'dash-dot', arrow: 0 });
+  assert.deepEqual(style([[0, -0.5, 0.5]], C, B), { style: 'dash-dot', arrow: 0 });
+  // e: two glides, one along the line and one along the view.
+  assert.deepEqual(style([[0.5, 0, 0], [0, 0.5, 0]], A, B), { style: 'dash-dot-dot', arrow: 0 });
+  // d: a quarter of each; the arrow points along the line the way whose
+  // part along the view (counted up its positive sense) is positive.
+  assert.deepEqual(style([[0, 0.25, 0.25]], B, C), { style: 'dash-dot', arrow: 1 });
+  assert.deepEqual(style([[0, 0.25, -0.25]], B, C), { style: 'dash-dot', arrow: -1 });
+  assert.deepEqual(style([[0, 0.75, 0.25]], B, C), { style: 'dash-dot', arrow: -1 }, '¾ is -¼');
+  assert.deepEqual(style([[0, 0.25, 0.25]], B, [0, 0, -1]), { style: 'dash-dot', arrow: 1 }, 'the view\'s sense is fixed');
+  assert.deepEqual(style([[0, 0.25, 0.25]], [0, -1, 0], C), { style: 'dash-dot', arrow: -1 }, 'relative to the edge');
+  // A general glide with both parts, no quarter-and-quarter: n's line, the
+  // Tables' nearest for one glide with two parts.
+  assert.deepEqual(style([[0, 0.5, 0.25]], B, C), { style: 'dash-dot', arrow: 0 });
+});
+
+test('each edge of an outline is styled for the plane seen edge-on along it', () => {
+  // A c-glide plane normal to a in an orthorhombic cell: x = ¼, edges along b and c.
+  const ortho = [[5, 0, 0], [0, 6, 0], [0, 0, 7]];
+  const square = [[0.25, 0, 0], [0.25, 1, 0], [0.25, 1, 1], [0.25, 0, 1]];
+  assert.deepEqual(planeEdgeStyles(square, [[0, 0, 0.5]], ortho).map((s) => s.style),
+    ['dotted', 'dashed', 'dotted', 'dashed']);
+  assert.deepEqual(planeEdgeStyles(square, [], ortho).map((s) => s.style), ['solid', 'solid', 'solid', 'solid']);
+  // P6_3/mcm seen down c (its diagram): planes through c normal to an a axis
+  // run along [120]; their edges along [120] are what the diagram shows -
+  // dotted for c, dash-dot for n, dashed for the orthohexagonal b (½, 1, 0).
+  const hex = [[7.46, 0, 0], [-3.73, 7.46 * Math.sqrt(3) / 2, 0], [0, 0, 5.15]];
+  const across = [[0, 0, 0], [0.5, 1, 0], [0.5, 1, 1], [0, 0, 1]];
+  const down = (glides) => planeEdgeStyles(across, glides, hex).map((s) => s.style);
+  assert.deepEqual(down([[0, 0, 0.5]]), ['dotted', 'dashed', 'dotted', 'dashed']);
+  assert.deepEqual(down([[0.5, 1, 0.5]]), ['dash-dot', 'dash-dot', 'dash-dot', 'dash-dot']);
+  assert.deepEqual(down([[0.5, 1, 0]]), ['dashed', 'dotted', 'dashed', 'dotted']);
+  // Monoclinic P2/c, β ≠ 90°: the c-glide plane normal to b is dotted along
+  // a (seen down c) though c is not at right angles to a - the Tables read
+  // the glide in lattice vectors, not in Cartesian parts.
+  const mono = [[5, 0, 0], [0, 6, 0], [7 * Math.cos(1.9), 0, 7 * Math.sin(1.9)]];
+  const plane = [[0, 0.25, 0], [1, 0.25, 0], [1, 0.25, 1], [0, 0.25, 1]];
+  assert.deepEqual(planeEdgeStyles(plane, [[0, 0, 0.5]], mono).map((s) => s.style),
+    ['dotted', 'dashed', 'dotted', 'dashed']);
+  // Fd-3m's d at x = ⅛, glide (0, ¼, ¼): arrows along every edge, pointing
+  // up b along the b edges and up c along the c edges, whichever way the
+  // outline runs.
+  const d = planeEdgeStyles([[0.125, 0, 0], [0.125, 1, 0], [0.125, 1, 1], [0.125, 0, 1]], [[0, 0.25, 0.25]],
+    [[5.43, 0, 0], [0, 5.43, 0], [0, 0, 5.43]]);
+  assert.deepEqual(d.map((s) => s.style), ['dash-dot', 'dash-dot', 'dash-dot', 'dash-dot']);
+  assert.deepEqual(d.map((s) => s.arrow), [1, 1, -1, -1], 'edges run +b, +c, -b, -c');
+  // e: dash-dot-dot all round (Cmce, z = ¼: a/2 and b/2).
+  assert.deepEqual(planeEdgeStyles([[0, 0, 0.25], [1, 0, 0.25], [1, 1, 0.25], [0, 1, 0.25]],
+    [[0.5, 0, 0], [0, 0.5, 0]], ortho).map((s) => s.style), Array(4).fill('dash-dot-dot'));
+});
+
+test('the line styles and their marks', () => {
+  assert.deepEqual(LINE_STYLES, ['solid', 'dashed', 'dotted', 'dash-dot', 'dash-dot-dot']);
+  assert.equal(linePattern('solid', 1), null);
+  assert.equal(linePattern('dashed', 1).length, 2);
+  const dotted = linePattern('dotted', 1);
+  assert.ok(dotted.length === 2 && dotted[0] < 0.5, 'dotted: short dots');
+  const dashDot = linePattern('dash-dot', 1);
+  assert.ok(dashDot.length === 4 && dashDot[2] < dashDot[0], 'dash-dot: a dash and a dot');
+  const dashDotDot = linePattern('dash-dot-dot', 1);
+  assert.ok(dashDotDot.length === 6 && dashDotDot[2] === dashDotDot[4] && dashDotDot[2] < 1, 'dash-dot-dot: two dots');
+  // A letter's own line: Table 1.4.1's row for it.
+  assert.deepEqual([...'mabcgnde'].map(letterLineStyle),
+    ['solid', 'dashed', 'dashed', 'dashed', 'dashed', 'dash-dot', 'dash-dot', 'dash-dot-dot']);
+  assert.equal(dashPattern('e', 1).length, 6);
+  assert.equal(dashPattern('d', 1).length, 4);
+  assert.deepEqual(dashPattern('dotted', 1), dotted);
+  // d: every third dash an arrowhead, the middle dash among them; the rest
+  // of the marks stay strokes.
+  const plain = edgeMarks(10, 'dash-dot', 0.5, 0);
+  const marked = edgeMarks(10, 'dash-dot', 0.5, 1);
+  assert.equal(plain.arrows.length, 0);
+  assert.equal(marked.strokes.length + marked.arrows.length, plain.strokes.length);
+  const dashes = plain.strokes.filter(([a, b]) => b - a > 0.3);
+  const mid = dashes[Math.floor(dashes.length / 2)];
+  assert.ok(marked.arrows.some(([a, b]) => a === mid[0] && b === mid[1]), 'the middle dash is an arrow');
+  assert.equal(marked.arrows.length, dashes.filter((_, i) => (i - Math.floor(dashes.length / 2)) % 3 === 0).length);
+  assert.deepEqual(edgeMarks(2, 'solid', 0.5), { strokes: [[0, 2]], arrows: [] });
+});
+
+test('the key\'s plane tiles show the scene\'s edges, and the rule says how to read them', () => {
+  // Arrowheads (triangles) only on d, one per edge; the letters are quads.
+  for (const letter of 'mabcneg') {
+    assert.equal(symbolGlyph(letter).polygons.filter((p) => p.length === 3).length, 0, `${letter}: no arrows`);
+  }
+  assert.equal(symbolGlyph('d').polygons.filter((p) => p.length === 3).length, 4, 'd: an arrow per edge');
+  // The c tile: dashed up its sides (its glide), dotted along top and bottom.
+  // A mark on an edge has its centre on that edge's line (x or y = ±1.3).
+  const marks = (glyph, vertical) => glyph.polygons.filter((p) => p.length === 4).filter((p) => {
+    const [cx, cy] = [0, 1].map((i) => p.reduce((s, q) => s + q[i], 0) / 4);
+    const onSide = Math.abs(Math.abs(cx) - 1.3) < 0.01;
+    const onTopOrBottom = Math.abs(Math.abs(cy) - 1.3) < 0.01;
+    return vertical ? onSide && !onTopOrBottom : onTopOrBottom && !onSide;
+  });
+  const lengths = (quads, axis) => quads.map((p) => Math.max(...p.map((q) => q[axis])) - Math.min(...p.map((q) => q[axis])));
+  const c = symbolGlyph('c');
+  assert.ok(lengths(marks(c, true), 1).every((l) => l > 0.4), 'c: dashes up the sides');
+  assert.ok(lengths(marks(c, false), 0).every((l) => l < 0.2), 'c: dots along the top and bottom');
+  assert.match(PLANE_RULE, /edge-on/);
   assert.match(PLANE_RULE, /solid for a mirror/);
-  assert.match(PLANE_RULE, /dashed for a, b, c/);
-  assert.match(PLANE_RULE, /dash-dot for n, e, g/);
-  assert.match(PLANE_RULE, /dash-dot-dot for d/);
-  // dash-dot: one dot per period; dash-dot-dot: two.
-  assert.equal(dashPattern('n', 1)[2] < dashPattern('n', 1)[0], true);
-  assert.equal(dashPattern('d', 1)[2] === dashPattern('d', 1)[4] && dashPattern('d', 1)[2] < 1, true);
+  assert.match(PLANE_RULE, /dashed where the glide runs along the edge/);
+  assert.match(PLANE_RULE, /dotted where it runs along the line of sight/);
+  assert.match(PLANE_RULE, /dash-dot where it does both \(n, and d with arrows along the line\)/);
+  assert.match(PLANE_RULE, /dash-dot-dot for the two glides of e/);
+});
+
+// --- points: Table 1.4.5 -----------------------------------------------------
+
+const polyArea = (p) => area(p);
+/** Every corner turns left: convex and anticlockwise. */
+const convex = (poly) => poly.every(([ax, ay], k) => {
+  const [bx, by] = poly[(k + 1) % poly.length];
+  const [cx, cy] = poly[(k + 2) % poly.length];
+  return (bx - ax) * (cy - by) - (by - ay) * (cx - bx) >= -1e-9;
+});
+
+test('-1 is a small open circle', () => {
+  const p = pointSymbol(1);
+  assert.deepEqual(p.shapes, []);
+  assert.deepEqual(p.polygons, []);
+  assert.equal(p.ball, 0, 'no ball');
+  assert.ok(p.ring && p.ring.inner > 0.5 * p.ring.r && p.ring.r < 0.5, 'a thin ring, smaller than the axis symbols');
+  const glyph = symbolGlyph('-1');
+  assert.equal(glyph.polygons.length, 0);
+  assert.deepEqual(glyph.circles, [{ x: 0, y: 0, r: SYMBOL_SIZES.centre, inner: SYMBOL_SIZES.centreInner }]);
+  // Drawn open in the key: an even-odd path of two circles, no filled disc.
+  const svg = symbolGlyphSvg('-1');
+  assert.match(svg, /<path class="sym-glyph-inversion" fill-rule="evenodd" d="M[^"MZ]*ZM[^"MZ]*Z"\/>/);
+  assert.doesNotMatch(svg, /<circle/);
+});
+
+test('-3 is a filled triangle with an open circle in it', () => {
+  const p = pointSymbol(3);
+  assert.equal(p.shapes.length, 1);
+  const [outline, hole] = p.shapes[0];
+  assert.equal(outline.length, 3, 'a triangle');
+  assert.ok(hole.length >= 24 && hole.every(([x, y]) => Math.abs(Math.hypot(x, y) - SYMBOL_SIZES.rotoHole) < 1e-9),
+    'a round hole');
+  // The open circle covers the hole's edge, so no seam shows, and leaves it open inside.
+  assert.ok(p.ring.inner < SYMBOL_SIZES.rotoHole && SYMBOL_SIZES.rotoHole < p.ring.r);
+  const inradius = SYMBOL_SIZES.rotoinversion * Math.cos(Math.PI / 3);
+  assert.ok(p.ring.r < inradius - 0.1, 'the circle leaves the triangle a solid band');
+  assert.equal(p.ball, 0);
+  // Cut up for the scene: convex, anticlockwise, the triangle less the hole.
+  const pieces = shapePolygons(p.shapes[0]);
+  for (const piece of pieces) assert.ok(polyArea(piece) > 0 && convex(piece), 'convex, anticlockwise');
+  const total = pieces.reduce((s, piece) => s + polyArea(piece), 0);
+  assert.ok(Math.abs(total - (polyArea(outline) - polyArea(hole))) < 1e-9, 'the triangle less the hole');
+  assert.ok(pieces.every((piece) => piece.every(([x, y]) => Math.hypot(x, y) >= SYMBOL_SIZES.rotoHole - 1e-9)),
+    'nothing in the hole');
+  // In the key: the triangle and hole as one even-odd path, then the circle.
+  const glyph = symbolGlyph('-3');
+  assert.equal(glyph.shapes.length, 1);
+  assert.deepEqual(glyph.circles, [{ x: 0, y: 0, r: p.ring.r, inner: p.ring.inner }]);
+  assert.equal((symbolGlyphSvg('-3').match(/fill-rule="evenodd"/g) || []).length, 2);
+});
+
+test('-4 and -6: an open n-gon holding the lens or triangle of their axis, corner to corner', () => {
+  const radius = SYMBOL_SIZES.rotoinversion;
+  for (const order of [4, 6]) {
+    const p = pointSymbol(order);
+    assert.equal(p.ring, null, `-${order}: no centre of symmetry`);
+    assert.ok(p.ball > 0, `-${order}: a small ball marks the point in 3D`);
+    const [outline, inner] = p.shapes[0];
+    assert.deepEqual(outline, symbolOutline(order, radius));
+    assert.ok(inner.every(([x, y], k) => Math.abs(x - outline[k][0] * SYMBOL_SIZES.rotoinversionInner) < 1e-12
+      && Math.abs(y - outline[k][1] * SYMBOL_SIZES.rotoinversionInner) < 1e-12), 'open: the same n-gon scaled in');
+    const corners = new Set(outline.map(([x, y]) => `${x.toFixed(6)},${y.toFixed(6)}`));
+    const [mark] = p.polygons;
+    const far = mark.filter(([x, y]) => Math.abs(Math.hypot(x, y) - radius) < 1e-9).map(([x, y]) => `${x.toFixed(6)},${y.toFixed(6)}`);
+    if (order === 4) {
+      // The lens: its two points on opposite corners of the square.
+      assert.equal(far.length, 2, '-4: the lens reaches two corners');
+      assert.ok(far.every((key) => corners.has(key)), '-4: on the corners');
+    } else {
+      // The triangle: on alternate corners of the hexagon.
+      assert.equal(mark.length, 3);
+      assert.ok(far.length === 3 && far.every((key) => corners.has(key)), '-6: on alternate corners');
+    }
+    for (const piece of shapePolygons(p.shapes[0])) assert.ok(polyArea(piece) > 0 && convex(piece));
+  }
 });

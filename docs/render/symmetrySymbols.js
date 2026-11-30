@@ -12,6 +12,14 @@
 // end it points to; a plane's glyph is a square of the plane seen face on,
 // with the outline and glide letter the 3D plane carries.
 //
+// The shapes are the International Tables' (Vol. A, chapter 1.4 / 2.1.2,
+// "Graphical symbols for symmetry elements"), as U. Müller's cryst font draws
+// them: -1 a small open circle, -3 a filled triangle with an open circle in
+// it, -4 an open square holding a filled lens from corner to corner, -6 an
+// open hexagon holding a filled triangle on alternate corners; and a plane's
+// outline styled edge by edge as the Tables draw the plane seen edge-on
+// (Table 1.4.1, planes normal to the plane of projection: planeEdgeStyles).
+//
 // Pure: no three.js and no DOM, so node can import it
 // (tools/unittest/symmetryelements.test.mjs, symmetryglyphs.test.mjs).
 
@@ -116,17 +124,6 @@ export function screwBarbs(order, screw, radius, turn) {
   return out;
 }
 
-/** An open ring: the band between an outline and the same outline scaled in, as quads. */
-export function ring(points, inner) {
-  const quads = [];
-  for (let k = 0; k < points.length; k += 1) {
-    const a = points[k];
-    const b = points[(k + 1) % points.length];
-    quads.push([a, b, [b[0] * inner, b[1] * inner], [a[0] * inner, a[1] * inner]]);
-  }
-  return quads;
-}
-
 /** An axis symbol as convex polygons: its outline and, for a screw, the barbs. */
 export function axisSymbolPolygons(order, screw, radius) {
   const glyph = [symbolOutline(order, radius)];
@@ -135,25 +132,75 @@ export function axisSymbolPolygons(order, screw, radius) {
 }
 
 /**
- * A rotoinversion's symbol: the open n-gon with the -n's own mark inside -
- * -4 holds the lens of its 2-fold, -6 the triangle of its 3-fold (-3 holds
- * its centre of symmetry, a ball, drawn apart).
+ * Points of a circle of `radius` about the origin, anticlockwise from +x:
+ * 48, so a corner every 7.5° - one on each corner of a triangle, square or
+ * hexagon set on +x, and a hole cut in one is cut along those rays.
  */
-export function rotoinversionPolygons(order, radius) {
-  const glyph = ring(symbolOutline(order, radius), 0.62);
-  if (order === 4) glyph.push(lensPoints(radius * 0.5));
-  if (order === 6) glyph.push(polygonPoints(3, radius * 0.45, 0));
-  return glyph;
+export function circlePoints(radius, steps = 48) {
+  return polygonPoints(steps, radius, 0);
+}
+
+/**
+ * Where a ray from the origin at `angle` leaves a contour that is star-shaped
+ * about the origin (a convex outline around it, a circle's polygon).
+ */
+function rayExit(contour, angle) {
+  const dx = Math.cos(angle);
+  const dy = Math.sin(angle);
+  let best = Infinity;
+  for (let k = 0; k < contour.length; k += 1) {
+    const [ax, ay] = contour[k];
+    const [bx, by] = contour[(k + 1) % contour.length];
+    // t (dx, dy) = a + s (b - a)
+    const ex = bx - ax;
+    const ey = by - ay;
+    const det = ex * dy - ey * dx;
+    if (Math.abs(det) < 1e-12) continue;
+    const t = (ex * ay - ey * ax) / det;
+    const s = (dx * ay - dy * ax) / det;
+    if (t > 1e-12 && s > -1e-9 && s < 1 + 1e-9) best = Math.min(best, t);
+  }
+  return [best * dx, best * dy];
+}
+
+/**
+ * A filled region with a hole - the even-odd fill of [outer, hole], both
+ * star-shaped about the origin - cut into convex quads for what can only draw
+ * convex polygons (the 3D scene, an export painter). The cuts run along rays
+ * through every corner of either contour, so each piece is bounded by one
+ * straight stretch of each: convex, wound anticlockwise.
+ * @param {number[][][]} shape [outer, hole]; an outline alone (convex) is returned as it is
+ * @returns {number[][][]}
+ */
+export function shapePolygons(shape) {
+  const [outer, hole] = shape;
+  if (!hole) return [outer];
+  const turn = 2 * Math.PI;
+  const angles = [...new Set([...outer, ...hole].map(([x, y]) => {
+    const a = Math.atan2(y, x);
+    return Math.round((a < 0 ? a + turn : a) * 1e9) / 1e9;
+  }))].sort((p, q) => p - q);
+  return angles.map((a, k) => {
+    const b = k + 1 < angles.length ? angles[k + 1] : angles[0] + turn;
+    return [rayExit(hole, a), rayExit(outer, a), rayExit(outer, b), rayExit(hole, b)];
+  });
 }
 
 /** Sizes relative to the axis symbol's circumradius, shared by the scene and the key. */
 export const SYMBOL_SIZES = {
   /** a rotoinversion's n-gon */
   rotoinversion: 0.9,
-  /** an inversion centre's ball (-1, and the centre of a -3) */
-  ball: 0.42,
+  /** how far in the open n-gon of a -4 or -6 reaches (its inner outline, scaled) */
+  rotoinversionInner: 0.78,
+  /** -1's open circle: outer and inner radius */
+  centre: 0.42,
+  centreInner: 0.26,
+  /** the open circle in a -3's filled triangle, and the hole cut for it (between the circle's radii) */
+  rotoCentre: 0.32,
+  rotoCentreInner: 0.2,
+  rotoHole: 0.26,
   /** the ball at a -4 or -6 point, which is not a centre of symmetry */
-  smallBall: 0.42 * 0.6,
+  smallBall: 0.25,
   /** a screw's subscript digit, and where its box starts: right of and below the symbol */
   subscript: 0.75,
   subscriptAt: [1.15, -0.9],
@@ -161,27 +208,121 @@ export const SYMBOL_SIZES = {
   letter: 1.5,
 };
 
+/**
+ * @typedef {object} PointSymbol
+ * @property {number[][][][]} shapes  filled regions with a hole ([outer, hole]; shapePolygons cuts them)
+ * @property {number[][][]} polygons  filled convex marks
+ * @property {{r: number, inner: number} | null} ring  an open circle, the
+ *   centre of symmetry: in 3D it faces the viewer, so it reads as a circle
+ *   from every side
+ * @property {number} ball  radius of the ball at a -4 or -6 point (not a
+ *   centre of symmetry), 0 for none; seen down the axis its lens or triangle
+ *   covers it
+ */
+
+/**
+ * The symbol of an inversion point - -1 (`order` 1) or a rotoinversion -n -
+ * for an axis symbol of circumradius `unit`, as the Tables draw it (Vol. A,
+ * Table 1.4.5; the cryst font's characters 10, 30, 24/84 and 36): -1 a small
+ * open circle; -3 a filled triangle with the open circle of its centre of
+ * symmetry; -4 an open square with a filled lens from corner to corner, its
+ * 2-fold; -6 an open hexagon with a filled triangle on alternate corners, its
+ * 3-fold.
+ * @returns {PointSymbol}
+ */
+export function pointSymbol(order, unit = 1) {
+  const S = SYMBOL_SIZES;
+  if (order === 1) return { shapes: [], polygons: [], ring: { r: S.centre * unit, inner: S.centreInner * unit }, ball: 0 };
+  const radius = S.rotoinversion * unit;
+  const outline = symbolOutline(order, radius);
+  if (order === 3) {
+    return {
+      shapes: [[outline, circlePoints(S.rotoHole * unit)]],
+      polygons: [],
+      ring: { r: S.rotoCentre * unit, inner: S.rotoCentreInner * unit },
+      ball: 0,
+    };
+  }
+  const open = [outline, outline.map(([x, y]) => [x * S.rotoinversionInner, y * S.rotoinversionInner])];
+  // The square has its corners on the diagonals (edges along the frame), the
+  // hexagon on e1 and every 60° from it.
+  const mark = order === 4
+    ? lensPoints(radius).map(([x, y]) => [(x - y) * Math.SQRT1_2, (x + y) * Math.SQRT1_2])
+    : polygonPoints(3, radius, 0);
+  return { shapes: [open], polygons: [mark], ring: null, ball: S.smallBall * unit };
+}
+
+/** A point symbol's filled parts as convex polygons: its shapes cut up, then its marks. */
+export function pointSymbolPolygons(order, unit = 1) {
+  const symbol = pointSymbol(order, unit);
+  return [...symbol.shapes.flatMap(shapePolygons), ...symbol.polygons];
+}
+
 /** Where the subscript's box starts (bottom-left), for a symbol of `radius`. */
 export function subscriptOrigin(radius) {
   const h = SYMBOL_SIZES.subscript * radius;
   return [radius * SYMBOL_SIZES.subscriptAt[0], radius * SYMBOL_SIZES.subscriptAt[1] - h * 0.55];
 }
 
+// ---------------------------------------------------------------------------
+// Plane outlines: the line styles of ITA Vol. A, Table 1.4.1
+// ---------------------------------------------------------------------------
+
+// The Tables draw a plane normal to the plane of projection as a line whose
+// style says how it glides, read against that projection: solid for a
+// mirror; dashed for a glide of half the lattice vector along the line;
+// dotted for half the one normal to the projection plane; dash-dot for the
+// diagonal glide n, one glide with both parts; dash-dot with arrows for the
+// diamond glide d, a quarter of each, the arrows pointing along the line the
+// way whose normal part is positive; dash-dot-dot for the double glide e, two
+// glides, one along the line and one normal to the projection plane. So the
+// style belongs to the plane AND the view: a c-glide plane normal to a is
+// dashed seen down b (its line runs along c) and dotted seen down c. In 3D a
+// plane is seen edge-on along each edge of its outline in turn, and each edge
+// gets the style the Tables give the plane seen that way (planeEdgeStyles):
+// looking down a cell axis, the planes through it read as in the space-group
+// diagrams.
+
+/** The styles an outline edge can take. */
+export const LINE_STYLES = /** @type {const} */ (['solid', 'dashed', 'dotted', 'dash-dot', 'dash-dot-dot']);
+
 /**
- * Dash pattern of a glide plane's outline, in units of `dash`: dashed for a,
- * b, c; dash-dot for n, e, g; dash-dot-dot for d.
+ * The repeat of a line style, [dash, gap, dash, gap, ...] in units of `dash`
+ * (a dot is a quarter dash); null for a solid line.
+ * @param {string} style one of LINE_STYLES
  */
-export function dashPattern(letter, dash) {
+export function linePattern(style, dash) {
   const gap = dash * 0.7;
   const dot = dash * 0.25;
-  if ('abc'.includes(letter)) return [dash, gap];
-  if (letter === 'd') return [dash, gap * 0.6, dot, gap * 0.6, dot, gap * 0.6];
-  return [dash, gap * 0.7, dot, gap * 0.7];
+  switch (style) {
+    case 'dashed': return [dash, gap];
+    case 'dotted': return [dot, gap * 0.6];
+    case 'dash-dot': return [dash, gap * 0.7, dot, gap * 0.7];
+    case 'dash-dot-dot': return [dash, gap * 0.6, dot, gap * 0.6, dot, gap * 0.6];
+    default: return null;
+  }
+}
+
+/** The style a glide letter's outline takes on its commonest edges (the key's line in the Tables). */
+const LETTER_STYLE = { m: 'solid', a: 'dashed', b: 'dashed', c: 'dashed', g: 'dashed', n: 'dash-dot', d: 'dash-dot', e: 'dash-dot-dot' };
+
+/** The line style of a glide letter seen with its glide along the line: Table 1.4.1's row for it. */
+export function letterLineStyle(letter) {
+  return LETTER_STYLE[letter] ?? 'solid';
 }
 
 /**
- * Where the dashes of `pattern` ([dash, gap, dash, gap, ...], repeated) fall
- * along a line of `length`, centred on it: [[from, to], ...].
+ * The dash pattern of a glide letter's outline as Table 1.4.1 draws it (its
+ * glide along the line), or of a style named outright; see linePattern.
+ */
+export function dashPattern(letterOrStyle, dash) {
+  return linePattern(LINE_STYLES.includes(letterOrStyle) ? letterOrStyle : letterLineStyle(letterOrStyle), dash);
+}
+
+/**
+ * Where the marks of `pattern` ([dash, gap, dash, gap, ...], repeated) fall
+ * along a line of `length`, centred on it: [[from, to, k], ...], k the mark's
+ * index in the pattern (0 the dash, 2 and 4 the dots of a dash-dot line).
  */
 export function dashIntervals(length, pattern) {
   if (!(length > 1e-9)) return [];
@@ -193,11 +334,133 @@ export function dashIntervals(length, pattern) {
   for (let i = 0; i < count; i += 1) {
     for (let k = 0; k < pattern.length; k += 2) {
       const end = Math.min(length, at + pattern[k]);
-      if (at >= 0 && end > at) out.push([at, end]);
+      if (at >= 0 && end > at) out.push([at, end, k]);
       at += pattern[k] + pattern[k + 1];
     }
   }
   return out;
+}
+
+/**
+ * The marks of one outline edge of `length` in `style`: `strokes` [[from,
+ * to]] to draw as line, and for a d (`arrow` +1 towards the edge's end, -1
+ * towards its start) `arrows` [[from, to]], dashes drawn as arrowheads
+ * pointing that way instead - every third dash, the middle one among them,
+ * as the Tables' "–·–·◄·–" puts one now and then along the line.
+ */
+export function edgeMarks(length, style, dash, arrow = 0) {
+  const pattern = linePattern(style, dash);
+  if (!pattern) return { strokes: length > 1e-9 ? [[0, length]] : [], arrows: [] };
+  const marks = dashIntervals(length, pattern);
+  const dashes = marks.filter((m) => m[2] === 0);
+  const mid = Math.floor(dashes.length / 2);
+  const isArrow = new Set(arrow ? dashes.filter((_, i) => (i - mid) % 3 === 0) : []);
+  return {
+    strokes: marks.filter((m) => !isArrow.has(m)).map(([from, to]) => [from, to]),
+    arrows: [...isArrow].map(([from, to]) => [from, to]),
+  };
+}
+
+const dot = (u, v) => u.reduce((s, x, i) => s + x * v[i], 0);
+
+/**
+ * The smallest integer vector along a fractional direction (an outline
+ * edge's: it runs along a lattice row), or the direction itself if it is no
+ * small one.
+ */
+export function latticeDirection(v) {
+  const m = Math.max(...v.map(Math.abs));
+  if (!(m > 1e-12)) return v.map(() => 0);
+  const unit = v.map((x) => x / m);
+  for (let k = 1; k <= 24; k += 1) {
+    if (unit.every((x) => Math.abs(x * k - Math.round(x * k)) < 1e-4)) return unit.map((x) => Math.round(x * k) + 0);
+  }
+  return unit;
+}
+
+/** `v` or -v, whichever has its first non-zero component positive: the sense the Tables count "up" along. */
+function positiveSense(v) {
+  const first = v.find((x) => Math.abs(x) > 1e-9) ?? 0;
+  return first < 0 ? v.map((x) => -x + 0) : v;
+}
+
+/** x folded into [-1/2, 1/2): a glide is only fixed modulo the lattice. */
+function fold(x) {
+  return x - Math.round(x);
+}
+
+/**
+ * How the Tables draw a plane seen edge-on along `along`, looking down
+ * `across` (Table 1.4.1): the plane's glides - one, or two for the double
+ * glide e - split into their parts along the line and along the view, in
+ * lattice periods (both directions in the plane, as lattice vectors in the
+ * same basis as the glides). Only along the line: dashed; only along the
+ * view: dotted; both, a quarter each: d's dash-dot with arrows, `arrow` +1
+ * pointing along `along` (-1 against it) - the way whose part along the view,
+ * counted up `across` in its positive sense, is positive (a d glide is half a
+ * centring vector, so g and -g are the same glide); both otherwise: dash-dot,
+ * as for n (also a general glide g, the Tables' nearest line for one glide
+ * with two parts); two glides: dash-dot-dot; none: solid.
+ * @param {number[][]} glides
+ * @param {number[]} along
+ * @param {number[]} across
+ * @returns {{style: string, arrow: number}}
+ */
+export function edgeLineStyle(glides, along, across) {
+  const real = glides.filter((g) => g.some((x) => Math.abs(x) > 1e-6));
+  if (!real.length) return { style: 'solid', arrow: 0 };
+  if (real.length > 1) return { style: 'dash-dot-dot', arrow: 0 };
+  const g = real[0];
+  const up = positiveSense(across);
+  // g = alpha along + beta up, solved on the normal equations.
+  const aa = dot(along, along);
+  const ab = dot(along, up);
+  const bb = dot(up, up);
+  const det = aa * bb - ab * ab;
+  if (!(Math.abs(det) > 1e-12)) return { style: letterLineStyle('n'), arrow: 0 };
+  const ga = dot(g, along);
+  const gb = dot(g, up);
+  const alpha = fold((ga * bb - gb * ab) / det);
+  const beta = fold((gb * aa - ga * ab) / det);
+  const zero = (x) => Math.abs(x) < 1e-4;
+  const quarter = (x) => Math.abs(Math.abs(x) - 0.25) < 1e-4;
+  if (zero(alpha) && zero(beta)) return { style: 'solid', arrow: 0 };
+  if (zero(beta)) return { style: 'dashed', arrow: 0 };
+  if (zero(alpha)) return { style: 'dotted', arrow: 0 };
+  if (quarter(alpha) && quarter(beta)) return { style: 'dash-dot', arrow: Math.sign(alpha * beta) };
+  return { style: 'dash-dot', arrow: 0 };
+}
+
+/**
+ * Each edge of a plane's outline styled as the Tables draw the plane seen
+ * edge-on along that edge (edgeLineStyle), looking down the outline's other
+ * edge direction most nearly at right angles to it: for a parallelogram the
+ * neighbouring edges, for a plane through a cell axis that axis, as the
+ * space-group diagrams look down c.
+ * @param {number[][]} polygon the outline's vertices, fractional, in order
+ * @param {number[][]} glides the plane's glide vectors, fractional (none or a zero one for a mirror)
+ * @param {number[][]} [lattice] row-major cell vectors, to judge right angles (fractional axes if left out)
+ * @returns {Array<{style: string, arrow: number}>} per edge k, from vertex k to k+1
+ */
+export function planeEdgeStyles(polygon, glides, lattice = null) {
+  const n = polygon.length;
+  const dirs = polygon.map((p, k) => latticeDirection(polygon[(k + 1) % n].map((x, i) => x - p[i])));
+  const cart = (v) => (lattice ? [0, 1, 2].map((j) => v.reduce((s, x, i) => s + x * lattice[i][j], 0)) : v);
+  const unit = (v) => {
+    const c = cart(v);
+    const len = Math.hypot(...c);
+    return len > 1e-12 ? c.map((x) => x / len) : c;
+  };
+  const units = dirs.map(unit);
+  return dirs.map((along, k) => {
+    let across = null;
+    let best = 1 - 1e-6;
+    units.forEach((u, j) => {
+      const cos = Math.abs(dot(u, units[k]));
+      if (cos < best) { best = cos; across = dirs[j]; }
+    });
+    return across ? edgeLineStyle(glides, along, across) : { style: 'dash-dot', arrow: 0 };
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -367,8 +630,34 @@ function fraction(num, den) {
  *   name: string, meaning: string, short: string, line: string}} SymbolMeaning
  */
 
-/** @returns {SymbolMeaning | null} */
-export function symbolMeaning(symbol) {
+/**
+ * In hexagonal axes the Tables read a and b in the C-centred orthohexagonal
+ * cell (ui/BackendPanel/symmetryElements.js, hexagonalGlide): a glides along
+ * an a axis lying in the plane, b along the plane, at right angles to the a
+ * axis the plane is normal to - half the shortest lattice step there, (½, 1,
+ * 0) for a plane normal to a. Never ½b of the hexagonal cell.
+ */
+const HEXAGONAL_GLIDE = {
+  a: {
+    meaning: 'glide plane containing an a axis: mirror, then move half that axis (½a, ½b or ½(a+b))',
+    short: 'glide plane, ½ an a axis shift',
+  },
+  b: {
+    meaning: 'glide plane normal to an a axis: mirror, then move half the shortest lattice step at right angles '
+      + 'to that axis (½(a+2b) for a plane normal to a)',
+    short: 'glide plane, ½(a+2b)-type shift',
+  },
+};
+
+/**
+ * What a symbol means. `hexagonal`: the group is hexagonal or trigonal (No.
+ * 143-194), where a and b are read in the orthohexagonal cell and glide by
+ * half an a axis, or by half the lattice step at right angles to one.
+ * @param {string} symbol
+ * @param {{hexagonal?: boolean}} [context]
+ * @returns {SymbolMeaning | null}
+ */
+export function symbolMeaning(symbol, { hexagonal = false } = {}) {
   const parsed = parseSymbol(symbol);
   if (!parsed) return null;
   const label = symbolLabel(symbol);
@@ -381,6 +670,9 @@ export function symbolMeaning(symbol) {
       name = 'mirror plane';
       meaning = 'mirror plane: reflect through the plane';
       short = 'mirror plane';
+    } else if (hexagonal && letter in HEXAGONAL_GLIDE) {
+      name = 'glide plane';
+      ({ meaning, short } = HEXAGONAL_GLIDE[letter]);
     } else if ('abc'.includes(letter)) {
       name = 'glide plane';
       meaning = `glide plane: mirror, then move ½${letter}`;
@@ -429,7 +721,7 @@ export function symbolMeaning(symbol) {
   } else {
     name = `${FOLD[order]} rotoinversion`;
     const extra = {
-      3: ' (the point is an inversion centre too)',
+      3: ' (the point is an inversion centre too: the open circle)',
       4: ' (its axis is a twofold axis too: the lens inside)',
       6: ' (a mirror plane normal to a threefold axis: the triangle inside)',
     }[order];
@@ -446,8 +738,10 @@ export const SCREW_RULE = 'A screw axis nₘ turns by 360°/n and moves m/n of t
   + 'no hand and sweep clockwise); the small digit beside it is m.';
 
 /** Said once under a key that lists a plane. */
-export const PLANE_RULE = 'Plane outlines: solid for a mirror, dashed for a, b, c, dash-dot for n, e, g and '
-  + 'dash-dot-dot for d; a glide plane carries its letter by its lowest edge.';
+export const PLANE_RULE = 'Each edge of a plane\'s outline is drawn as the International Tables draw the plane '
+  + 'seen edge-on along that edge: solid for a mirror, dashed where the glide runs along the edge, dotted where '
+  + 'it runs along the line of sight, dash-dot where it does both (n, and d with arrows along the line), '
+  + 'dash-dot-dot for the two glides of e. A glide plane carries its letter by its lowest edge.';
 
 // ---------------------------------------------------------------------------
 // The key's glyphs
@@ -462,6 +756,25 @@ const TILE_LINE = 0.17;
 const TILE_DASH = 0.5;
 const TILE_LETTER = 1.15;
 const TILE_FACE_ALPHA = 0.28;
+/** Half the base of a d's arrowhead on the tile. */
+const TILE_ARROW = 0.24;
+
+/** The glides a letter's tile is drawn for, in the tile's frame (x right, y up). */
+const TILE_GLIDES = {
+  a: [[0, 0.5]], b: [[0, 0.5]], c: [[0, 0.5]], g: [[0, 0.5]],
+  n: [[0.5, 0.5]], d: [[0.25, 0.25]], e: [[0.5, 0], [0, 0.5]],
+};
+
+/**
+ * An arrowhead from `base` (the middle of its base) to `tip`, of half base
+ * `halfWidth`, wound anticlockwise: a d's mark on its outline.
+ */
+export function arrowHead(base, tip, halfWidth) {
+  const len = Math.hypot(tip[0] - base[0], tip[1] - base[1]);
+  const nx = (-(tip[1] - base[1]) / len) * halfWidth;
+  const ny = ((tip[0] - base[0]) / len) * halfWidth;
+  return [[base[0] - nx, base[1] - ny], tip, [base[0] + nx, base[1] + ny]];
+}
 
 /** A stroke from a to b of width w, square-capped, as a quad. */
 function strokeQuad(a, b, w, cap = true) {
@@ -480,9 +793,13 @@ function strokeQuad(a, b, w, cap = true) {
  * @typedef {object} SymbolGlyph
  * @property {string} tint
  * @property {number[][][]} polygons  solid convex polygons
+ * @property {number[][][][]} shapes  solid regions with a hole, [outer, hole]
+ *   contours filled even-odd (shapePolygons cuts one into convex polygons)
  * @property {number[][][]} faces     translucent fills (a plane's face)
  * @property {number} faceAlpha
- * @property {Array<{x: number, y: number, r: number}>} circles  balls, seen as discs
+ * @property {Array<{x: number, y: number, r: number, inner?: number}>} circles
+ *   discs (balls seen from anywhere), or with `inner` an open circle: the
+ *   ring between the radii
  */
 
 /**
@@ -495,24 +812,35 @@ export function symbolGlyph(symbol) {
   const parsed = parseSymbol(symbol);
   if (!parsed) return null;
   /** @type {SymbolGlyph} */
-  const glyph = { tint: symbolTint(symbol), polygons: [], faces: [], faceAlpha: TILE_FACE_ALPHA, circles: [] };
+  const glyph = {
+    tint: symbolTint(symbol), polygons: [], shapes: [], faces: [], faceAlpha: TILE_FACE_ALPHA, circles: [],
+  };
   const { family, order, screw, letter } = parsed;
   if (family === 'planes') {
     const h = TILE_HALF;
     const corners = [[-h, -h], [h, -h], [h, h], [-h, h]];
     glyph.faces.push(corners);
+    // Each edge as the scene draws it (planeEdgeStyles), for the letter's
+    // usual glide with "up" the way its letter stands: a, b, c and g along
+    // the vertical edges (dashed there, dotted across), n and d along the
+    // diagonal (dash-dot all round, d's arrows pointing right and up), e's two
+    // glides one each way (dash-dot-dot).
+    const styles = planeEdgeStyles(corners, TILE_GLIDES[letter] ?? []);
     for (let k = 0; k < 4; k += 1) {
       const a = corners[k];
       const b = corners[(k + 1) % 4];
-      if (letter === 'm') {
+      if (styles[k].style === 'solid') {
         glyph.polygons.push(strokeQuad(a, b, TILE_LINE));
         continue;
       }
       const length = Math.hypot(b[0] - a[0], b[1] - a[1]);
       const u = [(b[0] - a[0]) / length, (b[1] - a[1]) / length];
-      for (const [from, to] of dashIntervals(length, dashPattern(letter, TILE_DASH))) {
-        glyph.polygons.push(strokeQuad([a[0] + u[0] * from, a[1] + u[1] * from],
-          [a[0] + u[0] * to, a[1] + u[1] * to], TILE_LINE, false));
+      const at = (t) => [a[0] + u[0] * t, a[1] + u[1] * t];
+      const { strokes, arrows } = edgeMarks(length, styles[k].style, TILE_DASH, styles[k].arrow);
+      for (const [from, to] of strokes) glyph.polygons.push(strokeQuad(at(from), at(to), TILE_LINE, false));
+      for (const [from, to] of arrows) {
+        glyph.polygons.push(arrowHead(styles[k].arrow > 0 ? at(from) : at(to), styles[k].arrow > 0 ? at(to) : at(from),
+          TILE_ARROW));
       }
     }
     if (letter !== 'm') {
@@ -529,13 +857,20 @@ export function symbolGlyph(symbol) {
         glyph.polygons.push(quad.map(([x, y]) => [x + x0, y + y0]));
       }
     }
-  } else if (order === 1) {
-    glyph.circles.push({ x: 0, y: 0, r: SYMBOL_SIZES.ball });
   } else {
-    glyph.polygons.push(...rotoinversionPolygons(order, SYMBOL_SIZES.rotoinversion));
-    glyph.circles.push({ x: 0, y: 0, r: order === 3 ? SYMBOL_SIZES.ball : SYMBOL_SIZES.smallBall });
+    const point = pointSymbol(order, 1);
+    glyph.shapes.push(...point.shapes);
+    glyph.polygons.push(...point.polygons);
+    if (point.ring) glyph.circles.push({ x: 0, y: 0, r: point.ring.r, inner: point.ring.inner });
+    if (point.ball) glyph.circles.push({ x: 0, y: 0, r: point.ball });
   }
   return glyph;
+}
+
+/** Circle of radius r about (x, y) as SVG path data (two arcs, y flipped). */
+function circlePath(x, y, r) {
+  return `M${n3(x + r)},${n3(-y)}A${n3(r)},${n3(r)} 0 1 0 ${n3(x - r)},${n3(-y)}`
+    + `A${n3(r)},${n3(r)} 0 1 0 ${n3(x + r)},${n3(-y)}Z`;
 }
 
 const n3 = (v) => String(Math.round(v * 1000) / 1000);
@@ -552,10 +887,16 @@ export function symbolGlyphSvg(symbol, { className = 'sym-glyph', size = 22 } = 
   if (!glyph) return '';
   const pts = (poly) => poly.map(([x, y]) => `${n3(x)},${n3(-y)}`).join(' ');
   const paint = `sym-glyph-${glyph.tint}`;
+  // A hole is an even-odd path: the class paints the fill, so fill="none"
+  // could not open it.
+  const contour = (poly) => `M${poly.map(([x, y]) => `${n3(x)},${n3(-y)}`).join('L')}Z`;
   const parts = [
     ...glyph.faces.map((poly) => `<polygon class="${paint}" fill-opacity="${glyph.faceAlpha}" points="${pts(poly)}"/>`),
+    ...glyph.shapes.map((shape) => `<path class="${paint}" fill-rule="evenodd" d="${shape.map(contour).join('')}"/>`),
     ...glyph.polygons.map((poly) => `<polygon class="${paint}" points="${pts(poly)}"/>`),
-    ...glyph.circles.map((c) => `<circle class="${paint}" cx="${n3(c.x)}" cy="${n3(-c.y)}" r="${n3(c.r)}"/>`),
+    ...glyph.circles.map((c) => (c.inner
+      ? `<path class="${paint}" fill-rule="evenodd" d="${circlePath(c.x, c.y, c.r)}${circlePath(c.x, c.y, c.inner)}"/>`
+      : `<circle class="${paint}" cx="${n3(c.x)}" cy="${n3(-c.y)}" r="${n3(c.r)}"/>`)),
   ];
   const h = GLYPH_HALF;
   return `<svg class="${className}" viewBox="${-h} ${-h} ${2 * h} ${2 * h}" width="${size}" height="${size}"`

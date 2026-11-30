@@ -28,11 +28,17 @@
 // Each symbol sits just OUTSIDE its face, on the axis extended: at a cubic
 // corner a dozen axes meet, and each then stands off along its own axis
 // instead of on one point. A glide plane has its letter on the plane, by the
-// edge, and an outline dashed for a, b, c, dash-dot for n, e and g and
-// dash-dot-dot for d (solid for a mirror). Rotoinversions get an open polygon
-// at their inversion point, -1 a ball. The flat glyphs, the stroke font and
-// the dash patterns live in symmetrySymbols.js, which the card's key and the
-// legend draw from too.
+// edge, and each edge of its outline styled as the International Tables draw
+// the plane seen edge-on along that edge (Vol. A, Table 1.4.1): solid for a
+// mirror, dashed where the glide runs along the edge, dotted where it runs
+// across, dash-dot for n, dash-dot with arrowheads for d, dash-dot-dot for e
+// - so looking down a cell axis shows the planes through it as the
+// space-group diagrams do. The points are the Tables' too: -1 a small open
+// circle, drawn facing the camera so it reads as a circle from every side;
+// -3 a filled triangle with that open circle in it; -4 and -6 an open square
+// and hexagon holding the lens and triangle of their 2- and 3-fold. The flat
+// glyphs, the stroke font and the line styles live in symmetrySymbols.js,
+// which the card's key and the legend draw from too.
 //
 // What is drawn is the card's view (see `view` below): the elements the
 // space-group symbol names (one per part, the panel picks them:
@@ -40,10 +46,10 @@
 // only the ticked entries, or everything - always within the families and
 // chips switched on.
 //
-// Geometry: every element is turned into flat polygons, tubes and balls once
-// (cached per element and cell) and the drawn ones are merged into one mesh
-// per (part, tint) - a handful of draw calls for a cubic group with
-// everything on. A family toggle or a symbol chip only re-merges; a highlight
+// Geometry: every element is turned into flat polygons, tubes, balls and
+// camera-facing rings once (cached per element and cell) and the drawn ones
+// are merged into one mesh per (part, tint) - a handful of draw calls for a
+// cubic group with everything on. A family toggle or a symbol chip only re-merges; a highlight
 // swaps the base meshes' materials and merges the picked elements into a
 // small overlay on top. The vector SVG export reads the same primitives
 // (symmetryElementsVectorParts). The raytrace/pathtrace pipelines enumerate
@@ -59,7 +65,7 @@ import { fracToCartPoint } from '../math/index.js';
 import { latticesMatch } from './AsymmetricUnitModule.js';
 import { symmetryInputs, symmetryInputsChanged, SYMMETRY_STALE_EVENT } from './symmetryInputs.js';
 import {
-  CHAR_WIDTH, SYMBOL_SIZES, dashIntervals, dashPattern, rotoinversionPolygons, screwBarbs, screwTurn,
+  CHAR_WIDTH, SYMBOL_SIZES, edgeMarks, planeEdgeStyles, pointSymbol, screwBarbs, screwTurn, shapePolygons,
   sortSymbols, subscriptOrigin, symbolOutline, textAdvance, textQuads,
 } from './symmetrySymbols.js';
 
@@ -94,7 +100,10 @@ const DIM_OPACITY = 0.12;
 const ROUND_SEGMENTS = 10;
 
 /** Draw order of the parts in a merged layer; the highlight overlay goes on top. */
-const PART_ORDER = { face: 0, solid: 1, text: 2, ball: 3 };
+const PART_ORDER = { face: 0, solid: 1, text: 2, ball: 3, ring: 4 };
+
+/** Segments of a centre's open circle. */
+const RING_SEGMENTS = 32;
 
 // What to draw, or null. `structure` is the structure the elements were
 // computed FOR and `cell` its lattice at that moment, exactly as for the
@@ -207,14 +216,18 @@ function stateOpacity(part, state) {
  *          one-sided - a letter or a screw's barbs are laid twice, back to
  *          back, so they read the right way round from either side; a
  *          subscript once per end, facing out
- *   ball   inversion points: lit, so they read as points in space
+ *   ball   the point of a -4 or -6: lit, so it reads as a point in space
+ *   ring   a centre of symmetry's open circle: unlit, and turned to face
+ *          the camera in the vertex shader (ringMaterial)
  */
 function materialFor(part, tint, state) {
   const key = `${part}:${tint}:${state}`;
   let material = materials.get(key);
   const opacity = stateOpacity(part, state);
   if (!material) {
-    if (part === 'solid' || part === 'text') {
+    if (part === 'ring') {
+      material = ringMaterial(tintColor(tint));
+    } else if (part === 'solid' || part === 'text') {
       material = new THREE.MeshBasicMaterial({
         color: tintColor(tint),
         side: part === 'text' ? THREE.FrontSide : THREE.DoubleSide,
@@ -244,6 +257,28 @@ function materialFor(part, tint, state) {
   return material;
 }
 
+/**
+ * The open circle of a centre of symmetry, the Tables' -1, must read as a
+ * circle from every side, as a ball does. Its vertices carry the circle's
+ * centre (symCentre) and their offset in the circle's own plane (symOffset);
+ * the vertex shader lays that plane square to the view, about the centre's
+ * own depth, so one merged mesh holds every centre and the camera turns none
+ * of them. Its positions are the same circle lying flat, for bounds.
+ */
+function ringMaterial(color) {
+  const material = new THREE.MeshBasicMaterial({ color, side: THREE.DoubleSide });
+  material.onBeforeCompile = (shader) => {
+    shader.vertexShader = `attribute vec3 symCentre;\nattribute vec2 symOffset;\n${shader.vertexShader}`
+      .replace('#include <project_vertex>', `
+        vec4 mvPosition = modelViewMatrix * vec4( symCentre, 1.0 );
+        mvPosition.xy += symOffset * length( modelViewMatrix[ 0 ].xyz );
+        gl_Position = projectionMatrix * mvPosition;
+      `);
+  };
+  material.customProgramCacheKey = () => 'cv-symel-ring';
+  return material;
+}
+
 function disposeMaterials() {
   for (const material of materials.values()) material.dispose();
   materials.clear();
@@ -268,7 +303,10 @@ class Layer {
     this.tubes = [];
     /** @type {Array<{centre: any, radius: number}>} */
     this.balls = [];
-    /** @type {{positions: Float32Array, normals: Float32Array | null} | null} */
+    /** @type {Array<{centre: any, radius: number, inner: number}>} open circles facing the camera */
+    this.rings = [];
+    /** @type {{positions: Float32Array, normals: Float32Array | null,
+     *   extra: Record<string, {array: Float32Array, size: number}> | null} | null} */
     this.arrays = null;
   }
 
@@ -280,22 +318,27 @@ class Layer {
     if (from.distanceTo(to) > 1e-9) this.tubes.push({ from, to, radius, segments });
   }
 
-  /**
-   * A dashed tube following `pattern` ([dash, gap, dash, gap, ...], repeated),
-   * centred on the segment.
-   */
-  dashedTube(from, to, radius, pattern) {
-    const axis = new THREE.Vector3().subVectors(to, from);
-    const length = axis.length();
-    if (!(length > 1e-9)) return;
-    axis.divideScalar(length);
-    for (const [at, end] of dashIntervals(length, pattern)) {
-      this.tube(from.clone().addScaledVector(axis, at), from.clone().addScaledVector(axis, end), radius, 6);
-    }
-  }
-
   ball(centre, radius) {
     this.balls.push({ centre, radius });
+  }
+
+  /** An open circle about `centre`, from `inner` to `radius`, turned to the camera (part 'ring'). */
+  ring(centre, radius, inner) {
+    this.rings.push({ centre, radius, inner });
+  }
+
+  /**
+   * A d's arrowhead on its outline, from `base` to `tip`: two flat triangles
+   * crossed along the line - one in the plane, one square to it through the
+   * line - so it reads as an arrowhead face on and edge-on alike.
+   */
+  arrowHead(base, tip, normal, halfWidth) {
+    const along = new THREE.Vector3().subVectors(tip, base).normalize();
+    const side = new THREE.Vector3().crossVectors(normal, along).normalize();
+    for (const across of [side, normal]) {
+      this.polygon([base.clone().addScaledVector(across, -halfWidth), tip.clone(),
+        base.clone().addScaledVector(across, halfWidth)]);
+    }
   }
 
   /** 2D convex polygons laid in the plane (centre; e1, e2). */
@@ -362,9 +405,31 @@ class Layer {
         }
       }
     }
+    /** @type {number[]} */
+    const centres = [];
+    /** @type {number[]} */
+    const offsets = [];
+    for (const { centre, radius, inner } of this.rings) {
+      const at = (k, r) => {
+        const angle = (2 * Math.PI * k) / RING_SEGMENTS;
+        const x = r * Math.cos(angle);
+        const y = r * Math.sin(angle);
+        positions.push(centre.x + x, centre.y + y, centre.z);
+        centres.push(centre.x, centre.y, centre.z);
+        offsets.push(x, y);
+      };
+      for (let k = 0; k < RING_SEGMENTS; k += 1) {
+        at(k, inner); at(k, radius); at(k + 1, radius);
+        at(k, inner); at(k + 1, radius); at(k + 1, inner);
+      }
+    }
     this.arrays = {
       positions: new Float32Array(positions),
       normals: lit ? new Float32Array(normals) : null,
+      extra: this.rings.length ? {
+        symCentre: { array: new Float32Array(centres), size: 3 },
+        symOffset: { array: new Float32Array(offsets), size: 2 },
+      } : null,
     };
     return this.arrays;
   }
@@ -492,14 +557,32 @@ function buildPlane(shape, element, lattice, size) {
   shape.layer('face', tint).polygon(corners);
 
   // The outline is what carries the plane at low opacity, and its style is
-  // what tells a glide from a mirror at a glance: solid for m, dashed for a
-  // glide - the tables' own convention.
+  // what tells the glides apart at a glance - each edge as the Tables draw
+  // the plane seen edge-on along it (planeEdgeStyles): solid for m; dashed,
+  // dotted, dash-dot (with arrowheads for d) or dash-dot-dot for a glide.
   const edges = shape.layer('solid', tint);
+  const glides = element.kind === 'mirror' ? [] : (element.glides ?? (element.glide ? [element.glide] : []));
+  const styles = planeEdgeStyles(element.polygon, glides, lattice);
+  const normal = polygonNormal(corners);
   for (let k = 0; k < corners.length; k += 1) {
     const a = corners[k];
     const b = corners[(k + 1) % corners.length];
-    if (element.kind === 'mirror') edges.tube(a, b, size.outlineRadius, 6);
-    else edges.dashedTube(a, b, size.outlineRadius, dashPattern(element.symbol, size.dash));
+    const { style, arrow } = styles[k];
+    if (style === 'solid') {
+      edges.tube(a, b, size.outlineRadius, 6);
+      continue;
+    }
+    const axis = new THREE.Vector3().subVectors(b, a);
+    const length = axis.length();
+    if (!(length > 1e-9)) continue;
+    axis.divideScalar(length);
+    const at = (t) => a.clone().addScaledVector(axis, t);
+    const { strokes, arrows } = edgeMarks(length, style, size.dash, arrow);
+    for (const [from, to] of strokes) edges.tube(at(from), at(to), size.outlineRadius, 6);
+    const halfWidth = Math.max(size.outlineRadius * 2.5, size.dash * 0.3);
+    for (const [from, to] of arrows) {
+      edges.arrowHead(at(arrow > 0 ? from : to), at(arrow > 0 ? to : from), normal, halfWidth);
+    }
   }
   if (element.kind === 'glide') layGlideLetter(shape.layer('text', tint), element, corners, lattice, size);
 }
@@ -591,13 +674,13 @@ function buildAxis(shape, element, lattice, size) {
 
 function buildPoint(shape, element, lattice, size) {
   const centre = cart(element.point, lattice);
-  const balls = shape.layer('ball', 'inversion');
 
   if (element.kind === 'rotoinversion' && !element.centreOnly) {
-    // The open n-gon at the inversion point, on a short stub of its axis
-    // clipped to the cell, with the -n's own mark inside: -4 holds the lens
-    // of its 2-fold, -6 the triangle of its 3-fold, -3 its centre of
-    // symmetry (the -1 there is folded into the -3, see symmetryElements.js).
+    // The Tables' symbol at the inversion point, on a short stub of its axis
+    // clipped to the cell (pointSymbol): -3 a filled triangle with the open
+    // circle of its centre of symmetry (the -1 there is folded into the -3,
+    // see symmetryElements.js), -4 an open square with the lens of its
+    // 2-fold, -6 an open hexagon with the triangle of its 3-fold.
     const axis = cartDirection(element.direction, lattice);
     const solid = shape.layer('solid', 'inversion');
     if (element.segment) {
@@ -611,15 +694,19 @@ function buildPoint(shape, element, lattice, size) {
       }
     }
     const [e1, e2] = symbolFrame(axis, lattice);
-    const glyph = rotoinversionPolygons(element.order, size.symbol * SYMBOL_SIZES.rotoinversion);
-    solid.glyph(glyph, centre, e1, e2);
-    // A -3's point is a centre of symmetry and gets the full -1 ball; the
-    // point of a -4 or -6 is not, and gets a smaller one.
-    balls.ball(centre, size.symbol * (element.centre ? SYMBOL_SIZES.ball : SYMBOL_SIZES.smallBall));
+    const symbol = pointSymbol(element.order, size.symbol);
+    solid.glyph([...symbol.shapes.flatMap(shapePolygons), ...symbol.polygons], centre, e1, e2);
+    // A -3's point is a centre of symmetry and gets its open circle, turned
+    // to the camera; the point of a -4 or -6 is not, and gets a small ball,
+    // there to be seen when the symbol is seen edge-on.
+    if (symbol.ring) shape.layer('ring', 'inversion').ring(centre, symbol.ring.r, symbol.ring.inner);
+    if (symbol.ball) shape.layer('ball', 'inversion').ball(centre, symbol.ball);
   } else {
     // A -1, or the centre of a -3 whose axis leaves the cell right there
-    // (drawn with the neighbouring cell's picture, not this one's).
-    balls.ball(centre, size.symbol * SYMBOL_SIZES.ball);
+    // (drawn with the neighbouring cell's picture, not this one's): the
+    // Tables' small open circle.
+    const { ring } = /** @type {{ring: {r: number, inner: number}}} */ (pointSymbol(1, size.symbol));
+    shape.layer('ring', 'inversion').ring(centre, ring.r, ring.inner);
   }
 }
 
@@ -717,6 +804,16 @@ function mergedMeshes(elements, state) {
     const geometry = new THREE.BufferGeometry();
     geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
     if (normals) geometry.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
+    // A ring layer's centres and offsets (ringMaterial), merged the same way.
+    for (const [name, { size }] of Object.entries(chunks[0].extra ?? {})) {
+      const merged = new Float32Array((length / 3) * size);
+      let at = 0;
+      for (const chunk of chunks) {
+        merged.set(chunk.extra[name].array, at);
+        at += chunk.extra[name].array.length;
+      }
+      geometry.setAttribute(name, new THREE.BufferAttribute(merged, size));
+    }
     const mesh = new THREE.Mesh(geometry, materialFor(part, tint, state));
     mesh.userData.symPart = part;
     mesh.userData.symTint = tint;
@@ -1108,11 +1205,13 @@ export function refreshSymmetryElementsAppearance() {
  *   polygons  flat symbols and letters (convex; `oneSided` ones only show
  *             from the side they are wound anticlockwise towards)
  *   segments  axes and plane outlines, as tubes of a radius
- *   balls     inversion centres
- * @returns {{faces: any[], polygons: any[], segments: any[], balls: any[]}}
+ *   balls     the points of -4 and -6
+ *   rings     centres of symmetry (-1, and the centre of a -3): open
+ *             circles from `inner` to `radius`, facing the camera
+ * @returns {{faces: any[], polygons: any[], segments: any[], balls: any[], rings: any[]}}
  */
 export function symmetryElementsVectorParts() {
-  const out = { faces: [], polygons: [], segments: [], balls: [] };
+  const out = { faces: [], polygons: [], segments: [], balls: [], rings: [] };
   const root = groups.symmetryElementsGroup;
   if (!model || !root?.visible || !root.parent) return out;
   root.updateWorldMatrix(true, false);
@@ -1135,6 +1234,7 @@ export function symmetryElementsVectorParts() {
         out.segments.push({ from: at(from), to: at(to), radius, ...paint });
       }
       for (const { centre, radius } of layer.balls) out.balls.push({ centre: at(centre), radius, ...paint });
+      for (const { centre, radius, inner } of layer.rings) out.rings.push({ centre: at(centre), radius, inner, ...paint });
     }
   }
   return out;
