@@ -305,8 +305,16 @@ export function linePattern(style, dash) {
   }
 }
 
-/** The style a glide letter's outline takes on its commonest edges (the key's line in the Tables). */
-const LETTER_STYLE = { m: 'solid', a: 'dashed', b: 'dashed', c: 'dashed', g: 'dashed', n: 'dash-dot', d: 'dash-dot', e: 'dash-dot-dot' };
+/**
+ * The style a glide letter's outline takes on its commonest edges (the key's
+ * line in the Tables). g₁ glides half the lattice step along a face diagonal
+ * of an F lattice, dashed like a; g₂ that and half the step at right angles,
+ * dash-dot like n.
+ */
+const LETTER_STYLE = {
+  m: 'solid', a: 'dashed', b: 'dashed', c: 'dashed', g: 'dashed', g_1: 'dashed', g_2: 'dash-dot',
+  n: 'dash-dot', d: 'dash-dot', e: 'dash-dot-dot',
+};
 
 /** The line style of a glide letter seen with its glide along the line: Table 1.4.1's row for it. */
 export function letterLineStyle(letter) {
@@ -855,15 +863,55 @@ export function strokeChar(char, height, x0, y0, weight = 0.13) {
   return quads;
 }
 
-/** How far a line of `text` reaches at `height`. */
-export function textAdvance(text, height) {
-  return text.length * CHAR_WIDTH * height * 1.1;
+/**
+ * A subscript - the 1 of g_1, written so as the screws are (2_1) - is set at
+ * this fraction of the letter's height, its baseline dropped by SUBSCRIPT_DROP
+ * of it: below the letter's x-height and above its descender. At a glide
+ * letter's height (SYMBOL_SIZES.letter) the digit is as tall as a screw's
+ * subscript (SYMBOL_SIZES.subscript).
+ */
+const SUBSCRIPT_SCALE = 0.5;
+const SUBSCRIPT_DROP = 0.2;
+
+/**
+ * Where each character of `text` goes at `height`: a `_` makes the character
+ * after it a subscript (g_1: g, then a small lowered 1). `advance` is how far
+ * the line reaches, spacing after its last character included.
+ */
+function textLayout(text, height) {
+  /** @type {Array<{char: string, size: number, x: number, y: number}>} */
+  const glyphs = [];
+  let x = 0;
+  let subscript = false;
+  for (const char of String(text)) {
+    if (char === '_') {
+      subscript = true;
+      continue;
+    }
+    const size = subscript ? height * SUBSCRIPT_SCALE : height;
+    glyphs.push({ char, size, x, y: subscript ? -height * SUBSCRIPT_DROP : 0 });
+    x += CHAR_WIDTH * size * 1.1;
+    subscript = false;
+  }
+  return { glyphs, advance: x };
 }
 
-/** `text` as quads, its box's bottom-left at the origin. */
+/** How far a line of `text` reaches at `height`. */
+export function textAdvance(text, height) {
+  return textLayout(text, height).advance;
+}
+
+/** The width of `text`'s characters at `height`, from its first box to the end of its last: what centres it. */
+export function textWidth(text, height) {
+  const { glyphs } = textLayout(text, height);
+  const last = glyphs[glyphs.length - 1];
+  return last ? last.x + CHAR_WIDTH * last.size : 0;
+}
+
+/** `text` as quads, its box's bottom-left at the origin; `_` sets the next character as a subscript (g_1). */
 export function textQuads(text, height) {
   const quads = [];
-  [...text].forEach((char, i) => quads.push(...strokeChar(char, height, i * CHAR_WIDTH * height * 1.1, 0)));
+  for (const { char, size, x, y } of textLayout(text, height).glyphs) quads.push(...strokeChar(char, size, x, y));
   return quads;
 }
 
@@ -879,7 +927,7 @@ const SUBSCRIPT = ['₀', '₁', '₂', '₃', '₄', '₅', '₆'];
  * order down, then the points.
  */
 export const SYMMETRY_SYMBOLS = [
-  'm', 'a', 'b', 'c', 'n', 'd', 'e', 'g',
+  'm', 'a', 'b', 'c', 'n', 'd', 'e', 'g', 'g_1', 'g_2',
   '6', '6_1', '6_2', '6_3', '6_4', '6_5',
   '4', '4_1', '4_2', '4_3',
   '3', '3_1', '3_2',
@@ -902,7 +950,7 @@ export function sortSymbols(symbols) {
 /** @returns {ParsedSymbol | null} */
 function parseSymbol(symbol) {
   const s = String(symbol);
-  if (/^[mabcndeg]$/.test(s)) return { family: 'planes', order: 2, screw: 0, letter: s };
+  if (/^(?:[mabcndeg]|g_[12])$/.test(s)) return { family: 'planes', order: 2, screw: 0, letter: s };
   let m = s.match(/^([2346])(?:_([1-5]))?$/);
   if (m) {
     const order = Number(m[1]);
@@ -914,12 +962,17 @@ function parseSymbol(symbol) {
   return null;
 }
 
-/** Screw subscripts as written: 2_1 -> 2₁, P4_2/mnm -> P4₂/mnm. */
+/** Whether a symbol is a general glide plane: g, or the cubic groups' g₁ and g₂. */
+export function isGeneralGlide(symbol) {
+  return /^g(?:_[12])?$/.test(String(symbol));
+}
+
+/** Subscripts as written: 2_1 -> 2₁, P4_2/mnm -> P4₂/mnm, g_1 -> g₁. */
 export function subscriptScrews(text) {
   return String(text).replace(/_(\d)/g, (_, d) => SUBSCRIPT[Number(d)]);
 }
 
-/** The display form of a symbol: subscripted screws (2_1 -> 2₁). */
+/** The display form of a symbol: subscripted screws and general glides (2_1 -> 2₁, g_2 -> g₂). */
 export function symbolLabel(symbol) {
   return subscriptScrews(symbol);
 }
@@ -979,6 +1032,26 @@ const HEXAGONAL_GLIDE = {
 };
 
 /**
+ * The general glides the International Tables name in the cubic groups'
+ * extended symbols (Vol. A, Table 4.3.2.1: "The glide planes g, g₁ and g₂
+ * have the glide components g(½,½,0), g₁(¼,¼,0) and g₂(¼,¼,½)"), on planes
+ * normal to a <110> direction of an F lattice (ui/BackendPanel/
+ * symmetryElements.js, cubicGeneralGlide). The plain g is (½,½,0) there.
+ */
+const CUBIC_GLIDE = {
+  g_1: {
+    meaning: 'general glide plane: mirror, then glide ¼ of a face diagonal, (¼,¼,0), as the International '
+      + 'Tables\' extended symbols name it (vector in the tooltip)',
+    short: 'glide plane, (¼,¼,0) shift',
+  },
+  g_2: {
+    meaning: 'general glide plane: mirror, then glide ¼ of a face diagonal and ½ of the cell edge in the plane, '
+      + '(¼,¼,½), as the International Tables\' extended symbols name it (vector in the tooltip)',
+    short: 'glide plane, (¼,¼,½) shift',
+  },
+};
+
+/**
  * What a symbol means. `hexagonal`: the group is hexagonal or trigonal (No.
  * 143-194), where a and b are read in the orthohexagonal cell and glide by
  * half an a axis, or by half the lattice step at right angles to one.
@@ -1018,6 +1091,9 @@ export function symbolMeaning(symbol, { hexagonal = false } = {}) {
       name = 'double glide plane';
       meaning = 'double glide plane: two glides through the same plane';
       short = 'double glide plane';
+    } else if (letter in CUBIC_GLIDE) {
+      name = 'general glide plane';
+      ({ meaning, short } = CUBIC_GLIDE[letter]);
     } else {
       name = 'general glide plane';
       // ITA's g: a glide plane whose glide vector is none of those the
@@ -1089,10 +1165,14 @@ const TILE_FACE_ALPHA = 0.28;
 /** Half the base of a d's arrowhead on the tile. */
 const TILE_ARROW = 0.24;
 
-/** The glides a letter's tile is drawn for, in the tile's frame (x right, y up). */
+/**
+ * The glides a letter's tile is drawn for, in the tile's frame (x right, y
+ * up): g₁ half a lattice step like g, g₂ half of both like n (in the plane's
+ * lattice, (½,½,0) is a step of an F lattice).
+ */
 const TILE_GLIDES = {
-  a: [[0, 0.5]], b: [[0, 0.5]], c: [[0, 0.5]], g: [[0, 0.5]],
-  n: [[0.5, 0.5]], d: [[0.25, 0.25]], e: [[0.5, 0], [0, 0.5]],
+  a: [[0, 0.5]], b: [[0, 0.5]], c: [[0, 0.5]], g: [[0, 0.5]], g_1: [[0, 0.5]],
+  n: [[0.5, 0.5]], g_2: [[0.5, 0.5]], d: [[0.25, 0.25]], e: [[0.5, 0], [0, 0.5]],
 };
 
 /**
@@ -1151,10 +1231,10 @@ export function symbolGlyph(symbol) {
     const corners = [[-h, -h], [h, -h], [h, h], [-h, h]];
     glyph.faces.push(corners);
     // Each edge as the scene draws it (planeEdgeStyles), for the letter's
-    // usual glide with "up" the way its letter stands: a, b, c and g along
-    // the vertical edges (dashed there, dotted across), n and d along the
-    // diagonal (dash-dot all round, d's arrows pointing right and up), e's two
-    // glides one each way (dash-dot-dot).
+    // usual glide with "up" the way its letter stands: a, b, c, g and g₁
+    // along the vertical edges (dashed there, dotted across), n, g₂ and d
+    // along the diagonal (dash-dot all round, d's arrows pointing right and
+    // up), e's two glides one each way (dash-dot-dot).
     const styles = planeEdgeStyles(corners, TILE_GLIDES[letter] ?? []);
     for (let k = 0; k < 4; k += 1) {
       const a = corners[k];
@@ -1171,8 +1251,8 @@ export function symbolGlyph(symbol) {
       for (const [base, tip] of arrows) glyph.polygons.push(arrowHead(at(base), at(tip), TILE_ARROW));
     }
     if (letter !== 'm') {
-      // On the plane by its lowest edge, as in the scene.
-      const x0 = -CHAR_WIDTH * TILE_LETTER / 2;
+      // On the plane by its lowest edge, as in the scene; g₁'s digit low beside it.
+      const x0 = -textWidth(letter, TILE_LETTER) / 2;
       const y0 = -h + TILE_LETTER * 0.4;
       for (const quad of textQuads(letter, TILE_LETTER)) glyph.polygons.push(quad.map(([x, y]) => [x + x0, y + y0]));
     }

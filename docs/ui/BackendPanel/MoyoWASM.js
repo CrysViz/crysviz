@@ -37,7 +37,7 @@ import { trueCellOperations, cellFrame, describeCell } from './symmetryFrame.js'
 import { symbolView, cartesianDirection, isAlongDirection, fullSymbol } from './symmetrySymbol.js';
 import { setViewDirection } from '../WindowAndSceneControls.js';
 import {
-  symbolMeaning, symbolGlyphSvg, sortSymbols, subscriptScrews, SCREW_RULE, PLANE_RULE,
+  symbolMeaning, symbolGlyphSvg, sortSymbols, subscriptScrews, isGeneralGlide, SCREW_RULE, PLANE_RULE,
 } from '../../render/symmetrySymbols.js';
 import {
   isSymmetryLegendEnabled, setSymmetryLegendEnabled, SYMMETRY_LEGEND_EVENT,
@@ -757,8 +757,9 @@ function busyCellSymbols(elements, symbol = null) {
     for (const e of members) if (extra(e) && !named.has(e.symbol)) hidden.add(e.symbol);
   };
   busy('axes', (e) => e.screw > 0, (e) => e.screw === 0);
-  // General glides go only where a glide with a proper letter stays drawn.
-  busy('planes', (e) => e.symbol === 'g', (e) => e.kind === 'glide' && e.symbol !== 'g');
+  // General glides (g, and the cubic groups' g₁ and g₂) go only where a
+  // glide with a proper letter stays drawn.
+  busy('planes', (e) => isGeneralGlide(e.symbol), (e) => e.kind === 'glide' && !isGeneralGlide(e.symbol));
   busy('inversion', (e) => e.symbol === '-4', (e) => e.symbol !== '-4');
   return [...hidden];
 }
@@ -926,8 +927,10 @@ async function computeSymmetryElements(tolerance, setStatus, { families, previou
   // for the cell asked about, the ones its frame was worked out with.
   const cellOperations = trueCellOperations(operations, structure, tolerance);
   // The group's number decides the hexagonal letter frame (a supercell may
-  // have lost its 3-fold, a cell of a cubic crystal may keep just one); the
-  // lattice keeps glides shortest. cellOperations already passed
+  // have lost its 3-fold, a cell of a cubic crystal may keep just one) and
+  // whether general glides in cubic axes are the Tables' g₁ and g₂ (a cell
+  // of a cubic crystal may keep fewer than two 3-folds); the lattice keeps
+  // glides shortest. cellOperations already passed
   // trueOperations at this tolerance, the one test of which operations the
   // crystal has: `filtered` keeps the element finder from testing them again
   // (and dropping some the card counts).
@@ -936,6 +939,7 @@ async function computeSymmetryElements(tolerance, setStatus, { families, previou
     handedness: Math.sign(det) || 1,
     conventional: here?.conventional ?? null,
     hexagonal: number0 >= 143 && number0 <= 194,
+    cubic: number0 >= 195 && number0 <= 230,
     lattice: structure.lattice,
     filtered: true,
   });
@@ -1442,9 +1446,8 @@ function symbolKeyHtml(model, on) {
       </div>
       <ul class="sym-el-key-list">${rows}</ul>`;
   }).join('');
-  const symbols = new Set(model.elements.map((e) => e.symbol));
   const rules = [];
-  if ([...symbols].some((sym) => sym.includes('_'))) rules.push(SCREW_RULE);
+  if (model.elements.some((e) => e.family === 'axes' && e.screw)) rules.push(SCREW_RULE);
   if (model.elements.some((e) => e.family === 'planes')) rules.push(PLANE_RULE);
   return `<details class="sym-el-key"${getPanelPref('symmetryKeyOpen') ? ' open' : ''}>
       <summary>Graphical symbols of symmetry elements</summary>

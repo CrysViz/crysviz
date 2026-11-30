@@ -65,8 +65,8 @@ import { fracToCartPoint } from '../math/index.js';
 import { latticesMatch } from './AsymmetricUnitModule.js';
 import { symmetryInputs, symmetryInputsChanged, SYMMETRY_STALE_EVENT } from './symmetryInputs.js';
 import {
-  CHAR_WIDTH, SYMBOL_SIZES, edgeMarks, elementCentrings, planeEdgeStyles, pointSymbol, screwBarbs, screwTurn,
-  shapePolygons, sortSymbols, subscriptOrigin, symbolOutline, textAdvance, textQuads,
+  SYMBOL_SIZES, edgeMarks, elementCentrings, planeEdgeStyles, pointSymbol, screwBarbs, screwTurn,
+  shapePolygons, sortSymbols, subscriptOrigin, symbolOutline, textAdvance, textQuads, textWidth,
 } from './symmetrySymbols.js';
 
 /** Fired whenever what is drawn changes from outside the panel (dropped on a structure switch). */
@@ -596,7 +596,9 @@ function buildPlane(shape, element, lattice, centrings, size) {
  * lying most in the plane (c first), so letters stand upright the way the
  * cell does. Along that edge it sits by the plane's position, so the letters
  * of a stack of parallel planes (b, a, b, a at z = 0, ¼, ½, ¾) stand side by
- * side when you look through the stack instead of on top of each other.
+ * side when you look through the stack instead of on top of each other. A
+ * cubic general glide's digit (g₁, g₂) is set small and low beside it, as a
+ * screw's subscript is (the stroke font's `_`).
  */
 function layGlideLetter(layer, element, corners, lattice, size) {
   // The normal towards increasing h . x, the same for every parallel plane.
@@ -622,7 +624,7 @@ function layGlideLetter(layer, element, corners, lattice, size) {
   const offset = element.plane.d - Math.floor(element.plane.d + 1e-6);
   const at = edge[0].clone().lerp(edge[1], 0.2 + 0.6 * Math.max(0, offset));
   const height = size.letter;
-  const width = CHAR_WIDTH * height;
+  const width = textWidth(element.symbol, height);
   const origin = at.addScaledVector(up, height * 0.4).addScaledVector(right, -width / 2);
   layText(layer, element.symbol, origin, right, up, height, { twoSided: true, lift: size.outlineRadius });
 }

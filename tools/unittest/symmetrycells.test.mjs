@@ -299,10 +299,12 @@ test('screw axes and letters of a 5x1x1 or 7x1x1 supercell are the conventional 
   const axes = p21c.filter((e) => e.family === 'axes');
   assert.ok(axes.length > 0 && axes.every((e) => e.symbol === '2_1'), axes.map((e) => e.text).join(' | '));
   for (const [number, Q] of [[62, diag(5, 1, 1)], [62, diag(7, 1, 1)], [136, diag(1, 1, 5)], [227, diag(5, 1, 1)]]) {
-    const hexagonal = false;
-    const conventional = symmetryElementsInCell(tableGroup(number), { hexagonal });
+    // As the card says it: a 5x1x1 cell of Fd-3m keeps no 3-fold, and its
+    // g₂ is still read in cubic axes.
+    const crystal = { hexagonal: false, cubic: number >= 195 };
+    const conventional = symmetryElementsInCell(tableGroup(number), crystal);
     const ops = cellOps(tableGroup(number), Q);
-    const els = symmetryElementsInCell(ops, { conventional: Q, hexagonal });
+    const els = symmetryElementsInCell(ops, { conventional: Q, ...crystal });
     assert.equal(letterAxes(Q, ops).frame, 'reduced');
     // Every plane's letter (shown and conventional) is one the conventional cell has across that normal.
     const byNormal = new Map();

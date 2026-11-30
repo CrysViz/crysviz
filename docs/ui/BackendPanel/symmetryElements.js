@@ -53,8 +53,8 @@
  * @property {string} classKey     shared by the lattice translates of one element
  * @property {'planes'|'axes'|'inversion'} family
  * @property {'mirror'|'glide'|'rotation'|'screw'|'inversion'|'rotoinversion'} kind
- * @property {string} symbol       ASCII: m a b c n d e g, 2 2_1 3 3_1 ... 6_5, -1 -3 -4 -6
- * @property {string} label        display form: subscripted screws (2₁)
+ * @property {string} symbol       ASCII: m a b c n d e g g_1 g_2, 2 2_1 3 3_1 ... 6_5, -1 -3 -4 -6
+ * @property {string} label        display form: subscripted screws (2₁) and cubic general glides (g₁)
  * @property {number} order        n of the n-fold axis (2 for planes and -1)
  * @property {number} screw        screw index (0 for a pure rotation)
  * @property {number[]|null} glide canonical glide vector (planes; zero for m)
@@ -372,6 +372,11 @@ function formatPlane(h, d) {
 
 function screwLabel(order, screw) {
   return screw ? `${order}${SUBSCRIPT[screw]}` : String(order);
+}
+
+/** A plane's letter as written: g_1 -> g₁. */
+function letterLabel(letter) {
+  return letter.replace(/_(\d)/, (_, d) => SUBSCRIPT[Number(d)]);
 }
 
 // ---------------------------------------------------------------------------
@@ -812,7 +817,8 @@ const RANK = { m: 0, axial: 1, n: 2, d: 3, g: 4 };
  *            only (a+b+c)/2-type, half of all three.
  *   d        the same with quarters: (a+b)/4-type, (a+b+c)/4-type
  *   g        anything else - (a+b)/2 in x,x,z (P4bm), the glides an R or F
- *            centring makes on the diagonal planes
+ *            centring makes on the diagonal planes (in cubic axes the
+ *            Tables call some of those g₁ and g₂: cubicGeneralGlide)
  *
  * `axial` says the plane is normal to a cell axis (h has one non-zero
  * component); the diagonal planes need all three components for n and d.
@@ -856,7 +862,9 @@ function tidy(v) {
  * the double glide plane e, and `glides` holds both: a/2 and b/2 on z = const
  * (Cmce), and on a diagonal plane of an I cell c/2 together with (a+b)/2
  * (Im-3m, I4/mcm). The planes that contain a hexagonal or rhombohedral
- * lattice's 3-fold axis are read by hexagonalGlide instead.
+ * lattice's 3-fold axis are read by hexagonalGlide instead, and a general
+ * glide g in cubic axes may be one of the Tables' g₁ and g₂
+ * (cubicGeneralGlide).
  * @param {number[]} g
  * @param {number[]} h
  * @param {LetterContext} context
@@ -912,7 +920,39 @@ function classifyGlide(g, h, context) {
     const other = [...axialGlides].find(([letter]) => letter !== best.letter)?.[1] ?? diagonalHalf;
     return { letter: 'e', vector: best.vector, glides: [best.vector, other] };
   }
-  return { letter: best.letter, vector: best.vector, glides: [best.vector] };
+  const letter = best.letter === 'g' && context.cubic ? cubicGeneralGlide(best.vector, h) : best.letter;
+  return { letter, vector: best.vector, glides: [best.vector] };
+}
+
+/**
+ * The name of a general glide g in cubic axes, as the extended symbols of
+ * the International Tables give it (Vol. A, Table 4.3.2.1, cubic groups):
+ * "The glide planes g, g₁ and g₂ have the glide components g(½,½,0),
+ * g₁(¼,¼,0) and g₂(¼,¼,½)." They are the glides on the planes normal to a
+ * <110> direction - Pm-3m's 2₁/g, F-43m's g₂, Fm-3c's 2₁/g₁ - so on such a
+ * plane, with v the shortest glide of its coset (classifyGlide's), up to
+ * signs and the order of the axes (x - y = d: (¼,¼,0); y + z = d:
+ * (0,¼,-¼)):
+ *
+ *   g₁ ('g_1')  ¼ of the face diagonal in the plane, (¼,¼,0)
+ *   g₂ ('g_2')  that and half the cell edge in the plane, (¼,¼,½)
+ *   g           (½,½,0), and any general glide the Tables give no name
+ *
+ * Only an F lattice has the quarters (½(a+b) is a lattice vector in the
+ * plane there), and only in cubic groups do the Tables write them so; the
+ * caller asks only in cubic axes (LetterContext.cubic).
+ * @param {number[]} v the glide, in the plane
+ * @param {number[]} h the plane's primitive normal
+ * @returns {'g' | 'g_1' | 'g_2'}
+ */
+function cubicGeneralGlide(v, h) {
+  const diagonal = [0, 1, 2].filter((i) => h[i] !== 0);
+  const edge = [0, 1, 2].find((i) => h[i] === 0);
+  if (diagonal.length !== 2 || edge === undefined || !diagonal.every((i) => Math.abs(h[i]) === 1)) return 'g';
+  const is = (x, target) => Math.abs(Math.abs(x) - target) < 1e-4;
+  if (!diagonal.every((i) => is(v[i], 0.25))) return 'g';
+  if (is(v[edge], 0)) return 'g_1';
+  return is(v[edge], 0.5) ? 'g_2' : 'g';
 }
 
 /**
@@ -975,22 +1015,69 @@ function hexagonalGlide(g, h, { trigonal, centrings }) {
  *   rotation, the axis, and the row k with k . v = 0 for the vectors across it,
  *   when the cell has exactly one 3-fold axis direction (hexagonal and
  *   rhombohedral lattices); null otherwise
+ * @property {boolean} cubic  the letters are read in cubic axes, where the
+ *   Tables name general glides g₁ and g₂ (cubicAxes, cubicGeneralGlide)
  * @property {Map<string, any>} cache  planeLattice's, per plane orientation
+ */
+
+/**
+ * What the caller knows of the crystal, which the rotations a cell keeps
+ * need not show (symmetryElementsInCell's options of the same names).
+ * @typedef {{hexagonal?: boolean, cubic?: boolean}} CrystalFamily
  */
 
 /**
  * @param {number[][]} rotations the cell's rotation parts, row-major
  * @param {number[][]} centrings
- * @param {boolean} [hexagonal] the crystal is hexagonal or trigonal. False:
- *   no plane is read by the hexagonal rule, whatever 3-folds the rotations
- *   keep (a cubic crystal in a cell that keeps one of its four, the
- *   hexagonal (111) cell of an fcc metal). Left out: a cell whose rotations
- *   hold 3-folds about one axis only is taken for hexagonal.
+ * @param {CrystalFamily} crystal
+ *   hexagonal: the crystal is hexagonal or trigonal. False: no plane is read
+ *   by the hexagonal rule, whatever 3-folds the rotations keep (a cubic
+ *   crystal in a cell that keeps one of its four, the hexagonal (111) cell
+ *   of an fcc metal). Left out: a cell whose rotations hold 3-folds about
+ *   one axis only is taken for hexagonal.
+ *   cubic: the crystal is cubic (cubicAxes). False: no glide is named g₁ or
+ *   g₂. Left out: a cell whose rotations hold 3-folds about more than one
+ *   axis is taken for cubic.
+ * @param {boolean} [forSymbol]
  * @returns {LetterContext}
  */
-function letterContext(rotations, centrings, hexagonal, forSymbol = false) {
+function letterContext(rotations, centrings, { hexagonal, cubic } = {}, forSymbol = false) {
   const trigonal = hexagonal === false ? null : trigonalAxis(rotations);
-  return { centrings, trigonal: forSymbol ? trigonal : hexagonalAxes(trigonal), cache: new Map() };
+  return {
+    centrings,
+    trigonal: forSymbol ? trigonal : hexagonalAxes(trigonal),
+    cubic: cubicAxes(rotations, cubic),
+    cache: new Map(),
+  };
+}
+
+/**
+ * Whether a frame's letters are read in cubic axes, where a general glide
+ * can be the Tables' g₁ or g₂: the crystal is cubic (`cubic`; left out,
+ * rotations about more than one 3-fold axis say so) and every rotation the
+ * frame holds is a signed permutation of its axes, so that they are the
+ * cube's edges - the conventional cell, the same cell with its axes swapped
+ * or turned, or the conventional cell a supercell is read in. Not the axes of
+ * a primitive cell of an F lattice, or of a sheared cell of the lattice, where
+ * the 3-folds are no signed permutations and a plane x - y = d is no plane
+ * normal to a <110> of the cube.
+ * @param {number[][]} rotations the frame's, row-major
+ * @param {boolean | undefined} cubic
+ */
+function cubicAxes(rotations, cubic) {
+  if (cubic === false || !rotations.every(signedPermutation)) return false;
+  return cubic ?? threefoldDirections(rotations) > 1;
+}
+
+/** How many 3-fold axis directions the rotations hold: one in a hexagonal or rhombohedral lattice, four in a cubic one. */
+function threefoldDirections(rotations) {
+  const axes = new Set();
+  for (const W of rotations) {
+    if (rotationType(W) !== 3) continue;
+    const rows = independentRows(W.map((v, k) => v - IDENTITY[k]));
+    if (rows) axes.add(primitiveDirection(rows.cross).join());
+  }
+  return axes.size;
 }
 
 /**
@@ -1071,16 +1158,18 @@ function conjugatedRotations(P, rotations) {
  * or 2×1×1 cell of a hexagonal crystal): `threefold`, the lattice's 3-fold in
  * the frame's axes, then still reads its planes by the hexagonal rule. A cell
  * of a cubic crystal can keep exactly one of its 3-folds (the hexagonal (111)
- * cell of fcc): `hexagonal` false keeps the hexagonal rule off there.
+ * cell of fcc): `hexagonal` false keeps the hexagonal rule off there, and
+ * `cubic` true names its general glides g₁ and g₂ in a frame with the cube's
+ * axes, whatever 3-folds the cell keeps.
  * @param {number[]} P row-major
  * @param {number[][]} centrings this cell's
  * @param {number[][]} rotations this cell's, row-major
  * @param {number[] | null} threefold row-major, in the frame's axes
  * @param {number[] | null} metric this cell's G = L L^T, to tell the shortest glide
- * @param {boolean} [hexagonal] the crystal is hexagonal or trigonal; left
- *   out, the 3-folds the rotations keep decide (letterContext)
+ * @param {CrystalFamily} crystal whether the crystal is hexagonal or trigonal,
+ *   or cubic; left out, the 3-folds the rotations keep decide (letterContext)
  */
-function letterFrame(P, centrings, rotations, threefold, metric, hexagonal) {
+function letterFrame(P, centrings, rotations, threefold, metric, crystal) {
   const inverse = inverse3(P);
   // The lattice seen through P, modulo 1: the group the images of this cell's
   // axes and centrings generate. (A box of small translations is not enough:
@@ -1096,8 +1185,8 @@ function letterFrame(P, centrings, rotations, threefold, metric, hexagonal) {
       if (!known(v)) frameCentrings.push(v);
     }
   }
-  const context = letterContext(conjugatedRotations(P, rotations), frameCentrings, hexagonal);
-  if (!context.trigonal && threefold && hexagonal !== false) context.trigonal = hexagonalAxes(trigonalAxis([threefold]));
+  const context = letterContext(conjugatedRotations(P, rotations), frameCentrings, crystal);
+  if (!context.trigonal && threefold && crystal.hexagonal !== false) context.trigonal = hexagonalAxes(trigonalAxis([threefold]));
   return { P, inverse, context, metric, shortest: true };
 }
 
@@ -1178,20 +1267,24 @@ function letterAxesOf(P, centrings, rotations = []) {
  * Every frame the letters of one cell are read in (see letterAxes): the cell's
  * own, the conventional cell's (each plane's conventionalSymbol, which the
  * space-group symbol is matched against), and the one its letters are shown
- * in. `hexagonal`: the crystal is hexagonal or trigonal, which decides
- * whether planes containing a 3-fold axis are read by the hexagonal rule in
- * every frame; undefined guesses it from the rotations the cell keeps.
+ * in. `crystal.hexagonal`: the crystal is hexagonal or trigonal, which
+ * decides whether planes containing a 3-fold axis are read by the hexagonal
+ * rule in every frame; `crystal.cubic`: it is cubic, which names general
+ * glides g₁ and g₂ in every frame with the cube's axes; either undefined is
+ * guessed from the rotations the cell keeps.
  * `symbol`: in rhombohedral axes without P, the context the space-group
  * symbol's letters are read in (hexagonal axes').
+ * @param {CrystalFamily} crystal
  * @returns {{own: LetterContext, frame: any, shown: any, symbol?: LetterContext | null}}
  */
-function letterFrames(rotations, centrings, P, hexagonal, metric) {
-  const own = letterContext(rotations, centrings, hexagonal);
+function letterFrames(rotations, centrings, P, crystal, metric) {
+  const { hexagonal } = crystal;
+  const own = letterContext(rotations, centrings, crystal);
   if (!P) {
     // Rhombohedral axes as the conventional cell: shown by the plain rule,
     // matched to the symbol (whose letters are hexagonal axes') by the
     // hexagonal one.
-    const symbol = letterContext(rotations, centrings, hexagonal, true);
+    const symbol = letterContext(rotations, centrings, crystal, true);
     return { own, frame: null, shown: null, symbol: symbol.trigonal !== own.trigonal ? symbol : null };
   }
   // In the conventional cell, a standard setting, only hexagonal axes have
@@ -1200,7 +1293,7 @@ function letterFrames(rotations, centrings, P, hexagonal, metric) {
   // axes' own 3+ about [001]. An orthohexagonal cell can keep none of them
   // (only y,x,z and its kin), which is why the caller should say.
   const isHexagonal = hexagonal ?? conjugatedRotations(P, rotations).some((W) => !signedPermutation(W));
-  const frame = letterFrame(P, centrings, rotations, isHexagonal ? HEXAGONAL_THREEFOLD : null, metric, hexagonal);
+  const frame = letterFrame(P, centrings, rotations, isHexagonal ? HEXAGONAL_THREEFOLD : null, metric, crystal);
   const { frame: axes, divisions } = letterAxesOf(P, centrings, rotations);
   if (axes === 'own') return { own, frame, shown: null };
   if (axes === 'conventional') return { own, frame, shown: frame };
@@ -1212,7 +1305,7 @@ function letterFrames(rotations, centrings, P, hexagonal, metric) {
     const W = mul3(inverse3(toConventional), mul3(HEXAGONAL_THREEFOLD, toConventional));
     if (W.every((v) => nearlyInteger(v, 1e-6))) threefold = W.map((v) => Math.round(v) + 0);
   }
-  return { own, frame, shown: { ...letterFrame(N, centrings, rotations, threefold, metric, hexagonal), shortest: false } };
+  return { own, frame, shown: { ...letterFrame(N, centrings, rotations, threefold, metric, crystal), shortest: false } };
 }
 
 /**
@@ -1318,7 +1411,7 @@ function lineAnchor(direction, point) {
  *   centring translations included (moyo's operations for a conventional cell;
  *   for any other cell, its extra lattice translations too)
  * @param {{handedness?: number, conventional?: number[] | null, hexagonal?: boolean,
- *   lattice?: number[][] | null, filtered?: boolean}} [options]
+ *   cubic?: boolean, lattice?: number[][] | null, filtered?: boolean}} [options]
  *   handedness: the sign of the lattice's determinant. A left-handed basis
  *   mirrors the screw senses. conventional: for a cell that is not the
  *   conventional one, the row-major P with x_conv = P x. The glide letters of
@@ -1333,6 +1426,11 @@ function lineAnchor(direction, point) {
  *   of its 3-folds. Left out, it is guessed from the rotations the cell
  *   keeps, which an orthohexagonal cell and a cubic crystal's hexagonal cell
  *   can defeat.
+ *   cubic: the crystal is cubic (space groups 195-230), so a general glide
+ *   read in the cube's axes is named g₁ or g₂ where the Tables' extended
+ *   symbols name it so (cubicGeneralGlide), even in a cell that keeps fewer
+ *   than two of its 3-folds; false: never. Left out, it is guessed from the
+ *   rotations the cell keeps (3-folds about more than one axis).
  *   lattice: the cell's rows a, b, c (Cartesian). Operations that are no
  *   isometry of it are dropped (isometryOperations), and a glide read in
  *   another frame is given as its shortest vector; without it, the shortest
@@ -1345,7 +1443,7 @@ function lineAnchor(direction, point) {
  * @returns {SymmetryElement[]}
  */
 export function symmetryElementsInCell(operations, {
-  handedness = 1, conventional = null, hexagonal = undefined, lattice = null, filtered = false,
+  handedness = 1, conventional = null, hexagonal = undefined, cubic = undefined, lattice = null, filtered = false,
 } = {}) {
   const usable = lattice && !filtered ? isometryOperations(operations, lattice) : operations;
   const centrings = centringVectors(usable);
@@ -1365,7 +1463,7 @@ export function symmetryElementsInCell(operations, {
   }
 
   const rotations = [...byRotation.values()].map(({ W }) => W);
-  const letters = letterFrames(rotations, centrings, conventional, hexagonal, lattice ? metricOf(lattice) : null);
+  const letters = letterFrames(rotations, centrings, conventional, { hexagonal, cubic }, lattice ? metricOf(lattice) : null);
 
   /** @type {Map<string, any>} */
   const found = new Map();
@@ -1768,7 +1866,7 @@ function finishElement(raw) {
   };
   if (raw.family === 'planes') {
     element.symbol = raw.letter;
-    element.label = raw.letter;
+    element.label = letterLabel(raw.letter);
     element.locus = formatPlane(raw.plane.h, raw.plane.d);
     element.text = `${element.label} ⊥ ${formatDirection(raw.direction)} at ${element.locus}`;
   } else if (raw.family === 'axes') {

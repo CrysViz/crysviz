@@ -1704,10 +1704,12 @@ async function elementsFitAtoms(page) {
       && loose.keysOff.includes('4') && JSON.stringify(loose.families) === JSON.stringify(before.families),
     loose.keys.join(' '));
   const oldSymbols = new Set(before.keys.map((c) => c.split(':')[0]));
-  const newScrews = loose.keys.filter((c) => /[₁-₅]:/.test(c) && !oldSymbols.has(c.split(':')[0]));
+  // A screw is a digit with a subscript (4₂); the cube's g₂ is a glide plane, and stays on.
+  const isScrew = (c) => /^[2346][₁-₅]:/.test(c);
+  const newScrews = loose.keys.filter((c) => isScrew(c) && !oldSymbols.has(c.split(':')[0]));
   H.check('...Everything stays on, and leaves out the busy cube\'s new screw axes; the old ones keep the user\'s state',
     newScrews.length > 0 && newScrews.every((c) => c.endsWith(':false'))
-      && before.keys.filter((c) => /[₁-₅]:/.test(c)).every((c) => loose.keys.includes(c)),
+      && before.keys.filter(isScrew).every((c) => loose.keys.includes(c)),
     JSON.stringify({ before: before.keys, after: loose.keys }));
   H.check('...and the tick carries over where its element still is',
     beforeChecked.length === 1 && after.stillThere && after.checked.join() === beforeChecked.join(),

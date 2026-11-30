@@ -568,7 +568,9 @@ test('hexagonal and trigonal: a plane\'s letter never depends on which equivalen
 
 test('the other systems keep their letters: per-system counts over every setting', () => {
   // Monoclinic, orthorhombic, tetragonal and cubic letters (e and d included)
-  // were checked against the tables plane by plane; this pins them.
+  // were checked against the tables plane by plane; this pins them. The
+  // cubic groups' 231 general glides are the Tables' g, g₁ and g₂
+  // (symmetrygsub.test.mjs).
   const data = JSON.parse(readFileSync(new URL('../../docs/data/symmetry_basics.json', import.meta.url), 'utf8'));
   const counts = {};
   for (const sg of data.spacegroups.filter((g) => g.it_number < 143 || g.it_number > 194)) {
@@ -584,7 +586,7 @@ test('the other systems keep their letters: per-system counts over every setting
     monoclinic: { a: 64, b: 64, c: 64, m: 78, n: 96 },
     orthorhombic: { a: 266, b: 266, c: 266, d: 51, e: 102, m: 519, n: 420 },
     tetragonal: { a: 45, b: 47, c: 141, d: 52, e: 16, g: 56, m: 190, n: 177 },
-    cubic: { a: 52, b: 52, c: 52, d: 117, e: 42, g: 231, m: 186, n: 84 },
+    cubic: { a: 52, b: 52, c: 52, d: 117, e: 42, g: 45, g_1: 93, g_2: 93, m: 186, n: 84 },
   });
 });
 
