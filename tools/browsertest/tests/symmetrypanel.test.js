@@ -62,8 +62,11 @@ async function runSym(page) {
       hasInlineStyledButtons: !!body.querySelector('#getSymBtn[style]'),
       ids: ['symTolInput', 'getSymBtn', 'getPrimBtn', 'getConvBtn', 'getWyckoffBtn', 'calcResult',
         'showAsuBtn', 'asuColorSlot', 'asuOpacityInput', 'asuHighlightChk', 'asuResult',
-        'symElPlanesChk', 'symElAxesChk', 'symElInversionChk', 'symElOpacityInput', 'symElResult']
+        'symElShowChk', 'symElOpacityInput', 'symElLegendChk', 'symElResult']
         .filter((id) => !document.getElementById(id)),
+      // The symmetry elements card has one switch; the old per-family boxes are gone.
+      oldIds: ['symElPlanesChk', 'symElAxesChk', 'symElInversionChk']
+        .filter((id) => !!document.getElementById(id)),
     };
   });
 
@@ -71,6 +74,8 @@ async function runSym(page) {
     layout.cards === 5 && layout.centred, JSON.stringify(layout.titles));
   H.check('result block starts hidden', layout.resultHidden === true);
   H.check('all control ids still present', layout.ids.length === 0, layout.ids.join(','));
+  H.check('symmetry elements: one Show switch, no per-family checkboxes', layout.oldIds.length === 0,
+    layout.oldIds.join(','));
 
   // --- symmetry info + link ---------------------------------------------
   const r = await runSym(page);
