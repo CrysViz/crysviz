@@ -4,7 +4,7 @@ Fits an equation of state — Birch–Murnaghan of third or second order, or Vin
 structures, typically the same cell at several volumes or pressures, relaxed. The data come from one of three places: the
 structures you have loaded, a scan computed with a potential, or a P/E/V data file. The fit plots
 open in a separate EOS Fit window in the wide dock on the right of the 3D scene; like any window,
-they can be dragged out to float or into the left bar. The **A** slider beside a plot's buttons sets the font size of every plot at once, as the size of the tick labels (7–28 px, shown beside it; the other text scales with it; remembered). The ↺ next to it, or a double-click, goes back to 11 px. All plots, and the PNGs saved from them, share one font size.
+they can be dragged out to float or into the left bar. The **A** slider beside a plot's buttons sets the font size of every plot at once, as the size of the tick labels (7–28 px, shown beside it; the other text scales with it; remembered). The ↺ next to it, or a double-click on the **A** or the size, goes back to 11 px. All plots, and the PNGs saved from them, share one font size.
 **V vs P** under the P vs V card turns it into volume against pressure (pressure across, volume
 up; remembered): its difference plots turn with it, the P difference to the right of the plot and
 the reference V difference below it.
@@ -134,9 +134,18 @@ cannot become a trajectory.
 
 ## From a data file
 
-Drop a whitespace-separated file with Volume, Energy and Pressure columns (Energy is optional;
-the columns are found by their header names, or by their values). Its units are set above the
-drop zone.
+Drop a table with Volume, Energy and Pressure columns, separated by spaces, tabs, commas (.csv)
+or semicolons; Energy or Pressure may be left out (a P–V or an E–V file). A header names the columns,
+as the first line or a comment line before the data (`# V E P`, `Volume(A^3) Energy(eV)
+Pressure(GPa)`, `V [A^3] P [GPa]`; V/Volume, E/Energy/Etot/TOTEN, P/Pressure, units allowed). Without
+a header the columns are told by their values: all negative is the energy, both signs the pressure,
+and of two all-positive columns the volume is the one that changes least. The line under the drop
+zone says which column was taken for what; rows without numbers are skipped and counted. Its units
+are set above the drop zone.
+
+A **Reference** file (pressures and volumes to compare with, e.g. from experiment) has P and V
+columns and, optionally, an error column, in any order named by a header (`# P V err`; else P V
+err in that order).
 
 ## Compute from potential
 

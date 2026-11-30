@@ -510,6 +510,17 @@ export function renameRow(row, name) {
   obj.name = trimmed;
   row.querySelector('.name-inner').textContent = trimmed;
   row.querySelector('.name-scroll').textContent = trimmed;
+  for (const fn of rowRenameListeners) {
+    try { fn(row, trimmed); } catch (err) { console.warn('row rename listener failed', err); }
+  }
+}
+
+const rowRenameListeners = new Set();
+/** Run fn(row, name) after a row of the Files table is renamed (panels that
+ *  show row names re-label). */
+export function onRowRename(fn) {
+  rowRenameListeners.add(fn);
+  return () => rowRenameListeners.delete(fn);
 }
 
 /** Inline rename: swap the name label for a text input until Enter/blur

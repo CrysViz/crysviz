@@ -56,3 +56,69 @@ test('reference data: a descriptive comment is not taken for the header', () => 
   const b = parseReferenceData(['# V(A3) P(GPa) sigP', '# MgO Speziale et al', '70 0 0.1', '65 10 0.2']);
   assert.deepEqual([b.volumes, b.pressures], [[70, 65], [0, 10]]);
 });
+
+// Files that used to be read wrongly without a word (the energies taken for
+// pressures, V and E swapped, a header read as data), or not at all.
+const roles = (out) => [out.columnInfo.v, out.columnInfo.e, out.columnInfo.p];
+
+test('no header: energies (all negative) are not taken for pressures', () => {
+  const out = detectColumns(rows);
+  assert.deepEqual(roles(out), [0, 1, 2]);
+  assert.deepEqual(out.energies, [-10.1, -10.3, -10.25]);
+  // Compression only (all pressures positive): the volume is the column
+  // spanning the smaller ratio.
+  const squeezed = detectColumns(['40.0 -10.10 30', '42.0 -10.30 15', '44.0 -10.25 5']);
+  assert.deepEqual(roles(squeezed), [0, 1, 2]);
+  const pv = detectColumns(['0.5 44', '10 40', '20 37']);
+  assert.deepEqual([pv.pressures, pv.volumes, pv.energies], [[0.5, 10, 20], [44, 40, 37], null]);
+});
+
+test('header names with units and digits name the columns', () => {
+  for (const header of ['Volume(A^3) Energy(eV) Pressure(GPa)', 'V(A3) E(eV) P(kbar)', '# Volume[A3] Energy[eV] Pressure[GPa]',
+    'V [A^3]  E [eV]  P [GPa]', '# cell_volume total_energy pressure', 'vol etot press', 'V TOTEN P']) {
+    const out = detectColumns([header, ...rows]);
+    assert.deepEqual(roles(out), [0, 1, 2], header);
+    assert.equal(out.columnInfo.hasHeaders, true, header);
+    assert.deepEqual(out.pressures, [5, 1, -1.5], header);
+  }
+  const reordered = detectColumns(['# P(GPa) V(A^3) E(eV)', '5.0 40.0 -10.10', '1.0 42.0 -10.30']);
+  assert.deepEqual([reordered.volumes, reordered.pressures], [[40, 42], [5, 1]]);
+});
+
+test('an E–V file has no pressures; a P–V file no energies', () => {
+  const ev = detectColumns(['# V E', '40 -10.1', '42 -10.3', '44 -10.25']);
+  assert.deepEqual([ev.energies, ev.pressures, ev.columnInfo.hasPressure], [[-10.1, -10.3, -10.25], null, false]);
+  const pv = detectColumns(['V P', '40 5', '42 1', '44 -1.5']);
+  assert.deepEqual([pv.pressures, pv.energies, pv.columnInfo.hasEnergy], [[5, 1, -1.5], null, false]);
+});
+
+test('csv, semicolons, trailing remarks, Fortran exponents and a Unicode minus', () => {
+  const csv = detectColumns(['V,E,P', '40.0,-10.10,5.0', '42.0,-10.30,1.0', '44.0,-10.25,-1.5']);
+  assert.deepEqual(csv.pressures, [5, 1, -1.5]);
+  const semi = detectColumns(['V;E;P', '40.0;-10.10;5.0', '42.0;-10.30;1.0']);
+  assert.deepEqual(semi.energies, [-10.1, -10.3]);
+  const odd = detectColumns(['# V E P', '40.0 -1.010D+01 5.0  # first', '42.0 −10.30 1.0', '44.0 -10.25 NA']);
+  assert.deepEqual([odd.volumes, odd.energies], [[40, 42], [-10.1, -10.3]]);
+  assert.equal(odd.columnInfo.skipped, 1);
+});
+
+test('columns that cannot be told apart are an error, not a guess', () => {
+  // One column; or two with values of both signs (no volume column).
+  assert.throws(() => detectColumns(['40', '42', '44']), /Could not tell/);
+  assert.throws(() => detectColumns(['# a b', '1 -2', '-3 4']), /Could not tell/);
+});
+
+test('reference data: two columns (no errors), csv, units of their own, bad rows skipped', () => {
+  const two = parseReferenceData(['P V', '10.5 38.0', '5.2 41.0']);
+  assert.deepEqual([two.pressures, two.volumes, two.errors, two.hasHeaders], [[10.5, 5.2], [38, 41], [null, null], true]);
+  const vp = parseReferenceData(['# V P', '38.0 10.5', '41.0 5.2']);
+  assert.deepEqual([vp.pressures, vp.volumes], [[10.5, 5.2], [38, 41]]);
+  const bare = parseReferenceData(['10.5 38.0', '5.2 41.0']);
+  assert.deepEqual([bare.pressures, bare.errors], [[10.5, 5.2], [null, null]]);
+  const csv = parseReferenceData(['P,V,err', '10.5,38.0,0.1', '5.2,41.0,0.2']);
+  assert.deepEqual([csv.volumes, csv.errors], [[38, 41], [0.1, 0.2]]);
+  const units = parseReferenceData(['P [GPa]  V [A^3]  err', '10.5 38.0 0.1', '5.2 41.0 0.2']);
+  assert.deepEqual([units.pressures, units.volumes, units.errors], [[10.5, 5.2], [38, 41], [0.1, 0.2]]);
+  const bad = parseReferenceData(['# P V err', '10.5 38.0 0.1', 'NA 40.0 0.1', '5.2 41.0', 'n/a x 0.1']);
+  assert.deepEqual([bad.pressures, bad.volumes, bad.errors], [[10.5, 5.2], [38, 41], [0.1, null]]);
+});

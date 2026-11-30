@@ -32,7 +32,7 @@ import { setRedrawHandler, setPlotVisible, getShowErrorPlots, getFlipPV } from '
 import { openPanel, closePanel, getPanel } from './panels/PanelManager.js';
 import { ensureActiveCalculator, snapshotCurrentStructure } from './BackendPanel/AtomisticPanels.js';
 import { mountPotentialNotice, potentialLabel, potentialSource } from '../atomistic/potentialNotice.js';
-import { createRow, updateRow, selectStructure, onRowOrderChange, openNamePopup } from './FileBrowswerPanel.js';
+import { createRow, updateRow, selectStructure, onRowOrderChange, onRowRename, openNamePopup } from './FileBrowswerPanel.js';
 import { initializeUIOnLoad } from './StructureInputModule.js';
 import { eosRecordFromFit, eosRecordToFit } from '../eos/eosRecord.js';
 import { selectedTrajectoryContainer, checkedStructurePoints, trajectoryPoints } from './filesTablePoints.js';
@@ -117,7 +117,9 @@ const compare = {
 };
 /** The rows the Compare list shows, in its order (its ticks index them). */
 let compareRows = [];
-/** A compared row's own id (names can repeat: eos_bm3_7_structures twice). */
+/** A row's own id: the Compare list's keys (names can repeat:
+ *  eos_bm3_7_structures twice) and the follow key's rows (a row deleted and
+ *  loaded again, same place and numbers, is another row). */
 const compareIds = new WeakMap();
 let nextCompareId = 1;
 function compareIdOf(container) {
@@ -488,13 +490,18 @@ async function handlePrimaryFile(container, file) {
     setFramePoints(null);
     state.nAtoms = null; // unknown: the energy noise floor is per cell
 
-    const { p, e, v, headers, hasHeaders, hasEnergy } = columnData.columnInfo;
-    setDataInfo(container, `${file.name}: detected columns — Pressure: ${p + 1}${hasHeaders ? ` ("${headers[p]}")` : ''}, `
-      + `Volume: ${v + 1}${hasHeaders ? ` ("${headers[v]}")` : ''}${hasEnergy
-        ? `, Energy: ${e + 1}${hasHeaders ? ` ("${headers[e]}")` : ''}`
-        : ' — no Energy column found, P-V only'}`);
+    const { p, e, v, headers, hasHeaders, skipped } = columnData.columnInfo;
+    // Which column is which, by name or (without a header) by its values.
+    const column = (label, i) => `${label}: ${i + 1}${hasHeaders ? ` ("${headers[i]}")` : ''}`;
+    const found = [column('Volume', v), ...(e >= 0 ? [column('Energy', e)] : []), ...(p >= 0 ? [column('Pressure', p)] : [])];
+    const only = e < 0 ? ' — no Energy column found, P-V only' : (p < 0 ? ' — no Pressure column found, E-V only' : '');
+    const skippedNote = skipped ? `; ${plural(skipped, 'row')} without numbers skipped` : '';
+    setDataInfo(container, `${file.name}: ${hasHeaders ? 'columns' : 'columns told by their values (no header)'} — `
+      + `${found.join(', ')}${only}${skippedNote}.`);
   } catch (error) {
-    setStatus(container, `Error: ${error.message}`);
+    // Nothing was read: whatever is shown stays, and says so.
+    setStatus(container, `Error: ${file.name} could not be read: ${error.message}`
+      + (state.volumes?.length ? ' The fit shown is still of the previous data.' : ''));
     console.error(error);
     return;
   }
@@ -755,8 +762,11 @@ function followPoints(follow) {
     // row is no trajectory: the fit stays on the last one (if still loaded).
     // Nor is one with fewer frames than a fit takes (a 2-step relaxation):
     // the fit stays, and the window warns (follow.tooShort, see
-    // showTooShortWarning).
-    const selected = selectedTrajectoryContainer();
+    // showTooShortWarning). Nor an EOS trajectory (Create EOS trajectory,
+    // which selects the row it makes): its frames are fitted points, and it
+    // shows its own saved fit (Show saved EOS).
+    const candidate = selectedTrajectoryContainer();
+    const selected = candidate?.eos ? null : candidate;
     follow.tooShort = null;
     if (selected && selected.structures.length >= MIN_EOS_POINTS) follow.container = selected;
     else if (selected && selected !== follow.container) follow.tooShort = selected;
@@ -792,10 +802,13 @@ function pointLabel(point, source) {
   return point.container.structures.length > 1 ? `${point.name} · frame ${point.step + 1}` : point.name;
 }
 
-/** What a set of points and their numbers fit to: refit only when it moves. */
+/** What a set of points and their numbers fit to: refit only when it moves.
+ *  Rows by their identity, not their place: the same file deleted and loaded
+ *  again lands at the same index with the same numbers, but the fit must
+ *  move to the new row (its plot clicks, its frames). */
 function followKeyOf(points, series) {
   return JSON.stringify([
-    points.map((p) => [structureShip.container.indexOf(p.container), p.step]),
+    points.map((p) => [compareIdOf(p.container), p.step]),
     series.volume, series.energy, series.pressure,
   ]);
 }
@@ -864,17 +877,24 @@ async function fitFromStructures({ explicit = false } = {}) {
   }
   const series = await latticePointSeries(points);
   if (token !== structToken || state.follow !== follow) return null; // superseded
+  // Notes and errors name rows (what one unticks), or frames of the trajectory.
+  const names = points.map((p) => (follow.source === 'trajectory' ? `frame ${p.step + 1}` : p.name));
+  const dataset = eosDatasetFromSeries(series, { names });
   const key = followKeyOf(points, series);
   if (!explicit && key === state.followKey) {
+    // The same points and numbers: no refit. A row renamed since changes
+    // only the labels (plot hovers, copied points, the data line).
+    if (!dataset.error && state.framePoints?.length === dataset.order.length) {
+      const used = dataset.order.map((i) => points[i]);
+      state.frameLabels = used.map((p) => pointLabel(p, follow.source));
+      setDataInfo(body, structureInfo(follow, used.length, dataset.notes));
+      state.sourceLabel = sourceLabelOf(follow, used.length);
+    }
     safeRedraw('ev-plot');
     safeRedraw('pv-plot');
     return null;
   }
   state.followKey = key;
-
-  // Notes and errors name rows (what one unticks), or frames of the trajectory.
-  const names = points.map((p) => (follow.source === 'trajectory' ? `frame ${p.step + 1}` : p.name));
-  const dataset = eosDatasetFromSeries(series, { names });
   if (dataset.error) {
     // Nothing fittable now (too few rows ticked, no energies or stresses):
     // the previous fit belongs to other points, so it goes. Following goes
@@ -906,10 +926,15 @@ async function fitFromStructures({ explicit = false } = {}) {
     used.map((p) => pointLabel(p, follow.source)),
     follow.source === 'selected' ? 'row' : 'frame');
   setDataInfo(body, structureInfo(follow, used.length, dataset.notes));
-  state.sourceLabel = follow.source === 'trajectory'
-    ? `frames of ${follow.container?.fileName ?? 'a trajectory'}`
-    : `${used.length} checked structures, each at its ${follow.frame} frame`;
+  state.sourceLabel = sourceLabelOf(follow, used.length);
   return fitAndDisplay(body, { openPlots: explicit });
+}
+
+/** Where a fit of loaded structures came from, as an EOS record says it. */
+function sourceLabelOf(follow, nPoints) {
+  return follow.source === 'trajectory'
+    ? `frames of ${follow.container?.fileName ?? 'a trajectory'}`
+    : `${nPoints} checked structures, each at its ${follow.frame} frame`;
 }
 
 /** The Fit structures button: start following the chosen set and fit it. */
@@ -976,6 +1001,15 @@ document.addEventListener('input', (e) => {
   scheduleFollowRefresh();
 });
 onRowOrderChange(() => scheduleFollowRefresh());
+// A renamed row: the fit's labels, the Compare list and the legends follow
+// (no refit — the numbers are the same).
+onRowRename(() => {
+  scheduleFollowRefresh();
+  if (!state.follow && compare.checked.size) {
+    safeRedraw('ev-plot');
+    safeRedraw('pv-plot');
+  }
+});
 // A selection settled (row click, step change, a plot click): the ring moves
 // to the frame on screen, and a followed source re-reads its points.
 onActiveStructureChange(() => {
@@ -1784,9 +1818,18 @@ async function refitReference(container, { quiet = false } = {}) {
     const fit = await fitReferencePV(state.referenceRaw.volumes, state.referenceRaw.pressures,
       (text) => setPyodideStatus(container, text), { form: eosFormChoice });
     if (generation !== referenceGeneration) return;
-    state.referenceFit = fit;
+    setPyodideStatus(container, 'Fit engine: SciPy');
+    // A fit that failed carries its starting guesses: no curve of those.
+    const failed = !fit || ['error', 'not-converged'].includes(fit.failed);
+    state.referenceFit = failed ? null : fit;
     await redraw('pv-plot');
-    if (!quiet) setStatus(container, 'Reference data loaded.');
+    const n = state.referenceRaw.volumes.length;
+    if (failed) {
+      setStatus(container, `Reference data loaded (${plural(n, 'point')}), but its P-V fit `
+        + `${fit?.failed === 'not-converged' ? 'did not converge' : 'failed'}: only its points are drawn.`);
+    } else if (!quiet) {
+      setStatus(container, `Reference data loaded (${plural(n, 'point')}).`);
+    }
   } catch (error) {
     setStatus(container, `Error loading reference: ${error.message}`);
     console.error(error);
@@ -1808,7 +1851,11 @@ async function handleReferenceFile(container, file) {
   const text = await file.text();
   const lines = text.trim().split('\n').filter((l) => l.trim() !== '');
   try {
-    state.referenceRawParsed = parseReferenceData(lines);
+    const parsed = parseReferenceData(lines);
+    if (!parsed.volumes.length) {
+      throw new Error('no rows with a pressure and a volume found (columns P V, optionally an error; a header such as "# P V err" names them).');
+    }
+    state.referenceRawParsed = parsed;
     state.referenceName = file.name;
   } catch (error) {
     setStatus(container, `Error loading reference: ${error.message}`);

@@ -53,3 +53,19 @@ test('eosForm falls back to the default for an unknown id', () => {
   assert.equal(eosForm('nope'), EOS_FORMS.bm3);
   assert.equal(eosForm('vinet').label, 'Vinet');
 });
+
+test('Vinet energy is finite and continuous through K0\' = 1 (the textbook form divides by zero there)', async () => {
+  const { vinetEnergy, vinetPressure } = await import('../../docs/eos/eosMath.js');
+  for (const V of [30, 36, 40, 44, 50]) {
+    const at1 = vinetEnergy(V, -10, 40, 100, 1);
+    assert.ok(Number.isFinite(at1), `V = ${V}: ${at1}`);
+    for (const kp of [1 + 1e-9, 1 - 1e-6, 1.049, 1.051]) {
+      const e = vinetEnergy(V, -10, 40, 100, kp);
+      assert.ok(Math.abs(e - at1) < 0.02 * Math.abs(at1 + 10) + 1e-9, `V = ${V}, K0' = ${kp}: ${e} vs ${at1}`);
+    }
+    // P = -dE/dV holds on the series side too.
+    const h = 1e-4;
+    const dEdV = (vinetEnergy(V + h, -10, 40, 100, 1.01) - vinetEnergy(V - h, -10, 40, 100, 1.01)) / (2 * h);
+    assert.ok(Math.abs(-dEdV / 0.006241509 - vinetPressure(V, 40, 100, 1.01)) < 1e-4 * Math.max(1, Math.abs(vinetPressure(V, 40, 100, 1.01))), `P at V = ${V}`);
+  }
+});
