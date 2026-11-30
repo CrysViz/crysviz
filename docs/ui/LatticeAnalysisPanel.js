@@ -28,6 +28,7 @@ import { plotLatticeSeries, onLatticePointClick } from '../lattice/latticePlots.
 import { setRedrawHandler, LATTICE_PLOT_CARDS, LATTICE_PLOT_IDS } from './LatticePlotsPanel.js';
 import { openPanel, refreshPanelAvailability } from './panels/PanelManager.js';
 import { selectStructure, onRowOrderChange } from './FileBrowswerPanel.js';
+import { selectedTrajectoryContainer, checkedStructurePoints, trajectoryPoints } from './filesTablePoints.js';
 import { onActiveStructureChange } from '../state/structures.js';
 import { fileBrowser, structureShip } from '../state/store.js';
 
@@ -72,38 +73,10 @@ let unsubscribeActiveChange = null;
 
 // ---- sources ----------------------------------------------------------------
 
-/** The selected row's container when it is a trajectory (2+ frames), else null. */
-export function selectedTrajectoryContainer() {
-  const container = structureShip.container[fileBrowser.selectedRowIndex];
-  return container && container.structures.length > 1 ? container : null;
-}
-
-function rowName(row) {
-  return row?.querySelector('.name-inner')?.textContent?.trim() || 'structure';
-}
-
-/** The checked Files-table rows as points, each at the frame its step box
- *  shows (clamped into the row's frames), in table order. */
-export function checkedStructurePoints() {
-  const rows = document.querySelectorAll('#objectTable tbody tr');
-  /** @type {LatticePoint[]} */
-  const points = [];
-  rows.forEach((row, rowIndex) => {
-    if (!row.querySelector('input[type="checkbox"]')?.checked) return;
-    const container = structureShip.container[rowIndex];
-    if (!container || !container.structures.length) return;
-    const typed = parseInt(row.querySelector('input[type="number"]')?.value, 10);
-    const step = Math.max(0, Math.min(container.structures.length - 1, (Number.isFinite(typed) ? typed : 1) - 1));
-    points.push({ container, step, rowIndex, name: rowName(row) });
-  });
-  return points;
-}
-
-function trajectoryPoints(container) {
-  const rowIndex = structureShip.container.indexOf(container);
-  const name = rowName(document.querySelectorAll('#objectTable tbody tr')[rowIndex]);
-  return Array.from({ length: container.structures.length }, (_, step) => ({ container, step, rowIndex, name }));
-}
+// The Files-table readers live in filesTablePoints.js (EOS Fitting reads the
+// same sets); re-exported here for the callers that import them from this
+// window.
+export { selectedTrajectoryContainer, checkedStructurePoints };
 
 /** The source that has data under the user's choice: their pick when it has
  *  points, otherwise whichever does (trajectory first), else null. */

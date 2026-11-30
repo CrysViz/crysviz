@@ -1,9 +1,38 @@
 # EOS Fitting
 
-Fits an equation of state (energy vs. volume) to a series of structures — typically the same
-cell scaled to several volumes and relaxed. Load a P/E/V data file in this window; the fit plots
-open automatically in a separate EOS Fit window in the wide dock on the right of the 3D scene.
-Like any window, the plots can be dragged out to float or into the left bar.
+Fits a third-order Birch–Murnaghan equation of state to a series of structures — typically the
+same cell at several volumes or pressures, relaxed. The data come from one of three places: the
+structures you have loaded, a scan computed with a potential, or a P/E/V data file. The fit plots
+open in a separate EOS Fit window in the wide dock on the right of the 3D scene; like any window,
+they can be dragged out to float or into the left bar.
+
+## From loaded structures
+
+Fits the structures open in the Files window, read straight from their frames: the volume from
+the cell, the energy and the pressure (stress trace / 3, as in the Trajectory plot) from the
+file — a VASP OUTCAR or vasprun.xml, a QE output, an extended XYZ with energies and stresses, …
+
+- **Source** *Checked structures* — the rows ticked in the Files window, one point each. **Frame
+  of each** picks its frame: *Last* (default; the end point of a relaxation) or *Shown* (the
+  frame its step box shows, so a point moves when you step through that row).
+- **Source** *Selected trajectory* — every frame of the selected row (a file with 2+ frames),
+  for example a volume scan saved as one multi-frame file.
+
+**Fit structures** fits them and opens the plots. From then on the fit follows the Files window:
+tick or untick a row and it refits (picking another Source or Frame refits too). A click on a
+plot point shows that structure, and the structure on screen is ringed in both plots. Loading a
+data file, computing a scan or **Reset fit** stops following.
+
+Frames that carry an energy but no stress give an E–V fit alone; the P vs V card then shows the
+pressure that fit implies. A ticked structure with neither an energy nor a stress (a plain
+POSCAR) is left out and named. Energies and volumes are per cell: the window warns when the
+points have different atom counts.
+
+## From a data file
+
+Drop a whitespace-separated file with Volume, Energy and Pressure columns (Energy is optional;
+the columns are found by their header names, or by their values). Its units are set above the
+drop zone.
 
 ## Compute from potential
 

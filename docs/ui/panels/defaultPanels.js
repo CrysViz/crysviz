@@ -822,8 +822,8 @@ export function registerDefaultPanels() {
   registerPanel({
     id: 'eos',
     title: 'EOS Fitting',
-    store: { category: 'Analysis', blurb: 'Fit an equation of state to energy–volume data.' },
-    keywords: ['equation of state', 'birch', 'murnaghan', 'vinet', 'bulk modulus', 'volume', 'pressure', 'fit'],
+    store: { category: 'Analysis', blurb: 'Fit an equation of state to loaded relaxations, a trajectory or energy–volume data.' },
+    keywords: ['equation of state', 'birch', 'murnaghan', 'vinet', 'bulk modulus', 'volume', 'pressure', 'fit', 'relaxations', 'checked structures'],
     lifecycle: 'rebuild',
     hiddenUntilStructure: true,
     infoMd: './data/eosInfo.md',

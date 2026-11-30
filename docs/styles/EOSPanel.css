@@ -47,6 +47,21 @@
   padding: 3px var(--sp-2);
 }
 
+/* "Frame of each" needs more than the unit rows' 60px. */
+.eos-structures-group .eos-unit-row label {
+  flex-basis: 88px;
+}
+
+.eos-unit-row select:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+/* The drop zone sits under the file-unit selectors it belongs to. */
+.eos-units-group .eos-drop-zone {
+  margin-top: var(--sp-4);
+}
+
 .eos-pyodide-status {
   margin-top: var(--sp-3);
   font-size: var(--fs-sm);
@@ -168,8 +183,13 @@
   gap: var(--sp-1);
 }
 
-.eos-status-group .eos-pyodide-status {
+.eos-status-group .eos-pyodide-status,
+.eos-status-group .eos-column-info {
   margin-top: 0;
+}
+
+.eos-status-group .eos-column-info:empty {
+  display: none;
 }
 
 .eos-status {

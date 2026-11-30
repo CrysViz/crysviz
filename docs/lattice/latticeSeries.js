@@ -15,10 +15,12 @@ import { latticeParameters } from '../math/index.js';
 import { pressureGPa } from '../model/index.js';
 
 /** One array per quantity, 1:1 with the points, plus the point count.
+ *  nAtoms is each point's atom count (NaN when unknown) — the EOS window
+ *  reads it to warn about mixed cell sizes.
  *  @typedef {{a: number[], b: number[], c: number[], alpha: number[],
  *             beta: number[], gamma: number[], volume: number[],
  *             energy: number[], maxForce: number[], pressure: number[],
- *             frameCount: number}} LatticeSeries */
+ *             nAtoms: number[], frameCount: number}} LatticeSeries */
 
 /** Series keys in display order, with their plot labels and units. */
 export const LATTICE_QUANTITIES = /** @type {const} */ ([
@@ -46,7 +48,7 @@ export const SORT_PROPERTIES = [
   { key: 'volume', label: 'Volume', unit: 'Å³' },
 ];
 
-const SERIES_KEYS = ['a', 'b', 'c', 'alpha', 'beta', 'gamma', 'volume', 'energy', 'maxForce', 'pressure'];
+const SERIES_KEYS = ['a', 'b', 'c', 'alpha', 'beta', 'gamma', 'volume', 'energy', 'maxForce', 'pressure', 'nAtoms'];
 
 function validLattice(lattice) {
   return Array.isArray(lattice) && lattice.length === 3
@@ -72,12 +74,12 @@ function maxForceOf(forces) {
 }
 
 /**
- * One frame's physics — {lattice, energy, forces, stress} in a shape shared by
+ * One frame's physics — {lattice, energy, forces, stress, nAtoms} in a shape shared by
  * both container kinds: a store-backed trajectory answers from its packed
  * frame record (which may be a Promise for frames still on disk); a plain
  * container from the Structure in that slot. Anything missing is null.
  * @returns {Promise<{lattice: number[][] | null, energy: number | null,
- *                    forces: any, stress: number[][] | null}>}
+ *                    forces: any, stress: number[][] | null, nAtoms: number}>}
  */
 async function framePhysics(container, step) {
   if (container?.store && typeof container.store.getFramePhysics === 'function') {
@@ -88,6 +90,7 @@ async function framePhysics(container, step) {
       energy: ph?.energy ?? null,
       forces: ph?.forces ?? null,
       stress: ph?.stress ?? null,
+      nAtoms: Array.isArray(ph?.elements) ? ph.elements.length : NaN,
     };
   }
   const structure = container?.structures?.[step];
@@ -96,6 +99,7 @@ async function framePhysics(container, step) {
     energy: structure?.energy ?? null,
     forces: structure?.forces ?? null,
     stress: structure?.stress?.tensor ?? null,
+    nAtoms: Array.isArray(structure?.atoms) ? structure.atoms.length : NaN,
   };
 }
 
@@ -126,6 +130,7 @@ export async function latticePointSeries(points) {
     out.maxForce.push(maxForceOf(ph.forces));
     const pressure = pressureGPa(ph.stress);
     out.pressure.push(Number.isFinite(pressure) ? pressure : NaN);
+    out.nAtoms.push(ph.nAtoms);
   }
   return out;
 }

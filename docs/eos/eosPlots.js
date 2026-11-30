@@ -156,7 +156,39 @@ async function renderInto(plotId, data, layout) {
   });
 }
 
-/** ctx: { volumes, energies, evParams: [E0,V0,K0,K0Prime] } */
+/** The DATA markers of a chart. customdata = index into the sorted arrays,
+ *  for onEOSPointClick consumers; `labels` (one per point: a file name, a
+ *  frame) go into the hover when given. */
+function dataTrace(xs, ys, yHover, labels, size, axes = {}) {
+  /** @type {any} */
+  const trace = {
+    x: xs, y: ys, customdata: xs.map((_, i) => i), mode: 'markers', type: 'scatter', name: 'Data',
+    marker: { color: COLORS.DATA, size }, ...axes,
+  };
+  if (Array.isArray(labels) && labels.length === xs.length) {
+    trace.text = labels;
+    trace.hovertemplate = `%{text}<br>V = %{x:.4f} Å³<br>${yHover}<extra></extra>`;
+  }
+  return trace;
+}
+
+/** A hollow ring around the point shown in the viewer (same look as the
+ *  Lattice plots), or null when no point is shown. */
+function shownRing(plotId, xs, ys, currentIndex, size, axes = {}) {
+  if (!Number.isInteger(currentIndex) || currentIndex < 0 || currentIndex >= xs.length) return null;
+  if (!Number.isFinite(xs[currentIndex]) || !Number.isFinite(ys[currentIndex])) return null;
+  const isLight = getPlotTheme(plotId) === 'light';
+  return {
+    x: [xs[currentIndex]], y: [ys[currentIndex]], customdata: [currentIndex],
+    mode: 'markers', type: 'scatter', name: 'Shown', showlegend: false, hoverinfo: 'skip',
+    marker: { color: 'rgba(0,0,0,0)', size, line: { color: isLight ? '#121212' : '#ffffff', width: 2 } },
+    ...axes,
+  };
+}
+
+/** ctx: { volumes, energies, evParams: [E0,V0,K0,K0Prime],
+ *         labels?: string[] (hover text per point),
+ *         currentIndex?: number | null (point shown in the viewer, ringed) } */
 export async function plotEV(plotId, ctx, isExpanded = false) {
   const { volumes, energies, evParams } = ctx;
   const vMin = Math.min(...volumes);
@@ -174,11 +206,13 @@ export async function plotEV(plotId, ctx, isExpanded = false) {
   }];
 
   const mScale = markerScale(isExpanded);
+  /** @type {any[]} */
   const data = [
-    // customdata = index into the sorted arrays, for onEOSPointClick consumers.
-    { x: volumes, y: energies, customdata: volumes.map((_, i) => i), mode: 'markers', type: 'scatter', name: 'Data', marker: { color: COLORS.DATA, size: 6 * mScale } },
+    dataTrace(volumes, energies, 'E = %{y:.6f} eV', ctx.labels, 6 * mScale),
     { x: xs, y: ys, mode: 'lines', type: 'scatter', name: 'Fit', line: { color: COLORS.EV_FIT, width: 2 } },
   ];
+  const ring = shownRing(plotId, volumes, energies, ctx.currentIndex, 13 * mScale);
+  if (ring) data.push(ring);
 
   await renderInto(plotId, data, layout);
 }
@@ -189,19 +223,26 @@ export async function plotEV(plotId, ctx, isExpanded = false) {
  *   referenceData: {volumes,pressures,errors} | null,
  *   referenceFit: {params:[V0,K0,K0Prime]} | null,
  *   showErrorPlots: boolean,
+ *   labels?: string[], currentIndex?: number | null (as plotEV's),
  * }
+ * A dataset without pressures (frames with no stress) has pressures and
+ * pvParams null: the card then shows the pressure the E-V fit implies, and
+ * its parameters, with no data markers.
  */
 export async function plotPV(plotId, ctx, isExpanded = false) {
-  const { volumes, pressures, pvParams, evParams, referenceData, referenceFit, showErrorPlots } = ctx;
+  const { volumes, evParams, referenceData, referenceFit, showErrorPlots } = ctx;
+  const pvParams = Array.isArray(ctx.pvParams) && ctx.pvParams.length === 3 ? ctx.pvParams : null;
+  const pressures = Array.isArray(ctx.pressures) && ctx.pressures.length === volumes.length ? ctx.pressures : null;
   const vMin = Math.min(...volumes);
   const vMax = Math.max(...volumes);
   const hasEvCurve = Array.isArray(evParams) && evParams.length === 4;
-  const showPDiff = hasEvCurve && showErrorPlots;
+  if (!pvParams && !hasEvCurve) return;
+  const showPDiff = hasEvCurve && !!pvParams && showErrorPlots;
   const showVDiff = !!(referenceData && referenceFit && showErrorPlots);
   const sizes = fontSizes(isExpanded);
   const mScale = markerScale(isExpanded);
 
-  const pv = fitCurve(vMin, vMax, (V) => birchMurnaghanPressure(V, ...pvParams));
+  const pv = pvParams ? fitCurve(vMin, vMax, (V) => birchMurnaghanPressure(V, ...pvParams)) : null;
   const ev = hasEvCurve ? fitCurve(vMin, vMax, (V) => birchMurnaghanPressure(V, evParams[1], evParams[2], evParams[3])) : null;
 
   const isLight = getPlotTheme(plotId) === 'light';
@@ -274,19 +315,26 @@ export async function plotPV(plotId, ctx, isExpanded = false) {
     },
   };
 
+  const onMain = { xaxis: 'x', yaxis: 'y' };
   /** @type {any[]} */
-  const data = [
-    // customdata = index into the sorted arrays, for onEOSPointClick consumers.
-    { x: volumes, y: pressures, customdata: volumes.map((_, i) => i), mode: 'markers', type: 'scatter', name: 'Data', marker: { color: COLORS.DATA, size: 6 * mScale }, xaxis: 'x', yaxis: 'y' },
-    { x: pv.xs, y: pv.ys, mode: 'lines', type: 'scatter', name: 'P-V Fit', line: { color: COLORS.PV_FIT, width: 2 }, xaxis: 'x', yaxis: 'y' },
-  ];
-  if (ev) {
-    data.push({ x: ev.xs, y: ev.ys, mode: 'lines', type: 'scatter', name: 'P from E-V', line: { color: COLORS.EV_FIT, width: 2, dash: 'dash' }, xaxis: 'x', yaxis: 'y' });
+  const data = [];
+  if (pressures) data.push(dataTrace(volumes, pressures, 'P = %{y:.4f} GPa', ctx.labels, 6 * mScale, onMain));
+  if (pv) {
+    data.push({ x: pv.xs, y: pv.ys, mode: 'lines', type: 'scatter', name: 'P-V Fit', line: { color: COLORS.PV_FIT, width: 2 }, ...onMain });
   }
+  if (ev) {
+    // Dashed next to a P-V fit; the only curve (solid) when there is none.
+    data.push({ x: ev.xs, y: ev.ys, mode: 'lines', type: 'scatter', name: 'P from E-V', line: { color: COLORS.EV_FIT, width: 2, dash: pv ? 'dash' : 'solid' }, ...onMain });
+  }
+  const ring = pressures ? shownRing(plotId, volumes, pressures, ctx.currentIndex, 13 * mScale, onMain) : null;
+  if (ring) data.push(ring);
 
+  // The parameters of the curve the card is about: the P-V fit's, or the
+  // E-V fit's when the data carry no pressures.
+  const [annoV0, annoK0, annoK0Prime] = pvParams ?? evParams.slice(1);
   const mainAnnoX = (mainXDomain[0] + mainXDomain[1]) / 2;
   layout.annotations = [{
-    text: `V₀ = ${pvParams[0].toFixed(2)} Å³<br>K₀ = ${pvParams[1].toFixed(2)} GPa<br>K₀′ = ${pvParams[2].toFixed(2)}`,
+    text: `${pvParams ? '' : 'from E-V<br>'}V₀ = ${annoV0.toFixed(2)} Å³<br>K₀ = ${annoK0.toFixed(2)} GPa<br>K₀′ = ${annoK0Prime.toFixed(2)}`,
     xref: 'paper', yref: 'paper', x: mainAnnoX, y: domains.main[1], xanchor: 'center', yanchor: 'top',
     showarrow: false, bgcolor: layout.legend.bgcolor, bordercolor: '#666666', borderwidth: 1,
     font: { color: fontColor, size: sizes.annotation },
@@ -313,7 +361,9 @@ export async function plotPV(plotId, ctx, isExpanded = false) {
   }
 
   if (showVDiff) {
-    const [V0ev, K0ev, K0Primeev] = [evParams[1], evParams[2], evParams[3]];
+    // V(P) of the E-V fit, or of the P-V fit when the data carry no energy
+    // (evParams[1] used to throw there).
+    const [V0ev, K0ev, K0Primeev] = hasEvCurve ? [evParams[1], evParams[2], evParams[3]] : pvParams;
     const vFineMin = vMin * 0.95, vFineMax = vMax * 1.05;
     const nFine = 1000;
     const fineV = [], fineP = [];

@@ -84,6 +84,21 @@ def fit_failed(params, errors):
     if any(p is None for p in params):
         return 'error'
     return 'no-errors' if any(e is None for e in errors) else None
+
+# Starting guesses for an E-V fit with no P-V fit to start from: the vertex
+# of a parabola through the points for V0 (the lowest point when the vertex
+# lies outside them) and its curvature for K0 = V d2E/dV2, in GPa.
+def estimate_ev_start(volumes, energies):
+    v0 = float(volumes[np.argmin(energies)])
+    k0 = 100.0
+    if len(volumes) >= 3:
+        a, b, _ = np.polyfit(volumes, energies, 2)
+        if a > 0:
+            vertex = -b / (2 * a)
+            if np.min(volumes) <= vertex <= np.max(volumes):
+                v0 = float(vertex)
+            k0 = float(v0 * 2 * a / 0.006241509)
+    return v0, k0
 `;
 
 /** What a fit that could not run at all returns; `failed` lets the panel say
@@ -140,19 +155,78 @@ json.dumps({'params': params, 'errors': errors, 'failed': failed,
   }
 }
 
+/** Fit just the Birch-Murnaghan E-V curve: the pressure-less dataset path
+ *  (frames that carry an energy but no stress). Its starting guesses come
+ *  from the points themselves (estimate_ev_start), not from a P-V fit. E0 in
+ *  the result is the total energy. */
+async function runEVFit(pyodide, volumes, energies) {
+  pyodide.globals.set('js_ev_volumes', volumes);
+  pyodide.globals.set('js_ev_energies', energies);
+
+  const pythonCode = `${BM_PYTHON_FUNCTIONS}
+import json
+
+volumes = np.array(js_ev_volumes)
+energies = np.array(js_ev_energies)
+min_energy = float(np.min(energies))
+v0_initial, k0_initial = estimate_ev_start(volumes, energies)
+
+try:
+    popt, pcov = curve_fit(
+        lambda V, E0, V0, K0, K0Prime: birch_murnaghan_energy(V, E0, V0, K0, K0Prime) + min_energy,
+        volumes, energies,
+        p0=[0.0, v0_initial, k0_initial, 4.0], maxfev=5000
+    )
+    errors = fit_errors(pcov, 4)
+    res = energies - (birch_murnaghan_energy(volumes, *popt) + min_energy)
+    rms = finite_or_none(np.sqrt(np.mean(res ** 2)))
+    max_res = finite_or_none(np.max(np.abs(res)))
+    params = [finite_or_none(x) for x in popt]
+    failed = fit_failed(params, errors)
+except Exception:
+    params = [0.0, v0_initial, k0_initial, 4.0]
+    errors = [None, None, None, None]
+    rms = 0.0
+    max_res = 0.0
+    failed = 'not-converged'
+
+json.dumps({'params': params, 'errors': errors, 'failed': failed,
+            'fitStats': {'rms': rms, 'maxRes': max_res, 'nPoints': int(len(energies))}},
+           allow_nan=False)
+`;
+
+  try {
+    const result = JSON.parse(await pyodide.runPythonAsync(pythonCode));
+    if (result.params[0] != null) result.params[0] += Math.min(...energies);
+    return result;
+  } catch (error) {
+    console.error('E-V fit failed:', error);
+    return nullResult(4);
+  }
+}
+
 /**
  * Fit the P-V curve, and the E-V curve too if energies are provided (a
- * P/V-only dataset skips the E-V fit and returns evResult: null).
- * Returns { pvResult: {params:[V0,K0,K0Prime], errors, fitStats}, evResult:
- * {params:[E0,V0,K0,K0Prime], errors, fitStats} | null } — E0 is the total
- * energy (not an offset from minEnergy).
+ * P/V-only dataset skips the E-V fit and returns evResult: null; an E/V-only
+ * one — pressures null — skips the P-V fit and returns pvResult: null).
+ * Returns { pvResult: {params:[V0,K0,K0Prime], errors, fitStats} | null,
+ * evResult: {params:[E0,V0,K0,K0Prime], errors, fitStats} | null } — E0 is
+ * the total energy (not an offset from minEnergy).
+ * @param {number[]} volumes
+ * @param {number[] | null} energies
+ * @param {number[] | null} pressures
  * @param {(text: string) => void} [onStatus]
  */
 export async function fitEOS(volumes, energies, pressures, onStatus = () => {}) {
   const pyodide = await ensurePyodideReady(onStatus);
   onStatus('Fitting with SciPy…');
   const hasEnergy = Array.isArray(energies) && energies.length > 0;
+  const hasPressure = Array.isArray(pressures) && pressures.length > 0;
 
+  if (!hasPressure) {
+    const evResult = hasEnergy ? await runEVFit(pyodide, volumes, energies) : nullResult(4);
+    return { pvResult: null, evResult };
+  }
   if (!hasEnergy) {
     const pvResult = await runPVFit(pyodide, volumes, pressures);
     return { pvResult, evResult: null };

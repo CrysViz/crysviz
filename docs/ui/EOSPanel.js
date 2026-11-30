@@ -1,9 +1,21 @@
-// EOS (Birch-Murnaghan equation-of-state) fitting control window: reads a
+// EOS (Birch-Murnaghan equation-of-state) fitting control window: takes a
 // Pressure/Energy/Volume dataset, fits it with SciPy (via Pyodide) and shows
 // the fit parameters; the E-V/P-V plots live in their own window
 // (EOSPlotsPanel.js, defaulting to the wide side dock), which THIS module
 // activates whenever there is something to show — a dataset loaded or re-fit
 // opens it, resetting the fit closes it.
+//
+// Three dataset sources, one at a time:
+//   - loaded structures (fitFromStructures): the checked Files-table rows,
+//     each at its last or shown frame (a set of relaxations), or every frame
+//     of a trajectory — volume from the cell, energy and pressure (stress
+//     trace / 3) from each frame. The fit then FOLLOWS its source: ticking or
+//     unticking rows, a new step, a grown trajectory refit it, like the
+//     Lattice Analysis plots follow theirs;
+//   - a potential-computed scan (ingestComputedScan);
+//   - a P/E/V data file (handlePrimaryFile).
+// Whenever the dataset's points are frames, a click on a plotted point shows
+// that frame, and the frame on screen is ringed in both plots.
 
 import { CONVERSION_FACTORS, detectColumns, parseReferenceData, formatParam } from '../eos/eosMath.js';
 import { fitEOS, fitReferencePV } from '../eos/eosFit.js';
@@ -13,7 +25,11 @@ import { setRedrawHandler, setPlotVisible, getShowErrorPlots } from './EOSPlotsP
 import { openPanel, closePanel, getPanel } from './panels/PanelManager.js';
 import { ensureActiveCalculator, snapshotCurrentStructure } from './BackendPanel/AtomisticPanels.js';
 import { mountPotentialNotice, potentialLabel, potentialSource } from '../atomistic/potentialNotice.js';
-import { createRow, updateRow, selectStructure } from './FileBrowswerPanel.js';
+import { createRow, updateRow, selectStructure, onRowOrderChange } from './FileBrowswerPanel.js';
+import { selectedTrajectoryContainer, checkedStructurePoints, trajectoryPoints } from './filesTablePoints.js';
+import { latticePointSeries } from '../lattice/latticeSeries.js';
+import { eosDatasetFromSeries } from '../eos/eosPoints.js';
+import { onActiveStructureChange } from '../state/structures.js';
 import { TrajectoryContainer } from '../model/index.js';
 import { fileBrowser, structureShip, general } from '../state/store.js';
 import { JOBS_CHANGED, cancelJob, runningJob, startJob } from '../host/jobs.js';
@@ -30,13 +46,41 @@ const state = {
   referenceFit: null,
   minEnergy: null,
   units: { energy: 'eV', pressure: 'GPa', volume: 'Å³' },
-  // Potential-computed scan (see ingestComputedScan): the per-point structures,
-  // sorted by volume 1:1 with the plotted data (= plot customdata index), and
-  // the "EOS scan (…)" file-browser <tr> they live under. The row's index is
-  // re-derived from the table at click time — rows can be deleted/reordered.
-  computedStructures: null,
+  // The frames behind the plotted points, sorted by volume 1:1 with the
+  // plotted data (= plot customdata index): {container, step} each, plus a
+  // hover label. Set for a dataset of loaded structures and for a computed
+  // scan (its frames in its file-browser row); null for a data file. Rows
+  // are looked up from the container at click time — rows can be deleted or
+  // reordered. pointMatch says which point is "the one on screen": 'frame'
+  // (same container and step) or 'row' (same container — a checked row's
+  // point, whichever of its frames is shown).
+  framePoints: null,
+  frameLabels: null,
+  pointMatch: 'frame',
+  // The computed scan's file-browser <tr>: a re-run refreshes it in place.
   computedRow: null,
+  // The loaded-structures source the fit follows (fitFromStructures), or
+  // null: {source: 'selected' | 'trajectory', frame: 'last' | 'shown',
+  // container (the trajectory, pinned when the fit started)}.
+  follow: null,
+  // What the followed fit was made from: refit only when it changes.
+  followKey: null,
 };
+
+// The "From loaded structures" choices, kept across rebuilds (a structure
+// switch rebuilds this window): which set ('auto' until picked: the checked
+// rows when any are ticked, else the selected trajectory) and which frame of
+// each checked row is its point.
+let structSourceChoice = 'auto';
+let structFrameChoice = 'last';
+
+/** Only the newest fit may show its result (fast unit switches, a followed
+ *  source changing while SciPy runs). */
+let fitGeneration = 0;
+/** Only the newest loaded-structures read may go on to fit. */
+let structToken = 0;
+
+const PANEL_BODY_ID = 'cvPanelBody-eos';
 
 // Compute and Stop follow the job list (host/jobs.js), whoever started the
 // run: a scan is an eos job, as the host's run_eos, so a panel rebuild
@@ -50,20 +94,34 @@ function syncComputeButtons() {
 }
 document.addEventListener(JOBS_CHANGED, syncComputeButtons);
 
+/** The dataset in Å³ / eV / GPa, sorted by volume (stably: a dataset that
+ *  arrives sorted keeps its order, so plot indices still match its frames).
+ *  `native` data (loaded structures, a computed scan) is already in those
+ *  units: the window's unit selectors are for data files only. Energies or
+ *  pressures may be absent (null). */
 function toSI(columnData, units) {
+  const factor = (kind, unit) => (columnData.native ? 1 : (CONVERSION_FACTORS[kind][unit] ?? 1));
   const hasEnergy = Array.isArray(columnData.energies);
-  const volumes = columnData.volumes.map((v) => v * (CONVERSION_FACTORS.volume[units.volume] ?? 1));
-  const energies = hasEnergy ? columnData.energies.map((e) => e * (CONVERSION_FACTORS.energy[units.energy] ?? 1)) : null;
-  const pressures = columnData.pressures.map((p) => p * (CONVERSION_FACTORS.pressure[units.pressure] ?? 1));
-  const combined = volumes.map((v, i) => ({ v, e: hasEnergy ? energies[i] : null, p: pressures[i] })).sort((a, b) => a.v - b.v);
+  const hasPressure = Array.isArray(columnData.pressures);
+  const volumes = columnData.volumes.map((v) => v * factor('volume', units.volume));
+  const energies = hasEnergy ? columnData.energies.map((e) => e * factor('energy', units.energy)) : null;
+  const pressures = hasPressure ? columnData.pressures.map((p) => p * factor('pressure', units.pressure)) : null;
+  const combined = volumes.map((v, i) => ({ v, e: hasEnergy ? energies[i] : null, p: hasPressure ? pressures[i] : null }))
+    .sort((a, b) => a.v - b.v);
   return {
     volumes: combined.map((d) => d.v),
     energies: hasEnergy ? combined.map((d) => d.e) : null,
-    pressures: combined.map((d) => d.p),
+    pressures: hasPressure ? combined.map((d) => d.p) : null,
   };
 }
 
+// The status and data lines, kept for the window's rebuilds: a structure
+// switch — a click on a plotted frame, too — rebuilds this window's body.
+let statusText = '';
+let dataInfoText = '';
+
 function setStatus(container, text) {
+  statusText = text;
   const el = container.querySelector('.eos-status');
   if (el) el.textContent = text;
 }
@@ -76,6 +134,19 @@ function setPyodideStatus(container, text) {
 function setComputeStatus(container, text) {
   const el = container.querySelector('.eos-compute-status');
   if (el) el.textContent = text;
+}
+
+/** The line under the data sources that says what the fitted data are. */
+function setDataInfo(container, text) {
+  dataInfoText = text;
+  const el = container?.querySelector('.eos-column-info');
+  if (el) el.textContent = text;
+}
+
+/** The window's body when its content is built, else null. */
+function builtBody() {
+  const body = document.getElementById(PANEL_BODY_ID);
+  return body?.querySelector('.eos-results') ? body : null;
 }
 
 function isPlotExpanded(plotId) {
@@ -92,22 +163,43 @@ function ensurePlotsWindowOpen() {
   openPanel('eosPlots');
 }
 
+/** Index (into the plotted, volume-sorted data) of the point on screen in
+ *  the viewer, or null — see state.pointMatch. */
+function shownPointIndex() {
+  const points = state.framePoints;
+  if (!points?.length) return null;
+  const shown = structureShip.container[fileBrowser.selectedRowIndex];
+  if (!shown) return null;
+  const step = Number.isInteger(fileBrowser.stepInput) ? fileBrowser.stepInput : 0;
+  const k = state.pointMatch === 'row'
+    ? points.findIndex((p) => p.container === shown)
+    : points.findIndex((p) => p.container === shown && p.step === step);
+  return k >= 0 ? k : null;
+}
+
 async function redraw(plotId) {
   const isExpanded = isPlotExpanded(plotId);
   // Reset clears the fitted result and its source data separately. A queued
   // redraw can observe the result after its volumes are gone; cancel it.
   if (!state.volumes?.length) return;
+  const pointCtx = {
+    labels: state.frameLabels?.length === state.volumes.length ? state.frameLabels : null,
+    currentIndex: state.framePoints?.length === state.volumes.length ? shownPointIndex() : null,
+  };
   if (plotId === 'ev-plot' && state.evResult) {
-    await plotEV('ev-plot', { volumes: state.volumes, energies: state.energies, evParams: state.evResult.params }, isExpanded);
-  } else if (plotId === 'pv-plot' && state.pvResult) {
+    await plotEV('ev-plot', { volumes: state.volumes, energies: state.energies, evParams: state.evResult.params, ...pointCtx }, isExpanded);
+  } else if (plotId === 'pv-plot' && (state.pvResult || state.evResult)) {
+    // Without pressures (frames with no stress) the card shows the pressure
+    // the E-V fit implies.
     await plotPV('pv-plot', {
       volumes: state.volumes,
       pressures: state.pressures,
-      pvParams: state.pvResult.params,
+      pvParams: state.pvResult?.params ?? null,
       evParams: state.evResult?.params,
       referenceData: state.referenceRaw,
       referenceFit: state.referenceFit,
       showErrorPlots: getShowErrorPlots(),
+      ...pointCtx,
     }, isExpanded);
   }
 }
@@ -119,15 +211,18 @@ function formatStat(value, unit) {
 
 function updateResultsUI(container) {
   const { pvResult, evResult } = state;
-  if (!pvResult) return;
+  if (!pvResult && !evResult) return;
 
   const q = (sel) => container.querySelector(sel);
-  q('#eos-pv-V0').textContent = `${formatParam(pvResult.params[0], pvResult.errors?.[0])} Å³`;
-  q('#eos-pv-K0').textContent = `${formatParam(pvResult.params[1], pvResult.errors?.[1])} GPa`;
-  q('#eos-pv-K0Prime').textContent = formatParam(pvResult.params[2], pvResult.errors?.[2]);
-  q('#eos-pv-rms').textContent = formatStat(pvResult.fitStats.rms, 'GPa');
-  q('#eos-pv-maxres').textContent = formatStat(pvResult.fitStats.maxRes, 'GPa');
-  q('#eos-pv-points').textContent = String(pvResult.fitStats.nPoints);
+  container.querySelector('.eos-pv-results').hidden = !pvResult;
+  if (pvResult) {
+    q('#eos-pv-V0').textContent = `${formatParam(pvResult.params[0], pvResult.errors?.[0])} Å³`;
+    q('#eos-pv-K0').textContent = `${formatParam(pvResult.params[1], pvResult.errors?.[1])} GPa`;
+    q('#eos-pv-K0Prime').textContent = formatParam(pvResult.params[2], pvResult.errors?.[2]);
+    q('#eos-pv-rms').textContent = formatStat(pvResult.fitStats.rms, 'GPa');
+    q('#eos-pv-maxres').textContent = formatStat(pvResult.fitStats.maxRes, 'GPa');
+    q('#eos-pv-points').textContent = String(pvResult.fitStats.nPoints);
+  }
 
   container.querySelector('.eos-ev-results').hidden = !evResult;
   if (evResult) {
@@ -168,10 +263,18 @@ function unconvergedStatus(fits) {
   return parts.join(' ');
 }
 
-async function fitAndDisplay(container) {
+/**
+ * Fit state.originalColumnData and show it. `openPlots` (default) opens the
+ * plots window first; a refit of a followed source passes false, so a
+ * plots window the user closed stays closed (it still draws when open).
+ * Resolves to the fit, or null when it could not run or a newer fit took
+ * over while SciPy was busy.
+ */
+async function fitAndDisplay(container, { openPlots = true } = {}) {
+  const generation = ++fitGeneration;
   // A dataset is loaded (or re-fit) — open the plots window BEFORE drawing so
   // the plot elements exist and the user sees the result appear.
-  ensurePlotsWindowOpen();
+  if (openPlots) ensurePlotsWindowOpen();
   // The previous file's results must not stay up while this one is fitted,
   // nor after its fit fails, as if they were this file's.
   await clearShownFit(container);
@@ -186,12 +289,14 @@ async function fitAndDisplay(container) {
     setStatus(container, 'Fitting with SciPy…');
     const { pvResult, evResult } = await fitEOS(si.volumes, si.energies, si.pressures,
       (text) => setPyodideStatus(container, text));
+    if (generation !== fitGeneration) return null; // a newer dataset is being fitted
+    setPyodideStatus(container, 'Fit engine: SciPy');
     // A fit that could not run shows nothing; one that did not converge shows
     // its starting guesses, and says so (both used to read "Fit complete.").
     if ([pvResult, evResult].some((r) => r?.failed === 'error')) {
       setStatus(container, 'Error: the fit failed (details in the browser console). Check the detected columns and units.');
       closePanel('eosPlots');
-      return;
+      return null;
     }
     const unconverged = unconvergedStatus([['P–V', pvResult], ['E–V', evResult]]);
     state.pvResult = pvResult;
@@ -199,11 +304,13 @@ async function fitAndDisplay(container) {
 
     updateResultsUI(container);
     setPlotVisible('ev-plot', !!evResult);
+    setPlotVisible('pv-plot', true);
     if (evResult) await redraw('ev-plot');
     await redraw('pv-plot');
     setStatus(container, unconverged || 'Fit complete.');
     return { pvResult, evResult };
   } catch (error) {
+    if (generation !== fitGeneration) return null;
     setStatus(container, `Error: ${error.message}`);
     console.error(error);
     await clearShownFit(container);
@@ -220,16 +327,20 @@ async function resetFit(container) {
   state.pvResult = null;
   state.evResult = null;
   state.minEnergy = null;
-  // Computed-scan teardown: drop the structures and unhook the plot clicks.
-  // The scan's file-browser row (a loaded trajectory like any other) stays —
-  // Reset clears the FIT, and a re-run reuses/refreshes that row anyway.
-  state.computedStructures = null;
-  wireComputedPointClicks();
+  fitGeneration += 1; // a fit still running must not show up after the reset
+  // Frame-backed teardown: stop following, drop the frames and unhook the
+  // plot clicks. The frames' rows (a computed scan's row is a loaded
+  // trajectory like any other) stay — Reset clears the FIT, and a re-run
+  // reuses/refreshes a scan's row anyway.
+  setFramePoints(null);
+  state.follow = null;
+  state.followKey = null;
+  structToken += 1;
+  updateStructControls();
   setComputeStatus(container, '');
   const fileInput = container.querySelector('#eosFileInput');
   if (fileInput) fileInput.value = '';
-  const info = container.querySelector('.eos-column-info');
-  if (info) info.innerHTML = '';
+  setDataInfo(container, '');
   container.querySelector('.eos-results').hidden = true;
   setPlotVisible('ev-plot', false);
   // Nothing left to show — close the plots window immediately (it reopens on
@@ -246,13 +357,15 @@ async function handlePrimaryFile(container, file) {
   try {
     const columnData = detectColumns(lines);
     state.originalColumnData = columnData;
+    // A file's points are no frames, and it replaces a followed source.
+    stopFollowing();
+    setFramePoints(null);
 
-    const info = container.querySelector('.eos-column-info');
     const { p, e, v, headers, hasHeaders, hasEnergy } = columnData.columnInfo;
-    info.innerHTML = `Detected columns — Pressure: ${p + 1}${hasHeaders ? ` ("${headers[p]}")` : ''},
-      Volume: ${v + 1}${hasHeaders ? ` ("${headers[v]}")` : ''}${hasEnergy
+    setDataInfo(container, `${file.name}: detected columns — Pressure: ${p + 1}${hasHeaders ? ` ("${headers[p]}")` : ''}, `
+      + `Volume: ${v + 1}${hasHeaders ? ` ("${headers[v]}")` : ''}${hasEnergy
         ? `, Energy: ${e + 1}${hasHeaders ? ` ("${headers[e]}")` : ''}`
-        : ' — no Energy column found, P-V only'}`;
+        : ' — no Energy column found, P-V only'}`);
   } catch (error) {
     setStatus(container, `Error: ${error.message}`);
     console.error(error);
@@ -263,10 +376,11 @@ async function handlePrimaryFile(container, file) {
 
 /** Register (or refresh, on a re-run) the computed scan as a file-browser row
  *  named eos_<potential>_<source row> — each point's structure is a frame, so
- *  the scan is scrubbable/selectable like any loaded trajectory. */
+ *  the scan is scrubbable/selectable like any loaded trajectory. Returns the
+ *  row's container (null without a Files table). */
 function registerScanRow(scan, potential) {
   const tbody = document.querySelector('#objectTable tbody');
-  if (!tbody) return;
+  if (!tbody) return null;
   const source = structureShip.container[fileBrowser.selectedRowIndex]?.fileName ?? 'structure';
   let name = `eos_${potential}_${source}`;
   const row = state.computedRow;
@@ -292,7 +406,7 @@ function registerScanRow(scan, potential) {
       rebuilt.displaySizes = rowIndex === fileBrowser.selectedRowIndex ? null : container.displaySizes;
       structureShip.container[rowIndex] = rebuilt;
       updateRow(row, { name, traj: scan.structures.length, step: 1 });
-      return;
+      return rebuilt;
     }
   }
   const container = TrajectoryContainer.fromStructures(name, scan.structures);
@@ -302,22 +416,26 @@ function registerScanRow(scan, potential) {
   const newRow = createRow({ name, traj: scan.structures.length, step: 1 });
   tbody.appendChild(newRow);
   state.computedRow = newRow;
+  return container;
 }
 
-/** Point plot clicks at the computed structures — or unhook them when there
- *  is no computed scan (file-loaded datasets have no structures to show). */
-function wireComputedPointClicks() {
-  if (!state.computedStructures) {
-    onEOSPointClick('ev-plot', null);
-    onEOSPointClick('pv-plot', null);
-    return;
-  }
-  const handler = (pointIndex) => {
-    const row = state.computedRow;
-    if (!row || !row.isConnected) return;
-    const rowIndex = Array.from(row.parentElement.children).indexOf(row);
-    selectStructure(rowIndex, Number(pointIndex));
-  };
+/** Show the frame behind plotted point `pointIndex`: its row (looked up at
+ *  click time) at its step. */
+function showFramePoint(pointIndex) {
+  const point = state.framePoints?.[Number(pointIndex)];
+  if (!point) return;
+  const rowIndex = structureShip.container.indexOf(point.container);
+  if (rowIndex < 0) return; // its row was deleted
+  selectStructure(rowIndex, point.step);
+}
+
+/** Set the frames behind the plotted points (null: the points are no frames,
+ *  e.g. a data file) and point the plot clicks at them — or unhook them. */
+function setFramePoints(points, labels = null, match = 'frame') {
+  state.framePoints = points?.length ? points : null;
+  state.frameLabels = state.framePoints ? labels : null;
+  state.pointMatch = match;
+  const handler = state.framePoints ? showFramePoint : null;
   onEOSPointClick('ev-plot', handler);
   onEOSPointClick('pv-plot', handler);
 }
@@ -350,20 +468,20 @@ export async function ingestComputedScan(scan, { potential = general.atomisticPo
     volumes: [...scan.volumes],
     energies: [...scan.energies],
     pressures: [...scan.pressures],
+    native: true,
     columnInfo: { p: 2, e: 1, v: 0, headers: null, hasHeaders: false, hasEnergy: true },
   };
-  state.computedStructures = Array.isArray(scan.structures) && scan.structures.length
-    ? scan.structures
-    : null;
+  // A computed scan replaces a followed source.
+  stopFollowing();
+  const hasStructures = Array.isArray(scan.structures) && scan.structures.length === scan.volumes.length;
+  // The scan's frames, as the row holds them: point k is frame k (the scan
+  // arrives sorted by volume).
+  const scanContainer = hasStructures ? registerScanRow(scan, potential) : null;
+  setFramePoints(scanContainer ? Array.from({ length: scan.volumes.length }, (_, step) => ({ container: scanContainer, step })) : null,
+    scanContainer ? scan.volumes.map((_, k) => `point ${k + 1} (frame ${k + 1})`) : null);
 
-  const info = container.querySelector('.eos-column-info');
-  if (info) {
-    info.textContent = `Computed with ${label}: ${scan.volumes.length} points`
-      + (state.computedStructures ? ' — click a plot point to view its structure.' : '');
-  }
-
-  if (state.computedStructures) registerScanRow(scan, potential);
-  wireComputedPointClicks();
+  setDataInfo(container, `Computed with ${label}: ${scan.volumes.length} points`
+    + (state.framePoints ? ' — click a plot point to view its structure.' : ''));
   return fitAndDisplay(container);
 }
 
@@ -438,6 +556,216 @@ function runComputeFromPotential(container) {
   }
 }
 
+// ---- from loaded structures ---------------------------------------------------
+
+const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+
+/** The set "Fit structures" would fit now: the user's pick when it has
+ *  points, else ('auto') the checked rows when any are ticked, else the
+ *  selected trajectory. null when neither has anything. */
+function structSourceNow() {
+  const hasTrajectory = !!selectedTrajectoryContainer();
+  const nChecked = checkedStructurePoints().length;
+  if (structSourceChoice === 'trajectory') return hasTrajectory ? 'trajectory' : null;
+  if (structSourceChoice === 'selected') return 'selected';
+  if (nChecked > 0) return 'selected';
+  return hasTrajectory ? 'trajectory' : 'selected';
+}
+
+/** The followed source's points, in source order (null: its trajectory row
+ *  is gone). */
+function followPoints(follow) {
+  if (follow.source === 'trajectory') {
+    return structureShip.container.includes(follow.container) ? trajectoryPoints(follow.container) : null;
+  }
+  return checkedStructurePoints({ frame: follow.frame });
+}
+
+/** Hover label of a point: the row name, with the frame when the row has
+ *  several (a trajectory source's points are all frames of one row). */
+function pointLabel(point, source) {
+  if (source === 'trajectory') return `frame ${point.step + 1}`;
+  return point.container.structures.length > 1 ? `${point.name} · frame ${point.step + 1}` : point.name;
+}
+
+/** What a set of points and their numbers fit to: refit only when it moves. */
+function followKeyOf(points, series) {
+  return JSON.stringify([
+    points.map((p) => [structureShip.container.indexOf(p.container), p.step]),
+    series.volume, series.energy, series.pressure,
+  ]);
+}
+
+/** The "From loaded structures" line: what the fit follows, or what Fit
+ *  structures would take. */
+function updateStructControls() {
+  const body = document.getElementById(PANEL_BODY_ID);
+  const sourceSel = /** @type {HTMLSelectElement|null} */ (body?.querySelector('#eosStructSource'));
+  if (!sourceSel) return;
+  const nChecked = checkedStructurePoints().length;
+  const trajectory = selectedTrajectoryContainer();
+  const selectedOpt = sourceSel.querySelector('option[value="selected"]');
+  selectedOpt.textContent = `Checked structures (${nChecked})`;
+  const trajOpt = sourceSel.querySelector('option[value="trajectory"]');
+  trajOpt.textContent = trajectory ? `Selected trajectory (${trajectory.structures.length} frames)` : 'Selected trajectory';
+  trajOpt.disabled = !trajectory && state.follow?.source !== 'trajectory';
+  sourceSel.value = state.follow?.source ?? structSourceNow() ?? 'selected';
+  const frameSel = /** @type {HTMLSelectElement|null} */ (body.querySelector('#eosStructFrame'));
+  if (frameSel) {
+    frameSel.value = structFrameChoice;
+    frameSel.disabled = sourceSel.value === 'trajectory';
+  }
+  const fitBtn = body.querySelector('#eosStructFitBtn');
+  if (fitBtn) fitBtn.textContent = state.follow ? 'Refit structures' : 'Fit structures';
+}
+
+/** The data line for a fit of loaded structures. */
+function structureInfo(follow, nPoints, notes) {
+  const what = follow.source === 'trajectory'
+    ? `${follow.container?.fileName ?? 'trajectory'}: ${plural(nPoints, 'frame')}.`
+    : `${plural(nPoints, 'checked structure')}, each at its ${follow.frame} frame (follows the ticks in the Files window).`;
+  return [what, ...notes, ...(nPoints ? ['Click a plot point to view its structure.'] : [])].join(' ');
+}
+
+/**
+ * Fit the followed loaded-structures source (state.follow) — read every
+ * point's volume, energy and pressure from its frame, build the dataset
+ * (eos/eosPoints.js) and fit it like a loaded file. `explicit` (the Fit
+ * button) opens the plots window and always refits; a follow-up refit
+ * (`explicit` false) runs only when the points or their numbers changed,
+ * and otherwise just moves the shown-point ring. Resolves to the fit, or
+ * null when nothing was fitted (the window says why).
+ */
+async function fitFromStructures({ explicit = false } = {}) {
+  const follow = state.follow;
+  const body = builtBody();
+  if (!follow || !body) return null;
+  const token = ++structToken;
+  const points = followPoints(follow);
+  if (!points) {
+    // The followed trajectory's row was deleted: keep its fit, stop following.
+    if (!explicit) return null;
+    stopFollowing();
+    setStatus(body, 'The trajectory is no longer loaded.');
+    return null;
+  }
+  const series = await latticePointSeries(points);
+  if (token !== structToken || state.follow !== follow) return null; // superseded
+  const key = followKeyOf(points, series);
+  if (!explicit && key === state.followKey) {
+    safeRedraw('ev-plot');
+    safeRedraw('pv-plot');
+    return null;
+  }
+  state.followKey = key;
+
+  const dataset = eosDatasetFromSeries(series, { names: points.map((p) => pointLabel(p, follow.source)) });
+  if (dataset.error) {
+    // Nothing fittable now (too few rows ticked, no energies or stresses):
+    // the previous fit belongs to other points, so it goes. Following goes
+    // on — ticking more rows fits again.
+    fitGeneration += 1;
+    state.originalColumnData = null;
+    state.volumes = null;
+    setFramePoints(null);
+    await clearShownFit(body);
+    const hint = follow.source === 'selected' && dataset.order.length < 3
+      ? ' Tick the structures to fit in the Files window (3 or more).' : '';
+    setDataInfo(body, structureInfo(follow, dataset.order.length, dataset.notes));
+    setStatus(body, `${dataset.error}${hint}`);
+    return null;
+  }
+
+  // native: in Å³ / eV / GPa already — the unit selectors (and state.units,
+  // which mirrors them for the next data file) are left alone.
+  state.originalColumnData = {
+    volumes: dataset.volumes,
+    energies: dataset.energies,
+    pressures: dataset.pressures,
+    native: true,
+    columnInfo: { p: 2, e: 1, v: 0, headers: null, hasHeaders: false, hasEnergy: !!dataset.energies },
+  };
+  const used = dataset.order.map((i) => points[i]);
+  setFramePoints(used.map(({ container, step }) => ({ container, step })),
+    used.map((p) => pointLabel(p, follow.source)),
+    follow.source === 'selected' ? 'row' : 'frame');
+  setDataInfo(body, structureInfo(follow, used.length, dataset.notes));
+  return fitAndDisplay(body, { openPlots: explicit });
+}
+
+/** The Fit structures button: start following the chosen set and fit it. */
+function startFollowing() {
+  const body = builtBody();
+  if (!body) return Promise.resolve(null);
+  const source = structSourceNow();
+  if (source === 'trajectory' && !selectedTrajectoryContainer()) {
+    setStatus(body, 'Select a trajectory (a file with 2+ frames) in the Files window first.');
+    return Promise.resolve(null);
+  }
+  state.follow = {
+    source,
+    frame: structFrameChoice,
+    container: source === 'trajectory' ? selectedTrajectoryContainer() : null,
+  };
+  state.followKey = null;
+  updateStructControls();
+  return fitFromStructures({ explicit: true });
+}
+
+/** A file or a computed scan took over: the fit no longer follows. */
+function stopFollowing() {
+  state.follow = null;
+  state.followKey = null;
+  structToken += 1;
+  updateStructControls();
+}
+
+function safeFitFromStructures(options) {
+  fitFromStructures(options).catch((error) => {
+    const body = builtBody();
+    if (body) setStatus(body, `Error: ${error.message}`);
+    console.error(error);
+  });
+}
+
+// A followed source refits when its points change: a row ticked or unticked,
+// a step box edited (frame 'shown'), a row moved or deleted, a trajectory
+// that grew. Debounced — a scrubbed step box fires on every frame — and
+// cheap when nothing changed (fitFromStructures compares the numbers and
+// then only moves the shown-point ring). Registered once at module load,
+// like Lattice Analysis's: the Files table body is rebuilt by the file
+// browser, and the follow must go on while this window is folded.
+let followTimer = 0;
+function scheduleFollowRefresh(delay = 250) {
+  updateStructControls();
+  if (!state.follow) return;
+  clearTimeout(followTimer);
+  followTimer = window.setTimeout(() => safeFitFromStructures({ explicit: false }), delay);
+}
+document.addEventListener('change', (e) => {
+  const target = /** @type {HTMLElement} */ (e.target);
+  if (!(target instanceof HTMLInputElement) || target.type !== 'checkbox') return;
+  if (!target.closest('#objectTable tbody')) return;
+  scheduleFollowRefresh();
+});
+document.addEventListener('input', (e) => {
+  const target = /** @type {HTMLElement} */ (e.target);
+  if (!(target instanceof HTMLInputElement) || target.type !== 'number') return;
+  if (!target.closest('#objectTable tbody')) return;
+  scheduleFollowRefresh();
+});
+onRowOrderChange(() => scheduleFollowRefresh());
+// A selection settled (row click, step change, a plot click): the ring moves
+// to the frame on screen, and a followed source re-reads its points.
+onActiveStructureChange(() => {
+  if (state.follow) {
+    scheduleFollowRefresh();
+  } else if (state.framePoints) {
+    safeRedraw('ev-plot');
+    safeRedraw('pv-plot');
+  }
+});
+
 /** Recompute state.referenceRaw from the raw parsed file using the current
  *  volume divisor (primitive/conventional cell conversion). Pure/sync so
  *  callers can redraw the scatter immediately, without waiting on a re-fit. */
@@ -456,7 +784,7 @@ async function refitReference(container) {
   if (!state.referenceRawParsed) return;
   // Reference curves render into the P-V plot, which only exists once a
   // primary fit produced something to show.
-  if (state.pvResult) ensurePlotsWindowOpen();
+  if (state.pvResult || state.evResult) ensurePlotsWindowOpen();
   rescaleReference();
   // Move the scatter points immediately (doesn't need a re-fit); the fitted
   // reference curve below catches up once SciPy responds.
@@ -532,31 +860,26 @@ export function addEOSPanel(target = 'cvPanelBody-eos') {
   if (!container) return;
 
   container.innerHTML = `
-    <div class="control-group eos-units-group">
-      <label class="eos-group-label">Input Units (results always shown in Å³ / eV / GPa)</label>
+    <div class="control-group eos-structures-group">
+      <label class="eos-group-label">From loaded structures</label>
       <div class="eos-unit-list">
-        <div class="eos-unit-row">
-          <label for="eosEnergyUnits">Energy</label>
-          <select id="eosEnergyUnits">
-            <option value="eV">eV</option>
-            <option value="Ry">Ry</option>
-            <option value="Hartree">Hartree</option>
+        <div class="eos-unit-row" title="Which structures are the points: the rows ticked in the Files window, or every frame of the selected trajectory">
+          <label for="eosStructSource">Source</label>
+          <select id="eosStructSource">
+            <option value="selected">Checked structures (0)</option>
+            <option value="trajectory">Selected trajectory</option>
           </select>
         </div>
-        <div class="eos-unit-row">
-          <label for="eosPressureUnits">Pressure</label>
-          <select id="eosPressureUnits">
-            <option value="GPa">GPa</option>
-            <option value="kBar">kBar</option>
+        <div class="eos-unit-row" title="Which frame of each checked row is its point: the last (a relaxation's end point) or the one its step box shows">
+          <label for="eosStructFrame">Frame of each</label>
+          <select id="eosStructFrame">
+            <option value="last">Last</option>
+            <option value="shown">Shown</option>
           </select>
         </div>
-        <div class="eos-unit-row">
-          <label for="eosVolumeUnits">Volume</label>
-          <select id="eosVolumeUnits">
-            <option value="Å³">Å³</option>
-            <option value="Bohr³">Bohr³</option>
-          </select>
-        </div>
+      </div>
+      <div class="eos-primary-actions-row">
+        <button type="button" id="eosStructFitBtn" class="eos-pane-btn" title="Fit the volume, energy and pressure of these structures; the fit then follows the Files window">Fit structures</button>
       </div>
     </div>
 
@@ -596,13 +919,34 @@ export function addEOSPanel(target = 'cvPanelBody-eos') {
       </div>
     </details>
 
-    <div class="control-group">
+    <div class="control-group eos-units-group">
+      <label class="eos-group-label">From a data file (results always in Å³ / eV / GPa)</label>
+      <div class="eos-unit-list">
+        <div class="eos-unit-row">
+          <label for="eosEnergyUnits">Energy</label>
+          <select id="eosEnergyUnits">
+            <option value="eV">eV</option>
+            <option value="Ry">Ry</option>
+            <option value="Hartree">Hartree</option>
+          </select>
+        </div>
+        <div class="eos-unit-row">
+          <label for="eosPressureUnits">Pressure</label>
+          <select id="eosPressureUnits">
+            <option value="GPa">GPa</option>
+            <option value="kBar">kBar</option>
+          </select>
+        </div>
+        <div class="eos-unit-row">
+          <label for="eosVolumeUnits">Volume</label>
+          <select id="eosVolumeUnits">
+            <option value="Å³">Å³</option>
+            <option value="Bohr³">Bohr³</option>
+          </select>
+        </div>
+      </div>
       <div class="eos-drop-zone" id="eosDropZone">Drop P/E/V data file here, or click to select</div>
       <input type="file" id="eosFileInput" accept=".txt,.dat,.csv" hidden>
-      <div class="eos-column-info"></div>
-      <div class="eos-primary-actions-row">
-        <button type="button" id="eosResetFitBtn" class="eos-pane-btn">Reset</button>
-      </div>
     </div>
 
     <details class="control-group eos-collapsible">
@@ -622,22 +966,28 @@ export function addEOSPanel(target = 'cvPanelBody-eos') {
     </details>
 
     <div class="control-group eos-status-group">
+      <div class="eos-column-info"></div>
       <div class="eos-pyodide-status">Fit engine: SciPy (loads on first fit)</div>
       <div class="eos-status"></div>
+      <div class="eos-primary-actions-row">
+        <button type="button" id="eosResetFitBtn" class="eos-pane-btn" title="Clear the fit, whichever data it is of">Reset fit</button>
+      </div>
     </div>
 
     <div class="eos-results control-group" hidden>
-      <h4>P-V Fit (Birch-Murnaghan)</h4>
-      <table class="result-table eos-result-table">
-        <tr><th>Parameter</th><th>Value</th></tr>
-        <tr><td>V₀</td><td class="eos-copy-value" title="Click to copy" id="eos-pv-V0"></td></tr>
-        <tr><td>K₀</td><td class="eos-copy-value" title="Click to copy" id="eos-pv-K0"></td></tr>
-        <tr><td>K₀′</td><td class="eos-copy-value" title="Click to copy" id="eos-pv-K0Prime"></td></tr>
-      </table>
-      <div class="eos-fit-stats">
-        RMS Error: <span class="eos-copy-value" title="Click to copy" id="eos-pv-rms"></span><br>
-        Max Residual: <span class="eos-copy-value" title="Click to copy" id="eos-pv-maxres"></span><br>
-        Points: <span id="eos-pv-points"></span>
+      <div class="eos-pv-results">
+        <h4>P-V Fit (Birch-Murnaghan)</h4>
+        <table class="result-table eos-result-table">
+          <tr><th>Parameter</th><th>Value</th></tr>
+          <tr><td>V₀</td><td class="eos-copy-value" title="Click to copy" id="eos-pv-V0"></td></tr>
+          <tr><td>K₀</td><td class="eos-copy-value" title="Click to copy" id="eos-pv-K0"></td></tr>
+          <tr><td>K₀′</td><td class="eos-copy-value" title="Click to copy" id="eos-pv-K0Prime"></td></tr>
+        </table>
+        <div class="eos-fit-stats">
+          RMS Error: <span class="eos-copy-value" title="Click to copy" id="eos-pv-rms"></span><br>
+          Max Residual: <span class="eos-copy-value" title="Click to copy" id="eos-pv-maxres"></span><br>
+          Points: <span id="eos-pv-points"></span>
+        </div>
       </div>
 
       <div class="eos-ev-results">
@@ -667,7 +1017,8 @@ export function addEOSPanel(target = 'cvPanelBody-eos') {
 
   const onUnitsChange = async () => {
     state.units = { energy: energySel.value, pressure: pressureSel.value, volume: volumeSel.value };
-    if (state.originalColumnData) await fitAndDisplay(container);
+    // Loaded structures and computed scans are in Å³ / eV / GPa already.
+    if (state.originalColumnData && !state.originalColumnData.native) await fitAndDisplay(container);
   };
   energySel.addEventListener('change', onUnitsChange);
   pressureSel.addEventListener('change', onUnitsChange);
@@ -679,6 +1030,27 @@ export function addEOSPanel(target = 'cvPanelBody-eos') {
     (file) => handlePrimaryFile(container, file),
   );
   container.querySelector('#eosResetFitBtn').addEventListener('click', () => resetFit(container));
+
+  const structSourceSel = /** @type {HTMLSelectElement} */ (container.querySelector('#eosStructSource'));
+  const structFrameSel = /** @type {HTMLSelectElement} */ (container.querySelector('#eosStructFrame'));
+  // A pick while the fit follows loaded structures re-targets it at once;
+  // otherwise it only says what Fit structures will take.
+  structSourceSel.addEventListener('change', () => {
+    structSourceChoice = structSourceSel.value;
+    if (state.follow) startFollowing().catch((error) => console.error(error));
+    else updateStructControls();
+  });
+  structFrameSel.addEventListener('change', () => {
+    structFrameChoice = /** @type {'last' | 'shown'} */ (structFrameSel.value);
+    if (state.follow?.source === 'selected') startFollowing().catch((error) => console.error(error));
+  });
+  container.querySelector('#eosStructFitBtn').addEventListener('click', () => {
+    startFollowing().catch((error) => {
+      setStatus(container, `Error: ${error.message}`);
+      console.error(error);
+    });
+  });
+  updateStructControls();
 
   container.querySelector('#eosComputeBtn').addEventListener('click', () => runComputeFromPotential(container));
   // Which potential the scan runs with, its caveat, and the NEP warning for
@@ -729,12 +1101,14 @@ export function addEOSPanel(target = 'cvPanelBody-eos') {
 
   // Re-populate the panel from already-loaded data (e.g. re-expanding after a
   // structure switch rebuilt this panel's body).
-  if (state.pvResult) {
+  if (state.pvResult || state.evResult) {
     updateResultsUI(container);
     setPlotVisible('ev-plot', !!state.evResult);
     if (state.evResult) safeRedraw('ev-plot');
     safeRedraw('pv-plot');
   }
+  if (dataInfoText) setDataInfo(container, dataInfoText);
+  if (statusText) setStatus(container, statusText);
 }
 
 export function removeEOSPanel() {
