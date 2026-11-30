@@ -107,6 +107,7 @@ export const CONTROL_INDEX = [
   {"panel":"features","label":"Fast polyhedra search","kind":"button","id":"polyhedraSearchFast"},
   {"panel":"features","label":"Auto polyhedra search","kind":"button","id":"polyhedraSearchAuto"},
   {"panel":"features","label":"Advanced polyhedra search","kind":"button","id":"polyhedraSearchAdvanced"},
+  {"panel":"features","label":"Bond breaking tolerance (%)","kind":"input","id":"bondBreakTolerance"},
   {"panel":"features","label":"Complete Polyhedra","kind":"toggle","id":"completePolyhedraToggle"},
   {"panel":"features","label":"Show Volumetric Field","kind":"toggle","id":"showFieldToggle"},
   {"panel":"features","label":"Show Planes","kind":"toggle","id":"showPlanesMasterToggle"},

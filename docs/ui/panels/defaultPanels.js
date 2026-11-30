@@ -24,6 +24,7 @@ import { createToggleRow } from '../ToggleSwitch.js';
 import { addLatticeAndSupercellPanel, removeLatticeAndSupercellPanel } from '../LatticeSupercellPanel.js';
 import { addPolyhedraPanel, removePolyhedraPanel } from '../PolyhedraPanel.js';
 import { createPolyhedraSearchRow } from '../PolyhedraSearchControl.js';
+import { createBondBreakToleranceRow } from '../BondBreakToleranceControl.js';
 import { addMoyoPanel } from '../BackendPanel/MoyoWASM.js';
 import { addEOSPanel, removeEOSPanel } from '../EOSPanel.js';
 import { addEOSPlotsPanel, removeEOSPlotsPanel } from '../EOSPlotsPanel.js';
@@ -227,6 +228,10 @@ function buildFeaturesBody(body) {
 
   // Fast | Auto | Advanced polyhedra search, with what runs now underneath.
   group.appendChild(createPolyhedraSearchRow());
+
+  // During playback: how much longer than its cutoff a bond (and the
+  // polyhedron corner with it) may get before it breaks.
+  group.appendChild(createBondBreakToleranceRow());
 
   const completePolyhedra = detachStaticRow('completePolyhedraToggle');
   if (completePolyhedra) group.appendChild(completePolyhedra);
