@@ -19,6 +19,15 @@
 // and the legend option puts a legend on the scene that PNG and SVG exports
 // draw (and only then).
 //
+// What is drawn first: the symbol view - one element for each part of the
+// full Hermann-Mauguin symbol, the copy nearest the cell centre (P 2/m 2/m
+// 2/m: three mirrors and three 2-folds through the middle of the cell). A part
+// of the symbol draws everything along its direction instead (axes along it,
+// planes containing it), View down turns the camera down that direction,
+// Everything draws the whole cell (a busy one without its screws), and The
+// symbol goes back; a new structure starts at the symbol again. In a cell that
+// is not the conventional one, the parts still sit on the right directions.
+//
 // A structure that is not its conventional cell is not symmetrised behind the
 // user's back: a 2x2x1 supercell asks, and Draw in this cell draws the group's
 // elements through the supercell (every operation still maps the structure on
@@ -177,6 +186,18 @@ async function toggle(page, id, { answer = 'symCellConventional' } = {}) {
   await page.waitForTimeout(1500); // a symmetrise rebuilds the panel
 }
 
+/** "Show": 'symbol' (The symbol) or 'all' (Everything). */
+async function showView(page, kind) {
+  await page.evaluate((kind) => document.querySelector(`#symElResult [data-view="${kind}"]`).click(), kind);
+  await page.waitForTimeout(300);
+}
+
+/** Click part `k` of the symbol: everything along its direction (again: back to the symbol). */
+async function clickPart(page, k) {
+  await page.evaluate((k) => document.querySelector(`#symElResult .sym-el-part[data-part="${k}"]`).click(), k);
+  await page.waitForTimeout(300);
+}
+
 async function rowCount(page) {
   return page.evaluate(() => document.querySelectorAll('#objectTable tbody tr').length);
 }
@@ -254,6 +275,15 @@ async function state(page) {
       status: document.getElementById('calcResult')?.textContent.trim() ?? '',
       structureName: fileBrowser.fileData[fileBrowser.selectedRowIndex]?.name ?? '',
       atoms: fileBrowser.selectedStructure?.atoms?.length ?? 0,
+      view: render.symmetryView(),
+      full: model?.symbol?.full ?? null,
+      tiles: box ? [...box.querySelectorAll('.sym-el-part')].map((t) => t.querySelector('.sym-el-part-text').textContent) : [],
+      pressedTile: box ? [...box.querySelectorAll('.sym-el-part[aria-pressed="true"]')].map((t) => t.dataset.part) : [],
+      viewPressed: box ? [...box.querySelectorAll('[data-view][aria-pressed="true"]')].map((b) => b.dataset.view) : [],
+      parts: (model?.symbol?.parts ?? []).map((part) => ({
+        text: part.text, direction: part.direction, ids: part.ids, along: part.along,
+      })),
+      drawnIds: [...drawnIds].sort(),
     };
   });
 }
@@ -335,8 +365,27 @@ async function elementsFitAtoms(page) {
   H.check('only the planes family is drawn, and its box is ticked',
     p.inScene && p.families.planes && !p.families.axes && p.checks[0] && !p.checks[1]
       && Object.keys(p.byFamily).join() === 'planes', JSON.stringify(p.byFamily));
+  // The start: the symbol, in full P 2/m 2/m 2/m - with only the planes on,
+  // its three mirrors, the ones through the middle of the cell.
+  H.check('it starts at the symbol: P 2/m 2/m 2/m as three parts, "The symbol" pressed',
+    p.view.kind === 'symbol' && p.full === 'P 2/m 2/m 2/m' && p.tiles.join(' ') === '2/m 2/m 2/m'
+      && p.viewPressed.join() === 'symbol' && /in full is P 2\/m 2\/m 2\/m/.test(p.text),
+    JSON.stringify({ view: p.view, full: p.full, tiles: p.tiles, pressed: p.viewPressed }));
+  const symbolPlanes = await page.evaluate(async () => {
+    const render = await import('./render/index.js');
+    const model = render.symmetryElementsModel();
+    const byId = new Map(model.elements.map((e) => [e.id, e]));
+    return render.drawnSymmetryElements().map((id) => byId.get(id).text).sort();
+  });
+  H.check('...drawing one mirror per part, through the cell centre (3 of the 9)',
+    p.drawn === 3 && symbolPlanes.join(' | ') === 'm ⊥ [001] at z=½ | m ⊥ [010] at y=½ | m ⊥ [100] at x=½',
+    symbolPlanes.join(' | '));
+  await showView(page, 'all');
+  const pAll = await state(page);
   // Pmmm: mirrors at 0, ½, 1 along each axis = 9 planes, all of them m.
-  H.check('Pmmm draws its 9 mirror planes', p.byFamily.planes === 9, String(p.byFamily.planes));
+  H.check('Everything: Pmmm draws its 9 mirror planes', pAll.byFamily.planes === 9 && pAll.view.kind === 'all'
+    && pAll.viewPressed.join() === 'all', String(pAll.byFamily.planes));
+  Object.assign(p, pAll);
   H.check('the list has one entry per distinct plane, covering every drawn copy',
     p.rows === 6 && p.rowIds === p.drawn && p.groupsListed.join() === 'planes', `${p.rows} rows / ${p.rowIds} ids`);
   H.check('and names them as the tables do', p.entries.includes('m ⊥ [001] at z=0') && /×2/.test(p.text),
@@ -370,6 +419,85 @@ async function elementsFitAtoms(page) {
     && all.chips.every((c) => c.endsWith(':true')), all.chips.join(' '));
   H.check('no second symmetrised copy for the second and third family',
     all.structureName === p.structureName, all.structureName);
+
+  // --- the three views on YBCO, every family on -------------------------------
+  await page.evaluate(async () => {
+    const { app } = await import('./state/store.js');
+    window.__symelCamera = { position: app.camera.position.clone(), up: app.camera.up.clone(),
+      target: app.controls.target.clone(), zoom: app.camera.zoom };
+  });
+  await showView(page, 'symbol');
+  const sym = await state(page);
+  const partOk = sym.parts.length === 3 && sym.parts.every((part) => part.ids.length === 2);
+  H.check('The symbol: one element per part - its 2-fold axis and its mirror - six in all, nothing else',
+    sym.view.kind === 'symbol' && partOk && sym.drawn === 6
+      && sym.drawnIds.join() === sym.parts.flatMap((part) => part.ids).sort().join()
+      && sym.byFamily.planes === 3 && sym.byFamily.axes === 3 && !sym.byFamily.inversion,
+    JSON.stringify({ drawn: sym.drawn, byFamily: sym.byFamily, parts: sym.parts.map((x) => x.ids.length) }));
+  const symLegend = await page.evaluate(async () => {
+    const render = await import('./render/index.js');
+    const legend = await import('./ui/SymmetryLegendWidget.js');
+    legend.setSymmetryLegendEnabled(true);
+    const rows = [...document.querySelectorAll('.symel-legend-row')].map((r) => r.dataset.symbol);
+    const drawn = render.drawnSymmetrySymbols();
+    legend.setSymmetryLegendEnabled(false);
+    return { rows, drawn };
+  });
+  H.check('...and the legend lists just what it draws', symLegend.rows.join(' ') === 'm 2'
+    && symLegend.rows.join(' ') === symLegend.drawn.join(' '), JSON.stringify(symLegend));
+  const zPart = sym.parts.findIndex((part) => part.direction.join() === '0,0,1');
+  await clickPart(page, zPart);
+  const along = await state(page);
+  const alongKinds = await page.evaluate(async () => {
+    const render = await import('./render/index.js');
+    const model = render.symmetryElementsModel();
+    const byId = new Map(model.elements.map((e) => [e.id, e]));
+    return render.drawnSymmetryElements().map((id) => byId.get(id))
+      .map((e) => (e.family === 'planes' ? `m⊥${e.direction.join('')}` : `${e.symbol}∥${e.direction.join('')}`));
+  });
+  H.check('a part of the symbol: everything along its direction - the 2-folds along [001], the planes containing it',
+    along.view.kind === 'direction' && along.view.part === zPart && along.pressedTile.join() === String(zPart)
+      && along.viewPressed.length === 0 && along.drawn === 15
+      && along.drawnIds.join() === [...along.parts[zPart].along].sort().join()
+      && alongKinds.every((k) => k === '2∥001' || k === 'm⊥100' || k === 'm⊥010')
+      && /Along \[001\]/.test(along.text) && /Not drawn here: 2 planes and 8 axes across it, and the inversion centres/.test(along.text),
+    JSON.stringify({ view: along.view, drawn: along.drawn, kinds: [...new Set(alongKinds)], text: along.text.slice(0, 400) }));
+  const cameraDown = await page.evaluate(async () => {
+    const { app } = await import('./state/store.js');
+    const render = await import('./render/index.js');
+    const model = render.symmetryElementsModel();
+    const before = app.camera.zoom;
+    document.querySelector('#symElResult [data-action="view-down"]').click();
+    const dir = app.camera.position.clone().sub(app.controls.target).normalize();
+    const c = model.lattice[2];
+    const len = Math.hypot(...c);
+    return { cos: (dir.x * c[0] + dir.y * c[1] + dir.z * c[2]) / len, zoomKept: app.camera.zoom === before };
+  });
+  H.check('View down [001] turns the camera to look straight down c, keeping the zoom',
+    cameraDown.cos > 0.9999 && cameraDown.zoomKept, JSON.stringify(cameraDown));
+  if (SHOTS) await shot(page, 'pmmm_ybco_down_001', { zoom: 1 });
+  await clickPart(page, zPart);
+  const backToSymbol = await state(page);
+  H.check('the same part again goes back to the symbol', backToSymbol.view.kind === 'symbol'
+    && backToSymbol.drawn === 6 && backToSymbol.pressedTile.length === 0, JSON.stringify(backToSymbol.view));
+  await showView(page, 'all');
+  const everything = await state(page);
+  H.check('Everything draws the whole cell again: 9 planes, every axis and centre',
+    everything.view.kind === 'all' && everything.drawn === all.drawn && everything.byFamily.planes === 9
+      && everything.byFamily.inversion === 27, `${everything.drawn} vs ${all.drawn}`);
+  // The camera back where it was before View down.
+  await page.evaluate(async () => {
+    const { app } = await import('./state/store.js');
+    const saved = window.__symelCamera;
+    app.camera.position.copy(saved.position);
+    app.camera.up.copy(saved.up);
+    app.controls.target.copy(saved.target);
+    app.camera.zoom = saved.zoom;
+    app.camera.updateProjectionMatrix();
+    app.controls.update();
+    (await import('./render/index.js')).requestRender();
+  });
+  await page.waitForTimeout(600);
 
   const fit = await elementsFitAtoms(page);
   H.check('every operation of every element maps the structure on screen onto itself',
@@ -482,6 +610,14 @@ async function elementsFitAtoms(page) {
     JSON.stringify({ model: switched.hasModel, scene: switched.inScene, checks: switched.checks }));
 
   await toggle(page, 'symElAxesChk');
+  const cubicStart = await state(page);
+  H.check('a new structure starts at the symbol again: P 4/m -3 2/m, its 4, 3 and 2 through the cell centre',
+    cubicStart.view.kind === 'symbol' && cubicStart.full === 'P 4/m -3 2/m'
+      && cubicStart.tiles.join(' ') === '4/m -3 2/m' && cubicStart.drawn === 3 && cubicStart.byFamily.axes === 3,
+    JSON.stringify({ view: cubicStart.view, full: cubicStart.full, drawn: cubicStart.drawn }));
+  H.check('...the busy-cell rule leaves the symbol alone: no chip off, no "Hidden" note',
+    cubicStart.chips.every((c) => c.endsWith(':true')) && !/Hidden:/.test(cubicStart.text), cubicStart.chips.join(' '));
+  await showView(page, 'all');
   const cubic = await state(page);
   const cubicCounts = await page.evaluate(async () => {
     const render = await import('./render/index.js');
@@ -502,7 +638,7 @@ async function elementsFitAtoms(page) {
 
   // A cubic cell is busy: its screw axes start hidden, said in words, and one
   // chip brings a kind back.
-  H.check('Pm-3m starts with its screw axes hidden, and the card says so',
+  H.check('Everything leaves out a busy cell\'s screw axes, and the card says so',
     cubic.chips.includes('2₁:false') && cubic.chips.includes('3₁:false') && cubic.chips.includes('4:true')
       && /Hidden: .*2₁/.test(cubic.text), cubic.chips.join(' '));
   H.check('only the shown kinds are drawn', cubic.drawn === cubicCounts.four + cubicCounts.three
@@ -646,6 +782,7 @@ async function elementsFitAtoms(page) {
   // per element part used to be ~780 here.)
   await toggle(page, 'symElPlanesChk');
   await toggle(page, 'symElAxesChk');
+  await showView(page, 'all');
   const cuDefault = await state(page);
   for (const label of cuDefault.chips.filter((c) => c.endsWith(':false')).map((c) => c.split(':')[0])) {
     await page.evaluate((label) => [...document.querySelectorAll('#symElResult .sym-el-chip')]
@@ -676,6 +813,12 @@ async function elementsFitAtoms(page) {
   await toggle(page, 'symElPlanesChk');
   await toggle(page, 'symElAxesChk');
   await toggle(page, 'symElInversionChk');
+  const rutileStart = await state(page);
+  H.check('rutile starts at P 4₂/m 2₁/n 2/m: 4₂ and m, 2₁ and n, 2 and m, one each',
+    rutileStart.view.kind === 'symbol' && rutileStart.tiles.join(' ') === '4₂/m 2₁/n 2/m' && rutileStart.drawn === 6
+      && rutileStart.parts.map((part) => part.direction.join('')).join(' ') === '001 100 1-10',
+    JSON.stringify({ tiles: rutileStart.tiles, drawn: rutileStart.drawn }));
+  await showView(page, 'all');
   const key = await page.evaluate(async () => {
     const render = await import('./render/index.js');
     const symbols = await import('./render/symmetrySymbols.js');
@@ -762,7 +905,7 @@ async function elementsFitAtoms(page) {
   const allPicked = await pickState();
   H.check('every entry has a box to tick, none ticked, and "Show only checked" waits for a tick',
     allPicked.rows > 10 && allPicked.checked.length === 0 && allPicked.onlyDisabled && allPicked.count === '0 checked'
-      && allPicked.pressed.join() === 'false:true,true:false', JSON.stringify({ ...allPicked, drawn: allPicked.drawn.length }));
+      && allPicked.pressed.join() === 'true:false', JSON.stringify({ ...allPicked, drawn: allPicked.drawn.length }));
   const tick = async (symbol, nth = 0) => {
     await page.evaluate(({ symbol, nth }) => {
       const pick = [...document.querySelectorAll('#symElResult .sym-el-item')]
@@ -774,7 +917,7 @@ async function elementsFitAtoms(page) {
   await tick('4₂');
   await tick('m');
   const ticked = await pickState();
-  H.check('ticking entries changes nothing drawn until "Show only checked"',
+  H.check('ticking entries changes nothing Everything draws until "Show only checked"',
     ticked.checked.length === 2 && ticked.drawn.join() === allPicked.drawn.join() && ticked.count === '2 checked'
       && !ticked.onlyDisabled, JSON.stringify({ checked: ticked.checked, count: ticked.count }));
   await page.evaluate(() => document.querySelector('#symElResult [data-only="true"]').click());
@@ -898,15 +1041,15 @@ async function elementsFitAtoms(page) {
     svgLegend.layer && svgLegend.panel && svgLegend.polygons > 4 && svgLegend.texts.includes('4₂')
       && svgLegend.texts.includes('m') && svgLegend.texts.some((t) => /fourfold screw axis/.test(t)),
     JSON.stringify(svgLegend));
-  // Show all again: the legend follows what is drawn.
-  await page.evaluate(() => document.querySelector('#symElResult [data-only="false"]').click());
+  // "Show only checked" off again (back to Everything): the legend follows what is drawn.
+  await page.evaluate(() => document.querySelector('#symElResult [data-only="true"]').click());
   await page.waitForTimeout(400);
   const legendAll = await page.evaluate(async () => {
     const render = await import('./render/index.js');
     return { rows: [...document.querySelectorAll('.symel-legend-row')].map((row) => row.dataset.symbol),
       drawn: render.drawnSymmetrySymbols() };
   });
-  H.check('"Show all" brings every drawn symbol back onto the legend',
+  H.check('switching "Show only checked" off goes back to Everything, every drawn symbol back on the legend',
     legendAll.rows.length > 2 && legendAll.rows.join(' ') === legendAll.drawn.join(' '), legendAll.rows.join(' '));
   if (SHOTS) await shot(page, 'p42mnm_rutile_legend', { zoom: 1 });
 
@@ -1041,6 +1184,7 @@ async function elementsFitAtoms(page) {
   });
   await toggle(page, 'symElPlanesChk');
   await toggle(page, 'symElAxesChk');
+  await showView(page, 'all');
   const tight = await state(page);
   await page.evaluate(() => document.querySelector('#symElResult .sym-el-chip[data-symbol="4"]').click());
   await page.waitForTimeout(300);
@@ -1064,6 +1208,7 @@ async function elementsFitAtoms(page) {
   if (looseAsked) await H.clickById(page, 'symCellConventional');
   await page.waitForTimeout(1500);
   const loose = await state(page);
+  H.check('...a new group keeps the view it had (Everything)', loose.view.kind === 'all', JSON.stringify(loose.view));
   const after = await page.evaluate(async (ticked) => {
     const render = await import('./render/index.js');
     const els = render.symmetryElementsModel().elements;
@@ -1084,7 +1229,7 @@ async function elementsFitAtoms(page) {
       && JSON.stringify(loose.families) === JSON.stringify(before.families), loose.chips.join(' '));
   const oldSymbols = new Set(before.chips.map((c) => c.split(':')[0]));
   const newScrews = loose.chips.filter((c) => /[₁-₅]:/.test(c) && !oldSymbols.has(c.split(':')[0]));
-  H.check('...the busy cube starts its new screw axes hidden; the old ones keep the user\'s state',
+  H.check('...Everything stays on, and leaves out the busy cube\'s new screw axes; the old ones keep the user\'s state',
     newScrews.length > 0 && newScrews.every((c) => c.endsWith(':false'))
       && before.chips.filter((c) => /[₁-₅]:/.test(c)).every((c) => loose.chips.includes(c)),
     JSON.stringify({ before: before.chips, after: loose.chips }));
@@ -1129,6 +1274,21 @@ async function elementsFitAtoms(page) {
   await toggle(page, 'symElAxesChk', { answer: null });
   const askedThird = await cellDialog(page);
   await toggle(page, 'symElInversionChk', { answer: null });
+  const hereSymbol = await state(page);
+  const hereSymbolKinds = await page.evaluate(async () => {
+    const render = await import('./render/index.js');
+    const model = render.symmetryElementsModel();
+    const byId = new Map(model.elements.map((e) => [e.id, e]));
+    return model.symbol.parts.map((part) => part.ids.map((id) => {
+      const e = byId.get(id);
+      return `${e.symbol}${e.family === 'planes' ? '⊥' : '∥'}${e.direction.join('')}`;
+    }).join(' '));
+  });
+  H.check('in the supercell the symbol\'s parts sit on the cell\'s own [001], [100] and [1-10], letters kept',
+    hereSymbol.view.kind === 'symbol' && hereSymbol.tiles.join(' ') === '4₂/m 2₁/n 2/m'
+      && hereSymbolKinds.join(' | ') === '4_2∥001 m⊥001 | 2_1∥100 n⊥100 | 2∥1-10 m⊥1-10' && hereSymbol.drawn === 6,
+    hereSymbolKinds.join(' | '));
+  await showView(page, 'all');
   const here = await state(page);
   H.check('Draw in this cell: no new structure, the group drawn on the 24-atom supercell',
     here.hasModel && here.inScene && here.hm === 'P4_2/mnm' && here.structureName === 'rutile_221'
@@ -1167,6 +1327,30 @@ async function elementsFitAtoms(page) {
     hereUse.lit && hereUse.keyRows === key.expected.length && hereUse.rows.length > 0
       && hereUse.rows.join(' ') === hereUse.drawn.join(' '), JSON.stringify(hereUse));
   if (SHOTS) await shot(page, 'p42mnm_rutile_221_here', { zoom: 1 });
+
+  // YBCO as loaded is Pmmm with a and b the other way round from moyo's
+  // conventional cell: drawn in it, each part sits on the cell axis it is
+  // along there, and its mirror is the one across that axis.
+  await H.loadDefaultStructure(page);
+  await openSymmetry(page);
+  await toggle(page, 'symElPlanesChk', { answer: 'symCellHere' });
+  const ybcoHere = await state(page);
+  const ybcoParts = await page.evaluate(async () => {
+    const render = await import('./render/index.js');
+    const model = render.symmetryElementsModel();
+    const byId = new Map(model.elements.map((e) => [e.id, e]));
+    return model.symbol.parts.map((part) => ({
+      direction: part.direction.join(''),
+      planes: part.ids.map((id) => byId.get(id)).filter((e) => e.family === 'planes').map((e) => e.direction.join('')),
+    }));
+  });
+  H.check('YBCO in its own cell (axes in another order): each part on the cell axis it is along, its mirror across it',
+    !!ybcoHere.hasModel && /this cell/.test(ybcoHere.text) && ybcoHere.view.kind === 'symbol' && ybcoHere.drawn === 3
+      && ybcoParts.map((x) => x.direction).sort().join() === '001,010,100'
+      && ybcoParts.every((x) => x.planes.length === 1 && x.planes[0] === x.direction)
+      && ybcoHere.tiles.join(' ') === '2/m 2/m 2/m',
+    JSON.stringify({ parts: ybcoParts, text: ybcoHere.text.slice(0, 160) }));
+  await toggle(page, 'symElPlanesChk', { answer: null });
 
   await load(page, RUTILE_221, 'rutile_221b');
   await openSymmetry(page);

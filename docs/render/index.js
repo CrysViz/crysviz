@@ -98,6 +98,7 @@ export {
   setSymmetryElementsChecked, checkedSymmetryElements, setSymmetryShowOnlyChecked,
   isSymmetryShowOnlyChecked, isSymmetryElementDrawn, drawnSymmetrySymbols, symmetryTintColor,
   isSymmetryElementsStale, SYMMETRY_ELEMENTS_EVENT, SYMMETRY_SYMBOLS_DRAWN_EVENT, SYMMETRY_ELEMENT_FAMILIES,
+  setSymmetryView, symmetryView, symmetrySymbolSettings, busySymmetrySymbols,
 } from './SymmetryElementsModule.js';
 
 export {

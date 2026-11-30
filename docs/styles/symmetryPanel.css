@@ -481,7 +481,111 @@
   cursor: pointer;
 }
 
-/* Show all | Show only checked, the count and Clear. */
+/* "Show": The symbol | Everything, then the full symbol part by part. Each
+   part is a tile naming the elements it draws; a click draws everything along
+   its direction (pressed), the lattice letter in front of them is no button. */
+.sym-el-view {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  width: 100%;
+  margin: 0 0 var(--sp-2);
+}
+
+.sym-el-view-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  font-size: var(--fs-sm);
+}
+
+.sym-el-view-label {
+  color: var(--fg-50);
+}
+
+.sym-el-symbol {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: stretch;
+  gap: var(--sp-1);
+}
+
+.sym-el-lattice {
+  align-self: center;
+  padding: 0 var(--sp-1);
+  color: var(--fg-1);
+  font-size: var(--fs-xl);
+  font-style: italic;
+  font-weight: var(--fw-bold);
+}
+
+.sym-el-part {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+  min-width: 4.2em;
+  padding: var(--sp-1) var(--sp-2);
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius-4);
+  background: var(--wash-1);
+  color: var(--fg-85);
+  font: inherit;
+  font-size: var(--fs-xs);
+  line-height: 1.35;
+  text-align: center;
+}
+
+button.sym-el-part {
+  cursor: pointer;
+}
+
+button.sym-el-part:hover,
+button.sym-el-part:focus-visible {
+  background: var(--wash-2);
+  outline: none;
+}
+
+.sym-el-part[aria-pressed="true"] {
+  border-color: var(--accent-fg, var(--info-bright));
+  background: var(--accent-color);
+  color: var(--fg-1);
+}
+
+.sym-el-part.is-empty {
+  opacity: 0.55;
+}
+
+.sym-el-part-text {
+  color: var(--fg-1);
+  font-size: var(--fs-lg);
+  font-weight: var(--fw-bold);
+}
+
+.sym-el-part-dir {
+  color: var(--fg-50);
+  font-family: var(--font-mono);
+}
+
+.sym-el-view-note {
+  margin: 0;
+  text-align: left;
+}
+
+.sym-el-view-left {
+  display: block;
+  margin-top: var(--sp-1);
+}
+
+.sym-el-seg-btn.sym-el-view-down {
+  display: block;
+  margin-top: var(--sp-2);
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius-9);
+  color: var(--fg-1);
+}
+
+/* Show only checked, the count and Clear. */
 .sym-el-pickbar {
   display: flex;
   flex-wrap: wrap;
@@ -520,6 +624,13 @@
 .sym-el-seg-btn:disabled {
   opacity: 0.45;
   cursor: default;
+}
+
+/* "Show only checked" on its own: a toggle, pressed while only the ticked
+   entries are drawn. */
+.sym-el-seg-btn.sym-el-only {
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius-9);
 }
 
 .sym-el-pickcount {

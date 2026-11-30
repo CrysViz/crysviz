@@ -30,6 +30,12 @@
 // the dash patterns live in symmetrySymbols.js, which the card's key and the
 // legend draw from too.
 //
+// What is drawn is the card's view (see `view` below): the elements the
+// space-group symbol names (one per part, the panel picks them:
+// ui/BackendPanel/symmetrySymbol.js), everything along one part's direction,
+// only the ticked entries, or everything - always within the families and
+// chips switched on.
+//
 // Geometry: every element is turned into flat polygons, tubes and balls once
 // (cached per element and cell) and the drawn ones are merged into one mesh
 // per (part, tint) - a handful of draw calls for a cubic group with
@@ -93,7 +99,7 @@ const PART_ORDER = { face: 0, solid: 1, text: 2, ball: 3 };
 // screen have left it (symmetryInputs.js): then nothing is drawn, but the
 // families, chips and ticks stay for a recompute to carry over.
 /** @type {null | {elements: any[], lattice: number[][], cell: number[][], structure: any, info: any,
- *   atoms: any, stale: boolean}} */
+ *   atoms: any, stale: boolean, symbol: any}} */
 let model = null;
 
 /** Which families are drawn. Reset whenever the model goes. */
@@ -103,12 +109,38 @@ const families = { planes: false, axes: false, inversion: false };
 /** @type {Set<string>} */
 const hiddenSymbols = new Set();
 
+/**
+ * Symbols a busy cell leaves out of Everything only (the card's busy-cell
+ * default): the symbol and direction views draw them. A chip clicked on
+ * takes its symbol out of here for good. Reset with each new model.
+ * @type {Set<string>}
+ */
+const busySymbols = new Set();
+
 /** The list entries the user ticked, by classKey (all copies of one element). Reset with each new model. */
 /** @type {Set<string>} */
 const checkedClasses = new Set();
 
-/** Draw only the ticked entries ("Show only checked"); families and chips still apply on top. */
-let onlyChecked = false;
+/**
+ * What is drawn, the card's "Show" choice (families and chips apply on top):
+ *   symbol     what the space-group symbol names, one element per part
+ *              (model.symbol), plus the ticked entries
+ *   direction  everything along part `part`'s direction, plus the ticked entries
+ *   checked    only the ticked entries ("Only checked")
+ *   all        everything ("Everything"), less a busy cell's busySymbols
+ * Reset with each new model.
+ * @typedef {{kind: string, part?: number}} SymmetryView  kind: 'symbol', 'direction', 'checked' or 'all'
+ * @type {SymmetryView}
+ */
+let view = { kind: 'all' };
+
+/** The view to go back to when "Only checked" is switched off. */
+/** @type {SymmetryView} */
+let viewBeforeChecked = { kind: 'all' };
+
+/** The element ids of the symbol view and of each part's direction (model.symbol), as sets. */
+/** @type {{symbol: Set<string>, parts: Array<Set<string>>}} */
+let viewSets = { symbol: new Set(), parts: [] };
 
 /** The drawn symbols last announced (SYMMETRY_SYMBOLS_DRAWN_EVENT). */
 let announcedSymbols = '';
@@ -588,10 +620,25 @@ function shapeOf(element) {
 // Merging
 // ---------------------------------------------------------------------------
 
-/** Whether an element is drawn: family on, symbol not hidden, and ticked if only the ticked are shown. */
+/** Whether a symbol's chip is off in the current view (the busy-cell default counts in Everything only). */
+function isSymbolHidden(symbol) {
+  return hiddenSymbols.has(symbol) || (view.kind === 'all' && busySymbols.has(symbol));
+}
+
+/** Whether the current view draws an element, families and chips aside. */
+function inView(element) {
+  switch (view.kind) {
+    case 'all': return true;
+    case 'checked': return checkedClasses.has(element.classKey);
+    case 'symbol': return viewSets.symbol.has(element.id) || checkedClasses.has(element.classKey);
+    case 'direction': return !!viewSets.parts[view.part ?? -1]?.has(element.id) || checkedClasses.has(element.classKey);
+    default: return false;
+  }
+}
+
+/** Whether an element is drawn: family on, chip on, and in the current view. */
 function isDrawn(element) {
-  return families[element.family] && !hiddenSymbols.has(element.symbol)
-    && (!onlyChecked || checkedClasses.has(element.classKey));
+  return families[element.family] && !isSymbolHidden(element.symbol) && inView(element);
 }
 
 /** The elements drawn now. */
@@ -717,8 +764,14 @@ function notify() {
  * @param {any} [options.info] what the panel wants to keep with them
  *   (space group, tolerance)
  * @param {string[]} [options.hidden] symbols to start hidden
+ * @param {string[]} [options.busy] symbols Everything leaves out (a busy cell)
  * @param {string[]} [options.checked] classKeys of the entries to start ticked
  * @param {boolean} [options.onlyChecked] start drawing only the ticked entries
+ * @param {any} [options.symbol] what the space-group symbol names (ui/BackendPanel/
+ *   symmetrySymbol.js symbolView, with each part's `along` ids): the symbol and
+ *   direction views draw from it
+ * @param {SymmetryView} [options.view] the view to start in; by default the
+ *   symbol's when it names anything, else Everything
  * @param {Partial<Record<string, boolean>>} [options.families] families to
  *   switch on or off with them; the others keep their state
  * @param {any} [options.inputs] what moyo read from the structure
@@ -726,8 +779,8 @@ function notify() {
  *   structure as it is
  */
 export function showSymmetryElements({
-  elements, lattice, structure, info = null, hidden = [], checked = [], onlyChecked: only = false, families: on = {},
-  inputs = null,
+  elements, lattice, structure, info = null, hidden = [], busy = [], checked = [], onlyChecked: only = false,
+  families: on = {}, inputs = null, symbol = null, view: startView = null,
 }) {
   model = {
     elements,
@@ -737,29 +790,89 @@ export function showSymmetryElements({
     info,
     atoms: inputs ?? symmetryInputs(structure),
     stale: false,
+    symbol,
   };
   highlighted = null;
   hiddenSymbols.clear();
-  for (const symbol of hidden) hiddenSymbols.add(symbol);
+  for (const s of hidden) hiddenSymbols.add(s);
+  busySymbols.clear();
+  for (const s of busy) busySymbols.add(s);
   checkedClasses.clear();
   for (const key of checked) checkedClasses.add(key);
-  onlyChecked = !!only;
+  viewSets = {
+    symbol: new Set(symbol?.ids ?? []),
+    parts: (symbol?.parts ?? []).map((part) => new Set(part.along ?? [])),
+  };
+  const fallback = viewSets.symbol.size ? { kind: 'symbol' } : { kind: 'all' };
+  view = validView(startView) ?? fallback;
+  viewBeforeChecked = view.kind === 'checked' ? fallback : view;
+  if (only && checkedClasses.size) {
+    viewBeforeChecked = view;
+    view = { kind: 'checked' };
+  }
   for (const family of SYMMETRY_ELEMENT_FAMILIES) {
     if (family in on) families[family] = !!on[family];
   }
   updateSymmetryElements();
 }
 
-/** Draw or hide every element with this symbol ('m', '2_1', '-4', ...). */
+/** Draw or hide every element with this symbol ('m', '2_1', '-4', ...), in every view. */
 export function setSymmetrySymbolVisible(symbol, visible) {
-  if (visible) hiddenSymbols.delete(symbol);
-  else hiddenSymbols.add(symbol);
+  if (visible) {
+    hiddenSymbols.delete(symbol);
+    busySymbols.delete(symbol);
+  } else {
+    hiddenSymbols.add(symbol);
+  }
   updateSymmetryElements();
 }
 
-/** The symbols currently hidden. */
+/** The symbols whose chip is off in the current view (a busy cell's in Everything included). */
 export function hiddenSymmetrySymbols() {
-  return [...hiddenSymbols];
+  return [...new Set([...hiddenSymbols, ...(view.kind === 'all' ? busySymbols : [])])];
+}
+
+/** The chip settings to carry over to recomputed elements: switched off, and left out of a busy Everything. */
+export function symmetrySymbolSettings() {
+  return { hidden: [...hiddenSymbols], busy: [...busySymbols] };
+}
+
+/** The symbols Everything leaves out because the cell is busy (and the user has not switched them on). */
+export function busySymmetrySymbols() {
+  return [...busySymbols];
+}
+
+/** A view that the held elements can show, or null. */
+function validView(candidate) {
+  if (!candidate) return null;
+  if (candidate.kind === 'all' || candidate.kind === 'checked') return { kind: candidate.kind };
+  if (candidate.kind === 'symbol') return viewSets.symbol.size ? { kind: 'symbol' } : null;
+  if (candidate.kind === 'direction') {
+    const part = Number(candidate.part);
+    return viewSets.parts[part]?.size ? { kind: 'direction', part } : null;
+  }
+  return null;
+}
+
+/**
+ * Choose what is drawn: the symbol's elements, everything along one part's
+ * direction, only the ticked entries, or everything. One rebuild; an
+ * unknown or empty view is ignored.
+ * @param {SymmetryView} next
+ * @returns {boolean} whether the view is now `next`
+ */
+export function setSymmetryView(next) {
+  const valid = validView(next);
+  if (!valid) return false;
+  if (valid.kind === 'checked' && view.kind !== 'checked') viewBeforeChecked = view;
+  view = valid;
+  updateSymmetryElements();
+  return true;
+}
+
+/** What is drawn now: {kind, part?}. */
+export function symmetryView() {
+  return { ...view };
 }
 
 /**
@@ -773,7 +886,8 @@ export function setSymmetryElementsChecked(classKeys, on) {
     if (on) checkedClasses.add(key);
     else checkedClasses.delete(key);
   }
-  if (onlyChecked) updateSymmetryElements();
+  // Everything draws them anyway; every other view adds or keeps only them.
+  if (view.kind !== 'all') updateSymmetryElements();
 }
 
 /** The classKeys of the ticked entries. */
@@ -781,16 +895,21 @@ export function checkedSymmetryElements() {
   return [...checkedClasses];
 }
 
-/** Draw only the ticked entries, or everything the families and chips allow. */
+/** Draw only the ticked entries ("Only checked"), or go back to the view before. */
 export function setSymmetryShowOnlyChecked(on) {
-  if (onlyChecked === !!on) return;
-  onlyChecked = !!on;
+  if ((view.kind === 'checked') === !!on) return;
+  if (on) {
+    viewBeforeChecked = view;
+    view = { kind: 'checked' };
+  } else {
+    view = validView(viewBeforeChecked) ?? { kind: 'all' };
+  }
   updateSymmetryElements();
 }
 
 /** Whether only the ticked entries are drawn. */
 export function isSymmetryShowOnlyChecked() {
-  return onlyChecked;
+  return view.kind === 'checked';
 }
 
 /** Whether this element is drawn now (family, chip and ticks; nothing while stale). */
@@ -807,8 +926,11 @@ export function drawnSymmetrySymbols() {
 function resetSettings() {
   highlighted = null;
   hiddenSymbols.clear();
+  busySymbols.clear();
   checkedClasses.clear();
-  onlyChecked = false;
+  view = { kind: 'all' };
+  viewBeforeChecked = { kind: 'all' };
+  viewSets = { symbol: new Set(), parts: [] };
 }
 
 /** Forget the elements and switch every family off. */

@@ -16,6 +16,10 @@ import {
   SYMMETRY_SYMBOLS, GLYPH_HALF, symbolMeaning, symbolGlyph, symbolGlyphSvg, symbolLabel, sortSymbols,
   barbCount, dashIntervals, dashPattern,
 } from '../../docs/render/symmetrySymbols.js';
+import {
+  FULL_SYMBOLS, fullSymbol, parseSymbolPart, splitSymbol, symbolDirections, symbolView, directionInCell,
+  elementsAlong, isAlongDirection, crystalSystem,
+} from '../../docs/ui/BackendPanel/symmetrySymbol.js';
 
 // --- a small group generator --------------------------------------------
 
@@ -96,6 +100,7 @@ const P4bm = group('-y,x,z', 'x+1/2,-y+1/2,z');
 const P6mm = group('x-y,x,z', '-y,-x,z');
 const Pn3n = group('z,x,y', '-y+1/2,x,z', '-x+1/2,-y+1/2,z', '-x,-y,-z'); // origin choice 2
 const I4mcm = group('x+1/2,y+1/2,z+1/2', '-y,x,z', '-x,y,-z+1/2', '-x,-y,-z');
+const P42mnm = group('-y+1/2,x+1/2,z+1/2', '-x,-y,z', 'x+1/2,-y+1/2,-z+1/2', '-x,-y,-z');
 
 /** The same group with its origin moved: x' = x + s, so (W, w) -> (W, w + s - W s). */
 function shiftOrigin(ops, s) {
@@ -690,4 +695,239 @@ test('moyo operations (column-major) map a real structure onto itself once conve
   const fours = groupByLatticeTranslation(of(els, (e) => e.order === 4 && e.family === 'axes'));
   assert.ok(fours.length > 0 && fours.every((c) => c.representative.symbol === '4_2'));
   assert.ok(of(els, (e) => e.symbol === 'n').length > 0, 'the n-glide of P4_2/mnm');
+});
+
+// --- the symbol view: what the full Hermann-Mauguin symbol names -------------
+
+// Cells to measure "nearest the centre" in, per crystal system.
+const CELLS = {
+  triclinic: [[5, 0, 0], [0.5, 6, 0], [-1.2, 0.7, 7]],
+  monoclinic: [[5, 0, 0], [0, 6, 0], [-1.2, 0, 7]],
+  orthorhombic: [[5, 0, 0], [0, 6, 0], [0, 0, 7]],
+  tetragonal: [[4.6, 0, 0], [0, 4.6, 0], [0, 0, 2.96]],
+  trigonal: [[4, 0, 0], [-2, 2 * Math.sqrt(3), 0], [0, 0, 11]],
+  hexagonal: [[4, 0, 0], [-2, 2 * Math.sqrt(3), 0], [0, 0, 6.5]],
+  cubic: [[5, 0, 0], [0, 5, 0], [0, 0, 5]],
+};
+
+/** The symbol view of a group in its standard cell, with each part's picks as text. */
+function viewOf(ops, number, options = {}) {
+  const lattice = options.lattice ?? CELLS[crystalSystem(number)];
+  const elements = options.elements ?? symmetryElementsInCell(ops, { conventional: options.conventional ?? null });
+  const view = symbolView(elements, { number, lattice, conventional: options.conventional ?? null });
+  const byId = new Map(elements.map((e) => [e.id, e]));
+  const picks = view.parts.map((part) => part.ids.map((id) => byId.get(id).text));
+  return { view, picks, elements, byId, lattice };
+}
+
+test('the full symbols: one per group, in the standard setting, screws as n_m', () => {
+  assert.equal(FULL_SYMBOLS.length, 230);
+  assert.equal(fullSymbol(1), 'P 1');
+  assert.equal(fullSymbol(2), 'P -1');
+  assert.equal(fullSymbol(14), 'P 1 2_1/c 1');
+  assert.equal(fullSymbol(62), 'P 2_1/n 2_1/m 2_1/a');
+  assert.equal(fullSymbol(136), 'P 4_2/m 2_1/n 2/m');
+  assert.equal(fullSymbol(166), 'R -3 2/m');
+  assert.equal(fullSymbol(194), 'P 6_3/m 2/m 2/c');
+  assert.equal(fullSymbol(221), 'P 4/m -3 2/m');
+  assert.equal(fullSymbol(225), 'F 4/m -3 2/m');
+  assert.equal(fullSymbol(227), 'F 4_1/d -3 2/m');
+  assert.equal(fullSymbol(230), 'I 4_1/a -3 2/d');
+  assert.equal(fullSymbol(231), null);
+  // The table's short forms (the plane where there is one) are moyo's/the tables' short symbols.
+  const data = JSON.parse(readFileSync(new URL('../../docs/data/symmetry_basics.json', import.meta.url), 'utf8'));
+  for (const sg of data.spacegroups.filter((g) => g.is_reference_setting && g.it_number >= 16 && g.it_number <= 74)) {
+    const [lattice, ...parts] = fullSymbol(sg.it_number).split(' ');
+    const short = [lattice, ...parts.map((p) => p.split('/').pop().replace('_', ''))].join(' ');
+    assert.equal(short, sg.hm_short, `No. ${sg.it_number}`);
+  }
+});
+
+test('symbol parts: axis and plane, a 1 as nothing; symbols split spaced or not', () => {
+  assert.deepEqual(parseSymbolPart('4_2/m'), { text: '4_2/m', axis: '4_2', plane: 'm' });
+  assert.deepEqual(parseSymbolPart('2_1/n'), { text: '2_1/n', axis: '2_1', plane: 'n' });
+  assert.deepEqual(parseSymbolPart('n'), { text: 'n', axis: null, plane: 'n' });
+  assert.deepEqual(parseSymbolPart('-3'), { text: '-3', axis: '-3', plane: null });
+  assert.deepEqual(parseSymbolPart('2_1'), { text: '2_1', axis: '2_1', plane: null });
+  assert.deepEqual(parseSymbolPart('1'), { text: '1', axis: null, plane: null });
+  assert.deepEqual(parseSymbolPart('-1'), { text: '-1', axis: '-1', plane: null });
+  assert.deepEqual(splitSymbol('P 4_2/m n m'), { lattice: 'P', parts: ['4_2/m', 'n', 'm'] });
+  assert.deepEqual(splitSymbol('Pm-3m'), { lattice: 'P', parts: ['m', '-3', 'm'] });
+  assert.deepEqual(splitSymbol('P6_3/mmc'), { lattice: 'P', parts: ['6_3/m', 'm', 'c'] });
+  assert.deepEqual(splitSymbol('R-3m'), { lattice: 'R', parts: ['-3', 'm'] });
+  assert.deepEqual(symbolDirections(14), [[1, 0, 0], [0, 1, 0], [0, 0, 1]]);
+  assert.deepEqual(symbolDirections(136), [[0, 0, 1], [1, 0, 0], [1, -1, 0]]);
+  assert.deepEqual(symbolDirections(166), [[0, 0, 1], [1, 0, 0], [1, -1, 0]]);
+  assert.deepEqual(symbolDirections(221), [[0, 0, 1], [1, 1, 1], [1, -1, 0]]);
+  assert.deepEqual(symbolDirections(2), []);
+});
+
+test('the symbol view: one element per part, the copy nearest the cell centre', () => {
+  // P1: nothing at all. P-1: its centre nearest the middle of the cell.
+  assert.deepEqual(viewOf(P1, 1).view.ids, []);
+  const triclinic = viewOf(Pm1, 2);
+  assert.equal(triclinic.view.full, 'P -1');
+  assert.deepEqual(triclinic.picks, [['-1 at (½, ½, ½)']]);
+  assert.equal(triclinic.view.parts[0].direction, null);
+
+  // P2_1/c in full, P 1 2_1/c 1: the unique axis b is the second position.
+  const mono = viewOf(P21c, 14);
+  assert.deepEqual(mono.view.parts.map((p) => p.text), ['1', '2_1/c', '1']);
+  assert.deepEqual(mono.picks, [[], ['2₁ ∥ [010] at x=½, z=¼', 'c ⊥ [010] at y=¼'], []]);
+  assert.deepEqual(mono.view.parts[1].direction, [0, 1, 0]);
+
+  const pnma = viewOf(Pnma, 62);
+  assert.deepEqual(pnma.view.parts.map((p) => p.text), ['2_1/n', '2_1/m', '2_1/a']);
+  assert.deepEqual(pnma.picks.map((p) => p.map((t) => t.split(' at ')[0])),
+    [['2₁ ∥ [100]', 'n ⊥ [100]'], ['2₁ ∥ [010]', 'm ⊥ [010]'], ['2₁ ∥ [001]', 'a ⊥ [001]']]);
+  assert.equal(pnma.picks[1][1], 'm ⊥ [010] at y=¼');
+
+  const rutile = viewOf(P42mnm, 136);
+  assert.deepEqual(rutile.picks, [
+    ['4₂ ∥ [001] at x=0, y=½', 'm ⊥ [001] at z=½'],
+    ['2₁ ∥ [100] at y=¼, z=¼', 'n ⊥ [100] at x=¼'],
+    ['2 ∥ [1-10] at x, -x+1, ½', 'm ⊥ [1-10] at x-y=0'],
+  ]);
+
+  const r3m = viewOf(R3m, 166);
+  assert.equal(r3m.view.full, 'R -3 2/m');
+  assert.deepEqual(r3m.picks.map((p) => p.map((t) => t.split(' at ')[0])),
+    [['-3 ∥ [001]', '3 ∥ [001]'], ['2 ∥ [100]', 'm ⊥ [100]']]);
+
+  const hcp = viewOf(P63mmc, 194);
+  assert.deepEqual(hcp.picks.map((p) => p.map((t) => t.split(' at ')[0])),
+    [['6₃ ∥ [001]', 'm ⊥ [001]'], ['2 ∥ [100]', 'm ⊥ [100]'], ['2 ∥ [1-10]', 'c ⊥ [1-10]']]);
+  assert.equal(hcp.picks[0][1], 'm ⊥ [001] at z=¼');
+
+  // The cubic groups: everything through the body centre where it can be.
+  const cubic = (ops, number) => viewOf(ops, number).picks.map((p) => p.map((t) => t.split(' at ')[0]));
+  assert.deepEqual(cubic(Pm3m, 221),
+    [['4 ∥ [001]', 'm ⊥ [001]'], ['-3 ∥ [111]', '3 ∥ [111]'], ['2 ∥ [1-10]', 'm ⊥ [1-10]']]);
+  assert.deepEqual(viewOf(Pm3m, 221).picks[0], ['4 ∥ [001] at x=½, y=½', 'm ⊥ [001] at z=½']);
+  assert.deepEqual(viewOf(Pm3m, 221).picks[1], ['-3 ∥ [111] at (½, ½, ½)', '3 ∥ [111] at x, x, x']);
+  assert.deepEqual(cubic(Fm3m, 225),
+    [['4 ∥ [001]', 'm ⊥ [001]'], ['-3 ∥ [111]', '3 ∥ [111]'], ['2 ∥ [1-10]', 'm ⊥ [1-10]']]);
+  assert.deepEqual(cubic(Fd3m, 227),
+    [['4₁ ∥ [001]', 'd ⊥ [001]'], ['-3 ∥ [111]', '3 ∥ [111]'], ['2 ∥ [1-10]', 'm ⊥ [1-10]']]);
+  assert.deepEqual(cubic(Ia3d, 230),
+    [['4₁ ∥ [001]', 'a ⊥ [001]'], ['-3 ∥ [111]', '3 ∥ [111]'], ['2 ∥ [1-10]', 'd ⊥ [1-10]']]);
+
+  // Every pick is the nearest of its kind along its direction, and a single
+  // copy - but a rotoinversion's proper axis, which is the one through its point.
+  for (const [ops, number] of [[Pnma, 62], [P42mnm, 136], [R3m, 166], [P63mmc, 194], [Fd3m, 227], [Ia3d, 230]]) {
+    const { view, byId, elements, lattice } = viewOf(ops, number);
+    const C = [0.5, 0.5, 0.5].map((_, k) => 0.5 * (lattice[0][k] + lattice[1][k] + lattice[2][k]));
+    const cartOf = (f) => [0, 1, 2].map((k) => f[0] * lattice[0][k] + f[1] * lattice[1][k] + f[2] * lattice[2][k]);
+    const distance = (e) => {
+      if (e.family === 'planes') {
+        const [p, q, r] = e.polygon.map(cartOf);
+        const u = q.map((v, k) => v - p[k]);
+        const w = r.map((v, k) => v - p[k]);
+        const n = [u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]];
+        return Math.abs(n.reduce((acc, v, k) => acc + v * (C[k] - p[k]), 0)) / Math.hypot(...n);
+      }
+      if (e.family === 'axes') {
+        const [p, q] = e.segment.map(cartOf);
+        const u = q.map((v, k) => v - p[k]);
+        const d = C.map((v, k) => v - p[k]);
+        const x = [u[1] * d[2] - u[2] * d[1], u[2] * d[0] - u[0] * d[2], u[0] * d[1] - u[1] * d[0]];
+        return Math.hypot(...x) / Math.hypot(...u);
+      }
+      return Math.hypot(...cartOf(e.point).map((v, k) => v - C[k]));
+    };
+    for (const part of view.parts) {
+      for (const id of part.ids) {
+        const e = byId.get(id);
+        if (part.axis?.startsWith('-') && e.family === 'axes') {
+          const point = part.ids.map((i) => byId.get(i)).find((o) => o.kind === 'rotoinversion').point;
+          const [p, q] = e.segment.map((f) => f.map((v, k) => v - point[k]));
+          const x = [p[1] * q[2] - p[2] * q[1], p[2] * q[0] - p[0] * q[2], p[0] * q[1] - p[1] * q[0]];
+          assert.ok(Math.hypot(...x) < 1e-9, `${number}: ${e.text} passes through the ${part.axis} point`);
+          continue;
+        }
+        const rivals = elements.filter((o) => o.symbol === e.symbol && o.direction?.join() === e.direction?.join());
+        assert.ok(rivals.every((o) => distance(o) >= distance(e) - 1e-6), `${number}: ${e.text} is the nearest`);
+      }
+    }
+  }
+});
+
+test('every group in the tables finds what its full symbol names', () => {
+  const data = JSON.parse(readFileSync(new URL('../../docs/data/symmetry_basics.json', import.meta.url), 'utf8'));
+  let groups = 0;
+  for (const sg of data.spacegroups.filter((g) => g.is_reference_setting)) {
+    const { view, byId } = viewOf(sg.symops_xyz.map(parseXyz), sg.it_number);
+    groups += 1;
+    for (const part of view.parts) {
+      assert.deepEqual(part.missing, [], `No. ${sg.it_number} ${view.full}: ${part.text}`);
+      const { axis, plane } = parseSymbolPart(part.text);
+      const picked = part.ids.map((id) => byId.get(id));
+      if (axis) assert.ok(picked.some((e) => e.symbol === axis || (axis === '-1' && e.centre)), `No. ${sg.it_number} ${axis}`);
+      if (plane) assert.ok(picked.some((e) => e.family === 'planes'), `No. ${sg.it_number} ${plane}`);
+      assert.ok(picked.length <= 3, `${sg.it_number}: one element per kind`);
+    }
+  }
+  assert.equal(groups, 230);
+});
+
+test('along a direction: the axes along it and the planes containing it, every copy', () => {
+  const lattice = CELLS.cubic;
+  const els = symmetryElementsInCell(Pm3m);
+  const along = new Set(elementsAlong(els, [0, 0, 1], lattice));
+  for (const e of els) {
+    const expected = e.family === 'planes' ? e.direction[2] === 0
+      : e.symbol !== '-1' && !e.centreOnly && e.direction[0] === 0 && e.direction[1] === 0;
+    assert.equal(along.has(e.id), expected, e.text);
+  }
+  // The [001] diagram of Pm-3m: 4-folds at the corners and the centre, 2-folds
+  // at the edge midpoints, mirrors on the cell edges, the middle lines and the
+  // diagonals; nothing across c.
+  const kinds = [...new Set(els.filter((e) => along.has(e.id)).map((e) => e.symbol))].sort();
+  assert.deepEqual(kinds, ['-4', '2', '4', 'g', 'm']);
+  assert.ok(els.filter((e) => along.has(e.id)).every((e) => e.family !== 'planes' || e.direction[2] === 0));
+  assert.ok(!isAlongDirection(els.find((e) => e.symbol === '-1'), [0, 0, 1], lattice));
+  // Rutile down [100]: its 2_1 axes and n-glides (and the mirrors at z=0, ½ that contain a).
+  const rutile = symmetryElementsInCell(P42mnm);
+  const a = rutile.filter((e) => elementsAlong(rutile, [1, 0, 0], CELLS.tetragonal).includes(e.id));
+  assert.deepEqual([...new Set(a.map((e) => e.symbol))].sort(), ['2_1', 'm', 'n']);
+});
+
+test('another cell: the parts land on the cell\'s own directions, letters and all', () => {
+  // Pnma with its axes relabelled (the cell's a is the conventional c, b the
+  // a, c the b): x_conv = P x. What the symbol says about [100] is about the
+  // cell's [010] now.
+  const P = [0, 1, 0, 0, 0, 1, 1, 0, 0];
+  const inverse = [0, 0, 1, 1, 0, 0, 0, 1, 0];
+  const ops = inOtherCell(Pnma, P, inverse);
+  const lattice = [[7, 0, 0], [0, 5, 0], [0, 0, 6]];
+  const { view, picks } = viewOf(ops, 62, { conventional: P, lattice });
+  assert.deepEqual(view.parts.map((p) => p.direction), [[0, 1, 0], [0, 0, 1], [1, 0, 0]]);
+  assert.deepEqual(view.parts.map((p) => p.conventionalDirection), [[1, 0, 0], [0, 1, 0], [0, 0, 1]]);
+  assert.deepEqual(picks.map((p) => p.map((t) => t.split(' at ')[0])),
+    [['2₁ ∥ [010]', 'n ⊥ [010]'], ['2₁ ∥ [001]', 'm ⊥ [001]'], ['2₁ ∥ [100]', 'a ⊥ [100]']]);
+
+  // Rutile as a 2x2x1 supercell: the same directions, picks nearest the big cell's centre.
+  const S = [2, 0, 0, 0, 2, 0, 0, 0, 1];
+  const supercell = inOtherCell(P42mnm, S, [0.5, 0, 0, 0, 0.5, 0, 0, 0, 1]);
+  const big = viewOf(supercell, 136, { conventional: S, lattice: [[9.2, 0, 0], [0, 9.2, 0], [0, 0, 2.96]] });
+  assert.deepEqual(big.view.parts.map((p) => p.direction), [[0, 0, 1], [1, 0, 0], [1, -1, 0]]);
+  assert.deepEqual(big.picks.map((p) => p.map((t) => t.split(' at ')[0])),
+    [['4₂ ∥ [001]', 'm ⊥ [001]'], ['2₁ ∥ [100]', 'n ⊥ [100]'], ['2 ∥ [1-10]', 'm ⊥ [1-10]']]);
+  assert.equal(big.picks[0][1], 'm ⊥ [001] at z=½');
+
+  // R-3m in its rhombohedral cell: hexagonal [001] is the cell's [111], [100] its [1-10].
+  const R = [2 / 3, -1 / 3, -1 / 3, 1 / 3, 1 / 3, -2 / 3, 1 / 3, 1 / 3, 1 / 3];
+  const Rinv = [1, 0, 1, -1, 1, 1, 0, -1, 1];
+  const rhombo = inOtherCell(R3m, R, Rinv);
+  assert.equal(rhombo.length, 12, 'the 12 operations of the primitive cell');
+  const hex = CELLS.trigonal;
+  const rLattice = [0, 1, 2].map((j) => [0, 1, 2].map((k) => R[j] * hex[0][k] + R[3 + j] * hex[1][k] + R[6 + j] * hex[2][k]));
+  const rh = viewOf(rhombo, 166, { conventional: R, lattice: rLattice });
+  assert.deepEqual(directionInCell([0, 0, 1], R), [1, 1, 1]);
+  // A frame that turns an axis round: written the tables' way up.
+  assert.deepEqual(directionInCell([1, 0, 0], [0, -1, 0, 1, 0, 0, 0, 0, 1]), [0, 1, 0]);
+  assert.deepEqual(rh.view.parts.map((p) => p.direction), [[1, 1, 1], [1, -1, 0]]);
+  assert.deepEqual(rh.picks.map((p) => p.map((t) => t.split(' at ')[0])),
+    [['-3 ∥ [111]', '3 ∥ [111]'], ['2 ∥ [1-10]', 'm ⊥ [1-10]']]);
+  assert.ok(rh.view.parts.every((p) => p.missing.length === 0 && p.along.length > 0));
 });
