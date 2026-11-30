@@ -1398,15 +1398,23 @@ function threefoldDirections(rotations) {
 
 /**
  * The 3-fold to read planes by the hexagonal rule with, or null in
- * rhombohedral axes (the 3-fold along [111] or a sign variant of it): there
- * the International Tables letter a plane by its glide in those axes (Vol. A,
- * Table 1.3.1, footnote to c: R3c's c glide, ½c in hexagonal axes, is
- * ½(a+b+c) in rhombohedral axes, an n), as for any other cell. The space-group
- * symbol still refers to hexagonal axes (`forSymbol` in letterContext).
+ * rhombohedral axes: there the International Tables letter a plane by its
+ * glide in those axes (Vol. A, Table 1.3.1, footnote to c: R3c's c glide, ½c
+ * in hexagonal axes, is ½(a+b+c) in rhombohedral axes, an n), as for any
+ * other cell. The space-group symbol still refers to hexagonal axes
+ * (`forSymbol` in letterContext).
+ *
+ * Rhombohedral axes are the Tables' a = b = c, α = β = γ, up to the order and
+ * signs of the axes: the 3-fold permutes them (x, y, z cycled, with signs; a
+ * signed permutation matrix). Its direction alone, [111] or a sign variant,
+ * does not say so: a skewed primitive cell of the lattice (a_r, b_r - a_r,
+ * c_r + a_r) keeps the 3-fold along [111] without permuting its axes, and a
+ * hexagonal cell sheared to (a, b, a+b+c) has it along [-1-11]; both are
+ * read by the hexagonal rule (or in the conventional cell).
  * @param {{W: number[], axis: number[], k: number[]} | null} trigonal
  */
 function hexagonalAxes(trigonal) {
-  return trigonal && trigonal.axis.every((v) => Math.abs(v) === 1) ? null : trigonal;
+  return trigonal && signedPermutation(trigonal.W) ? null : trigonal;
 }
 
 /** The 3-fold rotation of the rotations, if they hold 3-folds about one axis only. */
@@ -1568,8 +1576,10 @@ function letterAxesOf(P, centrings, rotations = []) {
   if (lettersInOwnAxes(P)) return { frame: 'own', divisions };
   const scaled = Math.abs(det3(P)) / (divisions[0] * divisions[1] * divisions[2]);
   // Rhombohedral axes of an R lattice (a third of its hexagonal cell, the
-  // 3-fold along [111]), or a supercell of them with equal multiples: the
-  // Tables' other description of an R group, read in its own axes.
+  // 3-fold permuting the axes: hexagonalAxes), or a supercell of them with
+  // equal multiples: the Tables' other description of an R group, read in
+  // its own axes. Any other primitive cell of it reads the conventional
+  // cell's letters.
   const uniform = divisions.every((n) => n === divisions[0]);
   const threefold = trigonalAxis(rotations);
   if (uniform && Math.abs(scaled - 1 / 3) < 1e-6 && threefold && !hexagonalAxes(threefold)) {

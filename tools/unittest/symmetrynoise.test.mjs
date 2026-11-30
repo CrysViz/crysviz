@@ -12,7 +12,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
-  symmetryElementsInCell, groupByLatticeTranslation, formatFraction, idealOperations, rowMajorOperations,
+  symmetryElementsInCell, groupByLatticeTranslation, formatFraction, idealOperations, rowMajorOperations, letterAxes,
 } from '../../docs/ui/BackendPanel/symmetryElements.js';
 
 const moyo = await import('../../docs/external/moyo-test/moyo_wasm.js');
@@ -273,4 +273,103 @@ test('moyo on relaxed and rounded structures: the exact structure\'s elements, e
       for (const e of els) for (const op of e.operations) assert.doesNotMatch(op, MALFORMED, `${number}, ${what}: ${e.text}: ${op}`);
     }
   }
+});
+
+// --- other cells of a hexagonal-family crystal ---------------------------------------
+
+const det3 = (m) => m[0] * (m[4] * m[8] - m[5] * m[7]) - m[1] * (m[3] * m[8] - m[5] * m[6])
+  + m[2] * (m[3] * m[7] - m[4] * m[6]);
+const inverse3 = (m) => {
+  const d = det3(m);
+  return [(m[4] * m[8] - m[5] * m[7]) / d, (m[2] * m[7] - m[1] * m[8]) / d, (m[1] * m[5] - m[2] * m[4]) / d,
+    (m[5] * m[6] - m[3] * m[8]) / d, (m[0] * m[8] - m[2] * m[6]) / d, (m[2] * m[3] - m[0] * m[5]) / d,
+    (m[3] * m[7] - m[4] * m[6]) / d, (m[1] * m[6] - m[0] * m[7]) / d, (m[0] * m[4] - m[1] * m[3]) / d];
+};
+const mul3 = (a, b) => [0, 1, 2].flatMap((i) => [0, 1, 2].map((j) => a[3 * i] * b[j] + a[3 * i + 1] * b[3 + j]
+  + a[3 * i + 2] * b[6 + j]));
+const apply3 = (m, v) => [0, 1, 2].map((i) => m[3 * i] * v[0] + m[3 * i + 1] * v[1] + m[3 * i + 2] * v[2]);
+const wrap = (x) => {
+  const r = x - Math.floor(x);
+  return r > 1 - 1e-9 ? 0 : r;
+};
+const isInt = (x, tol = 1e-6) => Math.abs(x - Math.round(x)) < tol;
+
+/** The crystal's operations in the cell x_conv = P x (as symmetrygsub.test.mjs builds them). */
+function cellOps(ops, P) {
+  const inverse = inverse3(P);
+  const convCentrings = ops.filter((o) => o.rotation.every((v, k) => v === I[k])).map((o) => o.translation.map(wrap));
+  const generators = [...[0, 1, 2].map((i) => [inverse[i], inverse[3 + i], inverse[6 + i]]),
+    ...convCentrings.map((c) => apply3(inverse, c))].map((v) => v.map(wrap));
+  const centrings = [[0, 0, 0]];
+  const known = (v) => centrings.some((u) => u.every((x, k) => isInt(x - v[k], 1e-7)));
+  for (let i = 0; i < centrings.length; i += 1) {
+    for (const g of generators) {
+      const v = centrings[i].map((x, k) => wrap(x + g[k]));
+      if (!known(v)) centrings.push(v);
+    }
+  }
+  const out = new Map();
+  for (const { rotation, translation } of ops) {
+    const raw = mul3(inverse, mul3(rotation, P));
+    if (!raw.every((v) => isInt(v, 1e-9))) continue;
+    const W = raw.map((v) => Math.round(v) + 0);
+    for (const c of centrings) {
+      const t = apply3(inverse, translation).map((v, k) => wrap(v + c[k]));
+      out.set(`${W.join()}|${t.map((v) => Math.round(v * 1e6)).join()}`, { rotation: W, translation: t });
+    }
+  }
+  return [...out.values()];
+}
+
+/** The planes' letters, shown/conventional, counted. */
+function letterPairs(els) {
+  const counts = new Map();
+  for (const e of els.filter((x) => x.family === 'planes')) {
+    const key = `${e.symbol}/${e.conventionalSymbol}`;
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+  return [...counts].sort().map(([k, n]) => `${k}:${n}`).join(' ');
+}
+const hexagonalCard = { hexagonal: true, cubic: false };
+/** Rhombohedral axes of an R lattice (obverse): x_hex = RP x_rh. */
+const RP = [2 / 3, -1 / 3, -1 / 3, 1 / 3, 1 / 3, -2 / 3, 1 / 3, 1 / 3, 1 / 3];
+/** Another primitive cell of it, (a_r, b_r - a_r, c_r + a_r): the 3-fold still along [111], no longer permuting the axes. */
+const SKEWED = mul3(RP, [1, -1, 1, 0, 1, 0, 0, 0, 1]);
+/** A hexagonal cell sheared to (a, b, a+b+c): the 3-fold along [-1-11]. */
+const SHEARED = [1, 0, 1, 0, 1, 1, 0, 0, 1];
+const R_GROUPS = [146, 148, 155, 160, 161, 166, 167];
+const DOUBLE = [2, 0, 0, 0, 2, 0, 0, 0, 2];
+
+test('rhombohedral axes are told by the 3-fold permuting the axes, not by its direction', () => {
+  for (const number of R_GROUPS) {
+    const ops = tableGroup(number);
+    // The Tables' rhombohedral axes, and a 2×2×2 supercell of them: their own letters.
+    assert.equal(letterAxes(RP, cellOps(ops, RP)).frame, 'own', `${number} rhombohedral axes`);
+    assert.equal(letterAxes(mul3(RP, DOUBLE), cellOps(ops, mul3(RP, DOUBLE))).frame, 'reduced', `${number} rhombohedral 2×2×2`);
+    // A skewed primitive cell (and a 2×2×2 of it) with the 3-fold along [111]: the conventional cell's letters.
+    for (const [what, P] of [['skewed primitive', SKEWED], ['skewed 2×2×2', mul3(SKEWED, DOUBLE)]]) {
+      const cellOperations = cellOps(ops, P);
+      assert.equal(letterAxes(P, cellOperations).frame, 'conventional', `${number} ${what}`);
+      const els = symmetryElementsInCell(cellOperations, { conventional: P, ...hexagonalCard });
+      for (const e of els.filter((x) => x.family === 'planes')) assert.equal(e.symbol, e.conventionalSymbol, `${number} ${what}: ${e.text}`);
+    }
+  }
+  // R-3c: n and a/b/c in rhombohedral axes (ITA Table 1.3.1, footnote to c); c and n in any other primitive cell.
+  assert.equal(letterPairs(symmetryElementsInCell(cellOps(tableGroup(167), RP), { conventional: RP, ...hexagonalCard })),
+    'a/n:2 b/n:2 c/n:2 n/c:3');
+  assert.equal(letterPairs(symmetryElementsInCell(SETTINGS.find((s) => s.setting === '167:R').ops, hexagonalCard)),
+    'a/n:2 b/n:2 c/n:2 n/c:3');
+  assert.equal(letterPairs(symmetryElementsInCell(cellOps(tableGroup(167), SKEWED), { conventional: SKEWED, ...hexagonalCard })),
+    'c/c:5 n/n:8');
+});
+
+test('a hexagonal cell sheared so that its 3-fold runs along [-1-11] keeps the hexagonal rule', () => {
+  for (let number = 143; number <= 194; number += 1) {
+    const cellOperations = cellOps(tableGroup(number), SHEARED);
+    assert.equal(letterAxes(SHEARED, cellOperations).frame, 'own', `${number}`);
+    const els = symmetryElementsInCell(cellOperations, { conventional: SHEARED, ...hexagonalCard });
+    for (const e of els.filter((x) => x.family === 'planes')) assert.equal(e.symbol, e.conventionalSymbol, `${number}: ${e.text}`);
+  }
+  assert.equal(letterPairs(symmetryElementsInCell(cellOps(tableGroup(167), SHEARED), { conventional: SHEARED, ...hexagonalCard })),
+    'c/c:9 n/n:12');
 });
