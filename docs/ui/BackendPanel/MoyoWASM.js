@@ -1006,15 +1006,21 @@ function wireSymmetryElementsCard({ getTol, setStatus }) {
     highlightSymmetryElements(ids);
     requestRender();
   };
-  // What clicking a part of the symbol switches to: everything along its
-  // direction, or - the part already pressed - back to the symbol. Hovering
-  // it shows exactly that, lit over the view drawn.
+  // Hovering a part of the symbol shows, lit over the view drawn, what
+  // clicking it draws: everything along its direction. Not on the part that
+  // is pressed (what it draws is on screen), and not on a part just clicked
+  // until the pointer has left it: the card is rebuilt under the pointer, and
+  // a preview of the next click would hide what the click just did.
+  /** @type {number | null} */
+  let justClicked = null;
+  const tileOf = (target) => (target instanceof Element ? target.closest('.sym-el-part[data-part]') : null);
   const tileView = (target) => {
-    const tile = target instanceof Element ? target.closest('.sym-el-part[data-part]') : null;
+    const tile = tileOf(target);
     if (!(tile instanceof HTMLElement)) return null;
     const part = Number(tile.dataset.part);
     const now = symmetryView();
-    return now.kind === 'direction' && now.part === part ? { kind: 'symbol' } : { kind: 'direction', part };
+    if (part === justClicked || (now.kind === 'direction' && now.part === part)) return 'none';
+    return { kind: 'direction', part };
   };
   const changed = () => {
     requestRender();
@@ -1022,8 +1028,9 @@ function wireSymmetryElementsCard({ getTol, setStatus }) {
   };
   const pick = (event) => {
     const next = tileView(event.target);
+    if (next === 'none') return;
     if (next) {
-      previewSymmetryView(/** @type {any} */ (next));
+      previewSymmetryView(next);
       requestRender();
       return;
     }
@@ -1036,7 +1043,10 @@ function wireSymmetryElementsCard({ getTol, setStatus }) {
     const item = event.target instanceof Element
       ? event.target.closest('.sym-el-item, .sym-el-part, .sym-el-key-row, .sym-el-pos') : null;
     const into = event.relatedTarget instanceof Node ? event.relatedTarget : null;
-    if (item && !item.contains(into)) show(pinnedSymElIds);
+    if (item && !item.contains(into)) {
+      if (tileOf(item)) justClicked = null;
+      show(pinnedSymElIds);
+    }
   });
   box.addEventListener('focusout', () => show(pinnedSymElIds));
   // The key's ticks (a symbol, or a family's every symbol) and a line's tick
@@ -1089,6 +1099,7 @@ function wireSymmetryElementsCard({ getTol, setStatus }) {
     if (tile instanceof HTMLButtonElement) {
       previewSymmetryView(null);
       const part = Number(tile.dataset.part);
+      justClicked = part;
       const now = symmetryView();
       setSymmetryView(now.kind === 'direction' && now.part === part ? { kind: 'symbol' } : { kind: 'direction', part });
       pinnedSymElIds = null;

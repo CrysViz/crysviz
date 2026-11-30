@@ -1034,18 +1034,24 @@ async function elementsFitAtoms(page) {
   const fromSymbol = await hoverTile(1);
   await clickPart(page, 1);
   const along100 = await drawnNow();
-  const fromPressed = await hoverTile(1);
+  const onPressed = await hoverTile(1);
   await clickPart(page, 1);
-  const symbolDrawn = await drawnNow();
+  // The pointer is still on the part just clicked (the card was rebuilt under
+  // it): no preview of the next click until it has left.
+  const rightAfter = await hoverTile(1);
+  const backAgain = await hoverTile(1);
   await showView(page, 'all');
   const fromAll = await hoverTile(1);
   const ok = (h) => h.overlayExact && h.dimmed && h.unchanged && h.after === 0;
+  const none = (h) => h.preview.length === 0 && !h.dimmed && h.unchanged && h.after === 0;
   H.check('hovering 2₁/n [100] in The symbol previews exactly what clicking it draws (everything along [100])',
     fromSymbol.preview.join() === along100.join() && along100.length > 2 && ok(fromSymbol),
     `${fromSymbol.preview.length} previewed vs ${along100.length} drawn on click; ${JSON.stringify({ ...fromSymbol, preview: undefined })}`);
-  H.check('...hovering the pressed part previews the symbol it goes back to',
-    fromPressed.preview.join() === symbolDrawn.join() && ok(fromPressed),
-    `${fromPressed.preview.length} vs ${symbolDrawn.length}`);
+  H.check('...the pressed part previews nothing: what it draws is on screen', none(onPressed),
+    JSON.stringify({ ...onPressed, preview: onPressed.preview.length }));
+  H.check('...a part just clicked previews nothing until the pointer has left it, then again',
+    none(rightAfter) && backAgain.preview.join() === along100.join() && ok(backAgain),
+    `${rightAfter.preview.length} then ${backAgain.preview.length}`);
   H.check('...and from Everything the same [100] set, the rest dimmed, nothing switched',
     fromAll.preview.join() === along100.join() && ok(fromAll), `${fromAll.preview.length} vs ${along100.length}`);
   const key = await page.evaluate(async () => {
