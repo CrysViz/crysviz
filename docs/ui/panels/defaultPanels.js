@@ -225,11 +225,6 @@ function buildFeaturesBody(body) {
   polyLine.appendChild(createPolyhedraSearchRow());
   group.appendChild(polyLine);
 
-  // Fast | Auto | Advanced polyhedra search, indented right under the toggle
-  // (what runs now is in its tooltip). The Bond breaking tolerance lives in
-  // the Polyhedra window (PolyhedraPanel.js).
-  group.appendChild(createPolyhedraSearchRow());
-
   const completePolyhedra = detachStaticRow('completePolyhedraToggle');
   if (completePolyhedra) group.appendChild(completePolyhedra);
 
