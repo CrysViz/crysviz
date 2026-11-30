@@ -1,40 +1,45 @@
-/* Examples catalogue (ui/ExamplesCatalog.js): the Files window's Open ▾
-   split button that opens it, and the gallery dialog of curated .crysviz
-   sessions.
+/* Examples catalogue (ui/ExamplesCatalog.js): the Files window's "Browse
+   examples →" link that opens it, and the gallery dialog of curated
+   .crysviz sessions.
 
    Tokens only (no colour/font literals) per the CSS invariants
    (agent_guides/STYLE.md); the phone layout lives in responsive.css. */
 
-/* ---- Files window: Open ▾ ------------------------------------------------- */
+/* ---- Files window: Browse examples → ------------------------------------- */
 
-/* Open and its ▾ read as one button: the file dialog on the left, a menu of
-   the other ways in (Paste text…, Examples…) on the right. One flex item of
-   the .file-actions row, so the row wraps it as a whole. */
-.file-action-split {
-  position: relative; /* the menu's anchor until it is portaled to <body> */
+/* A slim row of its own under the file buttons, the link at its right end.
+   It tucks up into .file-actions' bottom margin (styles.css), so it reads as
+   part of the file row rather than a section of its own; at the sides, the
+   row's padding less the link's own lines the text up with the buttons. */
+.examples-link-row {
   display: flex;
+  justify-content: flex-end;
+  margin: calc(var(--sp-1) - var(--sp-5)) calc(var(--sp-2) - var(--sp-1)) var(--sp-4);
 }
 
-.file-action-split > .file-action-btn {
-  width: auto;
+/* A <button> dressed as a text link: it opens a dialog, not a page. The row
+   prefix outranks panelWindow.css's `.cv-panel-body button` font size. */
+.examples-link-row > .examples-link {
+  padding: var(--sp-1);
+  background: none;
+  border: none;
+  border-radius: var(--radius-4);
+  color: var(--accent-fg);
+  font-size: var(--fs-md);
+  font-weight: var(--fw-medium);
+  white-space: nowrap;
+  cursor: pointer;
 }
 
-.file-action-split > #uploadButton {
-  flex: 1 0 auto;
-  border-top-right-radius: 0;
-  border-bottom-right-radius: 0;
+.examples-link-row > .examples-link:hover {
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
 }
 
-.file-actions .file-action-split > .file-action-caret {
-  flex: 0 0 auto;
-  margin-left: -1px; /* one shared hairline between the halves, not two */
-  padding-inline: clamp(3px, 1.1111vw, var(--sp-3));
-  border-left-color: var(--line-2);
-  border-top-left-radius: 0;
-  border-bottom-left-radius: 0;
+.examples-link-row > .examples-link:focus-visible {
+  outline: 2px solid var(--accent-fg);
+  outline-offset: 0;
 }
-
-/* The menu's entries are the Download menu's (.download-menu, styles.css). */
 
 /* ---- gallery dialog ------------------------------------------------------- */
 

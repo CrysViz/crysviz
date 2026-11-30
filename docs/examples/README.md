@@ -1,6 +1,6 @@
 # Examples catalogue
 
-The gallery behind **Files ▸ Open ▾ ▸ Examples…** (and the `#example=<id>` link). Each
+The gallery behind **Files ▸ Browse examples →** (and the `#example=<id>` link). Each
 example is a `.crysviz` session — what **Files ▸ Download ▸ CrysViz** saves: the structure or
 trajectory, colours and styles, camera, fields, planes, measurements — plus a thumbnail and an
 entry in `catalog.json`. Opening one is the same as opening that file with **Open**: a new

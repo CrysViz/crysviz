@@ -1,9 +1,10 @@
 // The examples catalogue (docs/examples/, io/ExampleCatalog.js,
 // ui/ExamplesCatalog.js):
-//   - Files ▸ Open ▾ ▸ Examples… opens the gallery: one card per catalog.json
-//     entry, each with its title and a thumbnail that loads
+//   - Files ▸ Browse examples → (a link-styled button in its own row under
+//     the file buttons) opens the gallery, from the keyboard too: one card
+//     per catalog.json entry, each with its title and a thumbnail that loads
 //   - the arrow keys move between the cards; Escape closes the gallery and
-//     focus goes back to the Open ▾ button
+//     focus goes back to the link
 //   - clicking a card opens that session as a new, selected row; the rows
 //     already there stay; an untouched example does not arm the reload guard
 //   - the feature search finds "examples" and opens the gallery
@@ -30,9 +31,13 @@ async function selectedName(page) {
   return page.evaluate(() => document.querySelector('#objectTable tbody tr.selected .name-inner')?.textContent.trim() ?? null);
 }
 
-async function openGallery(page) {
-  await page.click('#openMenuButton');
-  await page.click('#examplesButton');
+async function openGallery(page, { keyboard = false } = {}) {
+  if (keyboard) {
+    await page.focus('#examplesButton');
+    await page.keyboard.press('Enter');
+  } else {
+    await page.click('#examplesButton');
+  }
   await page.waitForFunction(() => document.querySelectorAll('#examplesCatalogGrid .examples-card').length > 0,
     null, { timeout: 30000 });
 }
@@ -60,8 +65,19 @@ async function fresh(page, hash) {
   const before = await rowNames(page);
   H.check('setup: start-up example and the user structure in the list', before.length === 2, JSON.stringify(before));
 
-  // ---- the gallery, from the committed button --------------------------------
-  await openGallery(page);
+  // ---- the link, and the gallery from it ------------------------------------
+  const link = await page.evaluate(() => {
+    const box = (el) => el.getBoundingClientRect().toJSON();
+    const a = box(document.querySelector('#uploadSection .file-actions'));
+    const l = box(document.getElementById('examplesButton'));
+    return { a, l, tag: document.getElementById('examplesButton').tagName, paste: !!document.querySelector('.file-actions > #pasteTextButton') };
+  });
+  H.check('the link is a button in its own row under the file buttons, at their right end',
+    link.tag === 'BUTTON' && link.l.width > 0 && link.l.top >= link.a.bottom - 1
+      && link.l.right <= link.a.right + 1 && link.l.right > link.a.right - 16, JSON.stringify(link));
+  H.check('Paste Text is still a button of the file row', link.paste);
+
+  await openGallery(page, { keyboard: true });
   const cards = await page.evaluate(async () => {
     const imgs = [...document.querySelectorAll('#examplesCatalogGrid .examples-card img')];
     await Promise.all(imgs.map((img) => (img.complete ? null : new Promise((r) => { img.onload = r; img.onerror = r; }))));
@@ -81,7 +97,6 @@ async function fresh(page, hash) {
     const d = document.querySelector('#examplesCatalogModal [role="dialog"]');
     return d?.getAttribute('aria-modal') === 'true' && !!document.getElementById(d.getAttribute('aria-labelledby'));
   }));
-  H.check('the Open ▾ menu closed behind it', await page.evaluate(() => document.getElementById('openMenu').hidden));
 
   // Keyboard: the first card has focus; ArrowRight moves to the next one.
   const focus0 = await page.evaluate(() => document.activeElement?.dataset?.exampleId ?? document.activeElement?.id);
@@ -96,7 +111,7 @@ async function fresh(page, hash) {
     focus: document.activeElement?.id,
   }));
   H.check('Escape closes the gallery', afterEsc.hidden, JSON.stringify(afterEsc));
-  H.check('focus goes back to the Open ▾ button', afterEsc.focus === 'openMenuButton', afterEsc.focus);
+  H.check('focus goes back to the link', afterEsc.focus === 'examplesButton', afterEsc.focus);
   H.check('Escape did not load anything', JSON.stringify(await rowNames(page)) === JSON.stringify(before));
 
   // ---- each example opens as a new row --------------------------------------

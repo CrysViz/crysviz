@@ -28,8 +28,6 @@ const H = require('../harness');
     // Put a different structure on screen first, so a no-op paste can't pass.
     await H.loadDefaultStructure(page);
     await page.evaluate(async () => { (await import('./state/store.js')).general.sharedStructureLoaded = false; });
-    // Paste text… sits in the Files window's Open ▾ menu.
-    await page.click('#openMenuButton');
     await page.click('#pasteTextButton');
     await page.fill('#structureText', base + link.fragment);
     await page.click('#loadTextButton');

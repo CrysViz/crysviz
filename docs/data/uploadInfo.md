@@ -45,25 +45,17 @@ Currently it is possible to view the following file types:
     - `geometry.in`: structure and magnetism (`initial_moment`, collinear or non-collinear). A non-periodic geometry loads as a molecule in a centered box.
     - `aims.out` output: the full relaxation/MD trajectory with per-frame energy and forces, plus per-atom spin moments when the Mulliken analysis is present.
 
-## Open ▾: paste text and examples
+## Examples
 
-**Open** opens the file dialog; files can also be dropped onto this window or the 3D view.
-The **▾** beside it holds the other ways in:
+**Browse examples →**, under the file buttons, opens a gallery of ready-made CrysViz sessions:
+structure, colours, camera and data such as trajectories or fields. Choosing one opens it as a
+new, selected row, exactly as its `.crysviz` file would from **Open**: the structures already
+loaded stay, its display settings and camera replace the current ones. An example you have not
+changed does not count for the reload warning. Searching for *examples* (Ctrl+F) opens the
+gallery too.
 
-- **Paste text…** opens a box for POSCAR or CIF text, an OPTIMADE structure URL, an
-  Alexandria id (`agm…`) or a CrysViz share link. **Ctrl+Enter** (⌘+Enter) loads it.
-- **Examples…** opens a gallery of ready-made CrysViz sessions: structure, colours, camera
-  and data such as trajectories, forces or fields, each with a picture and a line about what it
-  shows. Click one (or pick it with the arrow keys and press Enter) and it opens as a new row
-  in the list, selected, exactly as the same `.crysviz` file would from **Open**; the structures
-  already loaded stay. Its display settings and camera replace the current ones, as with any
-  `.crysviz` file. An example you have not changed is not counted by the reload warning, as it
-  can always be opened again. Searching for *examples* (Ctrl+F) opens the gallery too.
-
-An example can be linked directly: add `#example=<id>` to the CrysViz address, e.g.
-`https://crysviz.org/#example=ybco-polyhedra`, and it opens at start-up instead of the start-up
-structure (useful in slides or teaching material). The ids are listed in `examples/catalog.json`.
-A link naming an example the catalogue does not have says so and starts CrysViz as usual.
+To open one at start-up, add `#example=<id>` to the address, e.g.
+`https://crysviz.org/#example=ybco-polyhedra` (the ids are in `examples/catalog.json`).
 
 ## Selection menu (≡)
 

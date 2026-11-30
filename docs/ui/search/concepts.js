@@ -221,7 +221,7 @@ export const CONCEPTS = [
     'open file', 'upload', 'upload file', 'import structure', 'load structure', 'drag and drop', 'browse files', 'import file',
     'open poscar', 'open cif', 'load xyz', 'load outcar', 'read vasp output', 'open trajectory',
   ] },
-  { to: { action: 'Paste text' }, phrases: [
+  { to: { control: 'pasteTextButton' }, phrases: [
     'paste structure', 'paste poscar', 'paste cif', 'paste coordinates', 'paste from clipboard', 'type structure',
     'optimade', 'materials project id', 'fetch structure from database',
   ] },

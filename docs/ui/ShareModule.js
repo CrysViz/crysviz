@@ -824,7 +824,7 @@ function referenceSource(ref) {
 }
 
 /** The database provenance of the selected structure's file row (set by the
- *  Paste text box when a structure is fetched from OPTIMADE or Alexandria), or
+ *  Paste Text box when a structure is fetched from OPTIMADE or Alexandria), or
  *  null. The codec decides whether the structure still matches it. */
 function selectedProvenance() {
   const container = structureShip.container?.[fileBrowser.selectedRowIndex];
@@ -1712,7 +1712,7 @@ async function decodeSharePayload({ kind, value }) {
 /**
  * Open a share link in this session: decode its payload (any domain — the
  * link may name crysviz.org, a local server or the desktop app) and apply it.
- * Used at boot for the page's own URL and by the Paste text box (Open ▾).
+ * Used at boot for the page's own URL and by the Paste Text box.
  * @param {string} urlString
  * @returns {Promise<boolean>} false when there is no payload or the password
  *   prompt was cancelled; throws when the payload can't be decoded or applied
@@ -1755,7 +1755,7 @@ export async function openShareLink(urlString) {
 }
 
 /** Map a share load's own progress (0–1) onto the bar: the whole bar when it
- *  opens on its own (Paste text, a .crysviz file), its last stretch when it is
+ *  opens on its own (Paste Text, a .crysviz file), its last stretch when it is
  *  the last step of start-up. */
 function shareProgressScale() {
   const base = isLoadProgressShown() ? 0.8 : 0;
@@ -2217,7 +2217,7 @@ export function createShareButton() {
   // so a failure surfaces in the console rather than as an unhandled rejection.
   shareBtn.onclick = () => { shareStructure().catch(e => console.error('Share failed:', e)); };
 
-  // The Share button joins the Open ▾ / Download action row in
+  // The Share button joins the Open / Paste Text / Download action row in
   // the Files window (#uploadSection exists from startup, so this works even
   // before the panel windows are built).
   const container =

@@ -7,8 +7,8 @@
 //
 // Everything that opens the gallery calls openExamplesCatalog(), so moving the
 // button is a change at the call site only: today the Files window's
-// Open ▾ menu (ui/StructureInputModule.js) and the feature search's
-// "Examples" action (ui/FeatureSearch.js).
+// "Browse examples →" link (ui/StructureInputModule.js) and the feature
+// search's "Examples" action (ui/FeatureSearch.js).
 //
 // The manifest is fetched the first time the gallery opens, not at start-up.
 // Keyboard: Tab and the arrow keys move between the cards, Enter or Space
@@ -232,8 +232,8 @@ async function chooseExample(id) {
 /**
  * Open the gallery. The one entry point: see the header.
  * @param {{ returnFocus?: HTMLElement|null }} [options] where focus goes when
- *   the gallery closes; default, what has focus now. A menu entry passes its
- *   menu's button: the entry itself is hidden with its menu by then.
+ *   the gallery closes; default, what has focus now. A button passes itself:
+ *   a click does not focus a button in every browser (Safari).
  */
 export async function openExamplesCatalog({ returnFocus = null } = {}) {
   build();
