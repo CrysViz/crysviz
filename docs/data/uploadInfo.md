@@ -95,6 +95,15 @@ symmetry analysis at a tight tolerance (1e-5 Å); the space group links to its s
 site symmetry). Select any text to copy it, or use a block's ⧉ to copy that block. The ✎ opens
 the same Modify Structure panel as the pen in the Structure window.
 
+A trajectory made by an MD run or a relaxation in the Atomistic window has a second tab, **Run**:
+what each run that made it was run with and how it ended. For MD: the steps, ensemble (NVT, or NPT
+with the cell's volume free), potential (the calculator), time step, temperature or annealing
+schedule, the thermostat and its coupling time, and for NPT the target pressure and the barostat
+with its coupling time. For a relaxation: the steps, whether it converged, the potential and the
+tolerances and target pressure. Both list the atom count, the Wyckoff lock and the CrysViz version.
+A trajectory grown with Continue MD lists each run; ⧉ copies one. `.crysviz` sessions keep these
+settings.
+
 For a CIF loaded with its **errors** (standard uncertainties), the lattice vectors' components,
 the cell parameters and the volume are written with them, `a = 5.4307(2) Å` (a component's error
 follows the cell's orientation: with a along x, `a_x` carries σ(a) and `a_y`, `a_z` none), and so

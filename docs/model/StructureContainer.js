@@ -20,6 +20,10 @@ export class StructureContainer {
     // Populated by live MD/relax and "Compute step stats"; null until then.
     /** @type {Record<string, number[]> | null} */
     this.plotSeries = null;
+    // What the MD runs or relaxation that made this trajectory were run with
+    // and how they ended (model/runRecords.js); null for anything else.
+    /** @type {object[] | null} */
+    this.runs = null;
     // Per-structure camera/feature-toggle memory, used only while the
     // corresponding lock (state/store.js's app.cameraLocked / general.featuresLocked)
     // is off — see FileBrowswerPanel.js's updateStructureFromRowAndStep.

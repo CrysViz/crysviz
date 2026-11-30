@@ -133,6 +133,7 @@ import { captureStructurePrefField, restoreStructurePrefField } from '../state/s
 import { getContainerForStructure } from '../state/structures.js';
 import { sanitizeEOSRecord } from '../eos/eosRecord.js';
 import { DiskFrameStore, isDiskFrameStore } from '../io/diskFrameStore.js';
+import { sanitizeRunRecords } from '../model/runRecords.js';
 
 // Share links carry their payload in the URL fragment, which browsers never
 // send to the server — so there is no server URL limit (crysviz.org answers 414
@@ -473,6 +474,7 @@ export function captureState({
   let selectedFrameIndex;
   let containerSource = null;
   let eosRecord = null;
+  let containerRuns = /** @type {object[]} */ ([]);
   let containerSeries = null;
   let diskFrames = null;
   if (includeFrames) {
@@ -542,6 +544,9 @@ export function captureState({
     selectedFrameIndex = Math.max(0, activeContainer ? activeContainer.frameIndexOf(structure) : 0);
     // Where the file's energies, forces and stress came from ("VASP").
     containerSource = cleanDataSource(activeContainer?.dataSource);
+    // What an MD run or relaxation in the app ran with: time step, ensemble,
+    // thermostat, steps, target pressure, potential, ... (model/runRecords.js).
+    containerRuns = sanitizeRunRecords(activeContainer?.runs);
     // An EOS trajectory's fit (eos/eosRecord.js), when it still matches the
     // frames being saved.
     eosRecord = sanitizeEOSRecord(activeContainer?.eos, frames.length);
@@ -560,7 +565,7 @@ export function captureState({
   const viewedSpecies = frames ? null : siteSpeciesRecord(structure.atoms.map(a => a.species));
 
   return {
-    version: '2.17',
+    version: '2.18',
     ...(frames ? { frames, selectedFrameIndex } : {}),
     // Kept trajectories only (never a downloaded file): the frames file.
     ...(diskFrames ? { diskFrames } : {}),
@@ -570,6 +575,9 @@ export function captureState({
     ...(eosRecord ? { eos: eosRecord } : {}),
     // State v2.17+: the trajectory plot's series (NaN gaps saved as null).
     ...(containerSeries ? { plotSeries: containerSeries } : {}),
+    // State v2.18+: the trajectory's run records (settings and outcome of each
+    // MD run or relaxation that made it). Absent = none, or an older state.
+    ...(containerRuns.length ? { runs: containerRuns } : {}),
     ...(cifErrors ? { cifErrors } : {}),
     ...(fields ? { fields } : {}),
     // The viewed frame lives in `frames[selectedFrameIndex]` when frames are
@@ -1914,6 +1922,9 @@ function applySharedStateHeld(state, fileName, diskStore = null) {
     }
     if (multiFrame) {
       trajectoryContainer.dataSource = cleanDataSource(state.dataSource);
+      // What the runs that made it were run with (v2.18+; model/runRecords.js).
+      const runs = sanitizeRunRecords(state.runs);
+      if (runs.length) trajectoryContainer.runs = runs;
       // Optional per-frame cell-kind labels (altermagnets DB precomputes
       // loaded/conventional/primitive as frames). Order-aligned with `frames`;
       // stashed for widget mode to read. Ignored everywhere else. Validate

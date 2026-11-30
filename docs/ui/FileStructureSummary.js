@@ -28,11 +28,18 @@
 // coordinates as 0.6234(5); the copy buttons carry them too. An atom moved
 // from where the CIF put it, or a changed cell, loses its errors here as
 // everywhere else. Cartesian positions are shown without.
+//
+// A trajectory made by an MD run or a relaxation in the Atomistic window
+// carries what it was run with (model/runRecords.js); for those the section
+// gets a second tab, **Run**, listing each run's settings and outcome (with
+// a copy button per run). It is the trajectory's, not the frame's: the same
+// on every frame.
 
 import { fileBrowser, general } from '../state/store.js';
 import { hasCifErrors, cellParameterSus, latticeVectorSus, fracCoordinateSus } from '../model/cifErrors.js';
 import { onActiveStructureChange, getContainers, getContainerForStructure } from '../state/structures.js';
 import { dataSourceOf } from '../model/dataSource.js';
+import { runRecordRows, runRecordText, runRecordTitle } from '../model/runRecords.js';
 import { getPanelPref, setPanelPref } from './panels/PanelManager.js';
 import { openModifyStructurePanel } from './addToStructureModule/AddStructureModule.js';
 import {
@@ -61,6 +68,8 @@ const state = {
   /** Lattice + positions signature of what is rendered, for cheap "changed?" checks. */
   signature: '',
   cartesian: false,
+  /** Which tab is chosen: 'structure' or 'run' (the latter only shows for a trajectory with runs). */
+  tab: 'structure',
   /** @type {{signature: string, tolerance: number, info: object | null, error: string | null,
    *           source: 'lock' | 'cif' | 'analysis', lock: object | null,
    *           pending?: boolean,
@@ -86,6 +95,12 @@ function isOpen() {
 
 function selectedName() {
   return fileBrowser.selectedRow?.querySelector('.name-inner')?.textContent?.trim() || '';
+}
+
+/** The run records of the selected row's trajectory ([] for anything else). */
+function selectedRuns() {
+  const row = getContainers()[fileBrowser.selectedRowIndex];
+  return Array.isArray(row?.runs) ? row.runs : [];
 }
 
 /** Where the structure's energy, forces and stress came from ("VASP",
@@ -157,6 +172,11 @@ function setStatus(text) {
 
 /** The text a block's copy button puts on the clipboard. */
 function blockText(block) {
+  if (block.startsWith('run:')) {
+    const runs = selectedRuns();
+    const i = Number(block.slice(4));
+    return runs[i] ? runRecordText(runs[i], i, runs.length) : '';
+  }
   const { structure } = state;
   if (!structure) return '';
   const su = fracSuOf(structure);
@@ -381,6 +401,45 @@ function scheduleWyckoff() {
   }, WYCKOFF_DEBOUNCE_MS);
 }
 
+/** The tab row (only for a trajectory with run records) and the Run pane. */
+function renderTabs() {
+  const tabs = q('#fssTabs');
+  const structurePane = q('#fssStructurePane');
+  const runPane = q('#fssRunPane');
+  if (!tabs || !structurePane || !runPane) return 'structure';
+  const runs = selectedRuns();
+  const tab = runs.length ? state.tab : 'structure';
+  tabs.hidden = !runs.length;
+  tabs.querySelectorAll('button[data-fss-tab]').forEach((button) => {
+    const active = button.dataset.fssTab === tab;
+    button.classList.toggle('active', active);
+    button.setAttribute('aria-selected', String(active));
+  });
+  structurePane.hidden = tab !== 'structure';
+  runPane.hidden = tab !== 'run';
+  if (tab === 'run') {
+    setHtml(runPane, runs.map((run, i) => `
+      <section class="fss-block">
+        <div class="fss-block-head">
+          <span>${escapeHtml(runRecordTitle(run, i, runs.length))}</span>
+          <button type="button" class="fss-copy-btn" data-copy-block="run:${i}" title="Copy this run's settings">⧉</button>
+        </div>
+        <div class="fss-table-wrap">
+          <table class="fss-table fss-run-table"><tbody>
+            ${runRecordRows(run).map(([label, value]) => `<tr><td>${escapeHtml(label)}</td><td>${escapeHtml(value)}</td></tr>`).join('')}
+          </tbody></table>
+        </div>
+      </section>`).join(''));
+  }
+  return tab;
+}
+
+/** Re-render the Run tab: a run on the shown trajectory started or ended. */
+export function refreshRunSettings() {
+  if (!root() || !isOpen()) return;
+  renderTabs();
+}
+
 function render() {
   const el = root();
   if (!el) return;
@@ -399,6 +458,7 @@ function render() {
   state.structure = structure;
   state.signature = signatureOf(structure);
   if (!el.open) return; // folded: nothing to draw until it opens
+  if (renderTabs() === 'run') return; // the structure pane is drawn when shown
   renderProperties(structure);
   renderLattice(structure);
   renderPositions(structure);
@@ -444,6 +504,11 @@ export function addFileStructureSummary(body) {
     </summary>
     <div class="fss-empty" id="fssEmpty">No structure loaded.</div>
     <div class="fss-body" id="fssBody" hidden>
+      <div class="backend-potential-toggle fss-tabs" id="fssTabs" role="tablist" aria-label="Parameters" hidden>
+        <button type="button" role="tab" data-fss-tab="structure" class="active" aria-selected="true">Structure</button>
+        <button type="button" role="tab" data-fss-tab="run" aria-selected="false" title="What the MD run or relaxation that made this trajectory was run with">Run</button>
+      </div>
+      <div id="fssStructurePane">
       <div class="fss-props" id="fssProperties"></div>
       <section class="fss-block" id="fssStressBlock" hidden>
         <div class="fss-block-head">
@@ -491,6 +556,8 @@ export function addFileStructureSummary(body) {
           </table>
         </div>
       </section>
+      </div>
+      <div id="fssRunPane" hidden></div>
       <div class="fss-muted fss-status" id="fssStatus"></div>
     </div>
   `;
@@ -514,6 +581,12 @@ export function addFileStructureSummary(body) {
     const blockBtn = target.closest('[data-copy-block]');
     if (blockBtn) {
       copyText(blockText(blockBtn.dataset.copyBlock), blockBtn);
+      return;
+    }
+    const tabBtn = target.closest('button[data-fss-tab]');
+    if (tabBtn) {
+      state.tab = tabBtn.dataset.fssTab === 'run' ? 'run' : 'structure';
+      render();
       return;
     }
     if (target.id === 'fssFracBtn' || target.id === 'fssCartBtn') {
