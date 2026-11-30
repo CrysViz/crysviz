@@ -936,21 +936,24 @@ function trigonalAxis(rotations) {
  * Whether glide letters are read in the drawn cell's own axes, given the map
  * x_conv = P x to its conventional cell (symmetryElementsInCell's
  * `conventional`). They are when the cell is a re-setting of the conventional
- * one - |det P| = 1: the axes in another order or direction, the origin
- * elsewhere, another cell of the same lattice (P2_1/n for P2_1/c) - so that a
- * Pbnm cell lists "b ⊥ [100]" where its conventional Pnma has a ⊥ [001]. A
- * supercell or a primitive cell of a centred lattice (|det P| ≠ 1) has
- * glides that are no half lattice vector of its own, or centrings it does not
- * show; there they are read in a conventional cell: the one the supercell's
- * axes divide into when there is one, else the conventional cell itself
- * (letterAxes). Without P (the cell is the conventional one, or it is not
- * known) the letters are the cell's own.
+ * one - P and P^-1 integral (P integral with |det P| = 1): the same lattice
+ * with the axes in another order or direction, the origin elsewhere, another
+ * cell of it (P2_1/n for P2_1/c) - so that a Pbnm cell lists "b ⊥ [100]"
+ * where its conventional Pnma has a ⊥ [001]. Any other cell has glides that
+ * are no half lattice vector of its own, or centrings it does not show: a
+ * supercell, a primitive cell of a centred lattice, and a supercell of a
+ * primitive cell that happens to have the conventional volume (|det P| = 1
+ * with P not integral: 2×2×1 of an fcc primitive cell). There the letters are
+ * read in a conventional cell: the one the supercell's axes divide into when
+ * there is one, else the conventional cell itself (letterAxes). Without P
+ * (the cell is the conventional one, or it is not known) the letters are the
+ * cell's own.
  * @param {number[] | null | undefined} conventional row-major P
  * @returns {boolean}
  */
 export function lettersInOwnAxes(conventional) {
   if (!conventional) return true;
-  return Math.abs(Math.abs(det3(conventional)) - 1) < 1e-6;
+  return conventional.every((v) => nearlyInteger(v, 1e-6)) && Math.abs(Math.abs(det3(conventional)) - 1) < 1e-6;
 }
 
 /** This cell's rotations as another frame sees them, x_frame = P x: P W P^-1, the integral ones. */
