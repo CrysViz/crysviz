@@ -51,7 +51,9 @@ in three families:
 - **Rotation & screw axes** — lines through the cell, with the usual symbol where each axis leaves
   the cell, facing along it: a lens for 2, a triangle for 3, a square for 4, a hexagon for 6. A
   screw axis nₘ has barbs turning in its screw sense — n/gcd(n, m) of them, so 4₁ has
-  four and 4₂ two, 6₁ six, 6₂ three and 6₃ two — and its subscript m written beside the symbol.
+  four and 4₂ two, 6₁ six, 6₂ three and 6₃ two — and its subscript m written at the symbol's
+  lower right, upright when you look down the axis with **View down** (from either end, and in a
+  cell with left-handed axes too).
   The barbs read the same from either end of the axis (a right-handed screw looks right-handed
   from both); the screws without a hand, 2₁, 4₂ and 6₃, sweep clockwise, as in the tables. Look
   down an axis to see its symbol as the tables draw it.

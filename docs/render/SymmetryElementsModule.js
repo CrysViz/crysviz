@@ -21,7 +21,9 @@
 // cell and facing along it, so looking down an axis shows them as the tables
 // do: a lens for 2, a triangle for 3, a square for 4, a hexagon for 6. A screw
 // axis n_m gets n/gcd(n,m) barbs turning in its screw sense - 4₁ four, 4₂ two;
-// 6₁ six, 6₂ three, 6₃ two - and its subscript m beside the symbol. A screw
+// 6₁ six, 6₂ three, 6₃ two - and its subscript m at the symbol's lower
+// right, upright for the camera the Symmetry card's "View down" turns to
+// that end (symmetryViewUp), in either hand of axes. A screw
 // has the same hand seen from either end, so its barbs are laid twice, back
 // to back, each copy showing only from its own side: whichever end, and from
 // inside the cell or out, a 3₁ reads as a 3₁ and never as its mirror image 3₂.
@@ -536,6 +538,22 @@ function cartDirection(direction, lattice) {
 }
 
 /**
+ * The camera's up when it looks straight down a Cartesian `direction` (from
+ * its + side) with the Symmetry card's "View down" (ui/BackendPanel/
+ * MoyoWASM.js, viewDownSymmetryDirection): the z axis upright on screen, or
+ * the y axis for a direction within about 26° of z. The same for either sign
+ * of the direction, so looking down an axis from its other end turns the
+ * camera about the same up. A screw's subscript is laid upright for it.
+ * @param {number[] | {x: number, y: number, z: number}} direction
+ * @returns {[number, number, number]}
+ */
+export function symmetryViewUp(direction) {
+  const [x, y, z] = Array.isArray(direction) ? direction : [direction.x, direction.y, direction.z];
+  const length = Math.hypot(x, y, z);
+  return length > 0 && Math.abs(z / length) >= 0.9 ? [0, 1, 0] : [0, 0, 1];
+}
+
+/**
  * The in-plane frame of a symbol on an axis: e1 along whichever cell vector is
  * most nearly perpendicular to the axis, projected into the plane, so a square
  * lines up with the cell edges it sits between.
@@ -669,12 +687,21 @@ function buildAxis(shape, element, lattice, size) {
 
   // The subscript, low and right of the symbol as it is written (4₂), facing
   // out of the cell: looking down the axis shows the near end's digit, not
-  // also the far end's mirrored through it.
+  // also the far end's mirrored through it. Laid in the frame of the camera
+  // that looks down at that end ("View down", symmetryViewUp), not the
+  // symbol's: e2 = axis × e1 turns with the cell vector e1 is taken from and
+  // with the hand of the axes, which left the digit upside down looking down
+  // b, or down c in a cell with c -> -c. `up` is the camera's up across the
+  // axis, `right` the screen's right for a camera looking along -facing, all
+  // Cartesian.
   const [along, down] = subscriptOrigin(radius);
   for (const [centre, outward] of [[start, -1], [end, 1]]) {
-    const right = e1.clone().multiplyScalar(outward);
-    const origin = centre.clone().addScaledVector(right, along).addScaledVector(e2, down);
-    layText(text, String(element.screw), origin, right, e2, size.subscript);
+    const facing = axis.clone().multiplyScalar(outward);
+    const up = new THREE.Vector3(...symmetryViewUp(facing));
+    up.addScaledVector(facing, -up.dot(facing)).normalize();
+    const right = new THREE.Vector3().crossVectors(up, facing).normalize();
+    const origin = centre.clone().addScaledVector(right, along).addScaledVector(up, down);
+    layText(text, String(element.screw), origin, right, up, size.subscript);
   }
 }
 

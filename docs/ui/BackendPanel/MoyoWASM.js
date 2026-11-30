@@ -27,7 +27,7 @@ import {
   setSymmetryElementsChecked, checkedSymmetryElements,
   isSymmetryShowOnlyChecked, isSymmetryElementDrawn,
   SYMMETRY_ELEMENTS_EVENT, SYMMETRY_ELEMENT_FAMILIES,
-  setSymmetryView, symmetryView, symmetrySymbolSettings, busySymmetrySymbols, previewSymmetryView,
+  setSymmetryView, symmetryView, symmetrySymbolSettings, busySymmetrySymbols, previewSymmetryView, symmetryViewUp,
 } from '../../render/index.js';
 import {
   symmetryElementsInCell, rowMajorOperations, groupByLatticeTranslation, formatFraction, conventionalTransform,
@@ -1270,10 +1270,10 @@ function viewDownSymmetryDirection() {
   // testing for exactly axial directions.
   const dir = v.map((c) => (Math.abs(c / length) < 1e-9 ? 0 : c / length));
   setViewDirection(dir);
-  if (Math.abs(dir[2]) < 0.9) {
-    app.camera.up.set(0, 0, 1);
-    app.controls?.update();
-  }
+  // The cell's z upright, or y looking down it (symmetryViewUp): the up the
+  // screw subscripts are laid upright for.
+  app.camera.up.set(...symmetryViewUp(dir));
+  app.controls?.update();
   requestRender();
   return true;
 }
