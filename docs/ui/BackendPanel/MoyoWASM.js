@@ -967,14 +967,18 @@ async function computeSymmetryElements(tolerance, setStatus, { families, previou
   // Only true symmetry operations of what is on screen (see trueOperations).
   const cellOperations = trueOperations(rowMajorOperations(operations), structure, tolerance);
   // The group's number decides the hexagonal letter frame (a supercell may
-  // have lost its 3-fold); the lattice keeps glides shortest and drops any
-  // matrix that is no isometry of the cell.
+  // have lost its 3-fold, a cell of a cubic crystal may keep just one); the
+  // lattice keeps glides shortest. cellOperations already passed
+  // trueOperations at this tolerance, the one test of which operations the
+  // crystal has: `filtered` keeps the element finder from testing them again
+  // (and dropping some the card counts).
   const number0 = result.spg_number;
   const elements = symmetryElementsInCell(cellOperations, {
     handedness: Math.sign(det) || 1,
     conventional: here?.conventional ?? null,
     hexagonal: number0 >= 143 && number0 <= 194,
     lattice: structure.lattice,
+    filtered: true,
   });
   // Left-handed axes: moyo names the partner of an enantiomorphic group.
   const partner = det < 0 ? ENANTIOMORPH[result.spg_number] : undefined;

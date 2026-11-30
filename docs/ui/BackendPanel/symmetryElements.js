@@ -1186,7 +1186,7 @@ function lineAnchor(direction, point) {
  *   centring translations included (moyo's operations for a conventional cell;
  *   for any other cell, its extra lattice translations too)
  * @param {{handedness?: number, conventional?: number[] | null, hexagonal?: boolean,
- *   lattice?: number[][] | null}} [options]
+ *   lattice?: number[][] | null, filtered?: boolean}} [options]
  *   handedness: the sign of the lattice's determinant. A left-handed basis
  *   mirrors the screw senses. conventional: for a cell that is not the
  *   conventional one, the row-major P with x_conv = P x. The glide letters of
@@ -1205,12 +1205,17 @@ function lineAnchor(direction, point) {
  *   isometry of it are dropped (isometryOperations), and a glide read in
  *   another frame is given as its shortest vector; without it, the shortest
  *   in that frame's fractional coordinates.
+ *   filtered: the operations are already the structure's true ones, tested
+ *   by the caller at its own tolerance (the Symmetry card's trueOperations):
+ *   no second isometry test, so the elements drawn and the rotations the
+ *   caller counts come from one set of operations. `lattice` then only
+ *   measures the glides.
  * @returns {SymmetryElement[]}
  */
 export function symmetryElementsInCell(operations, {
-  handedness = 1, conventional = null, hexagonal = undefined, lattice = null,
+  handedness = 1, conventional = null, hexagonal = undefined, lattice = null, filtered = false,
 } = {}) {
-  const usable = lattice ? isometryOperations(operations, lattice) : operations;
+  const usable = lattice && !filtered ? isometryOperations(operations, lattice) : operations;
   const centrings = centringVectors(usable);
   /** @type {Map<string, any>} */
   const byRotation = new Map();
