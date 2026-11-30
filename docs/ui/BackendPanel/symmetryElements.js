@@ -901,10 +901,15 @@ function hexagonalGlide(g, h, { trigonal, centrings }) {
 /**
  * @param {number[][]} rotations the cell's rotation parts, row-major
  * @param {number[][]} centrings
+ * @param {boolean} [hexagonal] the crystal is hexagonal or trigonal. False:
+ *   no plane is read by the hexagonal rule, whatever 3-folds the rotations
+ *   keep (a cubic crystal in a cell that keeps one of its four, the
+ *   hexagonal (111) cell of an fcc metal). Left out: a cell whose rotations
+ *   hold 3-folds about one axis only is taken for hexagonal.
  * @returns {LetterContext}
  */
-function letterContext(rotations, centrings) {
-  return { centrings, trigonal: trigonalAxis(rotations), cache: new Map() };
+function letterContext(rotations, centrings, hexagonal) {
+  return { centrings, trigonal: hexagonal === false ? null : trigonalAxis(rotations), cache: new Map() };
 }
 
 /** The 3-fold rotation of the rotations, if they hold 3-folds about one axis only. */
@@ -967,14 +972,18 @@ function conjugatedRotations(P, rotations) {
  *
  * A supercell can keep only a subgroup without the 3-fold (an orthohexagonal
  * or 2×1×1 cell of a hexagonal crystal): `threefold`, the lattice's 3-fold in
- * the frame's axes, then still reads its planes by the hexagonal rule.
+ * the frame's axes, then still reads its planes by the hexagonal rule. A cell
+ * of a cubic crystal can keep exactly one of its 3-folds (the hexagonal (111)
+ * cell of fcc): `hexagonal` false keeps the hexagonal rule off there.
  * @param {number[]} P row-major
  * @param {number[][]} centrings this cell's
  * @param {number[][]} rotations this cell's, row-major
  * @param {number[] | null} threefold row-major, in the frame's axes
  * @param {number[] | null} metric this cell's G = L L^T, to tell the shortest glide
+ * @param {boolean} [hexagonal] the crystal is hexagonal or trigonal; left
+ *   out, the 3-folds the rotations keep decide (letterContext)
  */
-function letterFrame(P, centrings, rotations, threefold, metric) {
+function letterFrame(P, centrings, rotations, threefold, metric, hexagonal) {
   const inverse = inverse3(P);
   // The lattice seen through P, modulo 1: the group the images of this cell's
   // axes and centrings generate. (A box of small translations is not enough:
@@ -990,8 +999,8 @@ function letterFrame(P, centrings, rotations, threefold, metric) {
       if (!known(v)) frameCentrings.push(v);
     }
   }
-  const context = letterContext(conjugatedRotations(P, rotations), frameCentrings);
-  if (!context.trigonal && threefold) context.trigonal = trigonalAxis([threefold]);
+  const context = letterContext(conjugatedRotations(P, rotations), frameCentrings, hexagonal);
+  if (!context.trigonal && threefold && hexagonal !== false) context.trigonal = trigonalAxis([threefold]);
   return { P, inverse, context, metric, shortest: true };
 }
 
@@ -1063,11 +1072,12 @@ function letterAxesOf(P, centrings) {
  * Every frame the letters of one cell are read in (see letterAxes): the cell's
  * own, the conventional cell's (each plane's conventionalSymbol, which the
  * space-group symbol is matched against), and the one its letters are shown
- * in. `hexagonal`: the crystal is hexagonal or trigonal; undefined guesses it
- * from the rotations the cell keeps.
+ * in. `hexagonal`: the crystal is hexagonal or trigonal, which decides
+ * whether planes containing a 3-fold axis are read by the hexagonal rule in
+ * every frame; undefined guesses it from the rotations the cell keeps.
  */
 function letterFrames(rotations, centrings, P, hexagonal, metric) {
-  const own = letterContext(rotations, centrings);
+  const own = letterContext(rotations, centrings, hexagonal);
   if (!P) return { own, frame: null, shown: null };
   // In the conventional cell, a standard setting, only hexagonal axes have
   // rotations that are no signed permutation (x-y, -y, -z): without being
@@ -1075,7 +1085,7 @@ function letterFrames(rotations, centrings, P, hexagonal, metric) {
   // axes' own 3+ about [001]. An orthohexagonal cell can keep none of them
   // (only y,x,z and its kin), which is why the caller should say.
   const isHexagonal = hexagonal ?? conjugatedRotations(P, rotations).some((W) => !signedPermutation(W));
-  const frame = letterFrame(P, centrings, rotations, isHexagonal ? HEXAGONAL_THREEFOLD : null, metric);
+  const frame = letterFrame(P, centrings, rotations, isHexagonal ? HEXAGONAL_THREEFOLD : null, metric, hexagonal);
   const { frame: axes, divisions } = letterAxesOf(P, centrings);
   if (axes === 'own') return { own, frame, shown: null };
   if (axes === 'conventional') return { own, frame, shown: frame };
@@ -1087,7 +1097,7 @@ function letterFrames(rotations, centrings, P, hexagonal, metric) {
     const W = mul3(inverse3(toConventional), mul3(HEXAGONAL_THREEFOLD, toConventional));
     if (W.every((v) => nearlyInteger(v, 1e-6))) threefold = W.map((v) => Math.round(v) + 0);
   }
-  return { own, frame, shown: { ...letterFrame(N, centrings, rotations, threefold, metric), shortest: false } };
+  return { own, frame, shown: { ...letterFrame(N, centrings, rotations, threefold, metric, hexagonal), shortest: false } };
 }
 
 /**
@@ -1183,8 +1193,11 @@ function lineAnchor(direction, point) {
  *   plane's conventionalSymbol is read in the conventional cell.
  *   hexagonal: the crystal is hexagonal or trigonal (space groups 143-194),
  *   so planes containing its 3-fold axis are lettered by the hexagonal rule
- *   even in a cell that keeps no 3-fold; left out, it is guessed from the
- *   rotations the cell keeps, which an orthohexagonal cell can defeat.
+ *   even in a cell that keeps no 3-fold; false (any other group): never by
+ *   the hexagonal rule, even in a cell of a cubic crystal that keeps just one
+ *   of its 3-folds. Left out, it is guessed from the rotations the cell
+ *   keeps, which an orthohexagonal cell and a cubic crystal's hexagonal cell
+ *   can defeat.
  *   lattice: the cell's rows a, b, c (Cartesian). Operations that are no
  *   isometry of it are dropped (isometryOperations), and a glide read in
  *   another frame is given as its shortest vector; without it, the shortest
