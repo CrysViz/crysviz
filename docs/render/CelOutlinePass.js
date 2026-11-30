@@ -454,13 +454,18 @@ function currentWidth() {
  * World units -> device pixels at the current zoom level. For orthographic
  * cameras zoom is camera.zoom; for perspective it is the dolly distance to
  * the orbit target. Zooming in far gives proportionally thick outlines.
+ * An image export's tile (three's setViewOffset, render/ImageExportModule.js)
+ * draws only view.height of the frame's view.fullHeight across the target,
+ * so its lines keep the width they have in the whole frame.
  */
 function pixelsPerWorld(camera) {
+  const view = camera.view;
+  const h = target.height * (view?.enabled && view.height > 0 ? view.fullHeight / view.height : 1);
   if (camera.isOrthographicCamera) {
-    return (target.height * camera.zoom) / (camera.top - camera.bottom);
+    return (h * camera.zoom) / (camera.top - camera.bottom);
   }
   const dist = app.controls ? camera.position.distanceTo(app.controls.target) : 1;
-  return target.height / (2 * Math.tan((camera.fov * Math.PI / 180) / 2) * Math.max(dist, 1e-3));
+  return h / (2 * Math.tan((camera.fov * Math.PI / 180) / 2) * Math.max(dist, 1e-3));
 }
 
 /**

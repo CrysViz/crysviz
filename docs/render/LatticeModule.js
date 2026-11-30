@@ -108,7 +108,11 @@ export function syncLatticeLineWidth(camera, renderer) {
   if (!group || !camera || !renderer) return;
   const radius = general.latticeLineWidth ?? 0.015;
   if (!(radius > 0)) return;
-  const h = renderer.domElement.height;
+  // The frame's height in pixels: an image export's tile (three's
+  // setViewOffset, render/ImageExportModule.js) draws only view.height of
+  // view.fullHeight of it across the whole drawing buffer.
+  const view = camera.view;
+  const h = renderer.domElement.height * (view?.enabled && view.height > 0 ? view.fullHeight / view.height : 1);
   let pxPerWorld;
   if (camera.isOrthographicCamera) {
     pxPerWorld = (h * camera.zoom) / (camera.top - camera.bottom);
