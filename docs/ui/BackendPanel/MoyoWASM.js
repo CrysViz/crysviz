@@ -984,7 +984,8 @@ function wireSymmetryElementsCard({ getTol, setStatus }) {
   // stays lit), and a click does not pin it.
   const idsOf = (row) => (row?.dataset.ids && !row.classList.contains('is-hidden')
     ? row.dataset.ids.split(' ') : null);
-  // A part of the symbol: hovering it picks out what it names.
+  // A part of the symbol: hovering it picks out what it names, every copy
+  // the view draws.
   const tileOf = (event) => (event.target instanceof Element
     ? /** @type {HTMLElement | null} */ (event.target.closest('.sym-el-part[data-ids]')) : null);
   const show = (ids) => {
@@ -1155,7 +1156,9 @@ function symbolViewHtml(model, on, ticked) {
     }
     const lines = part.ids.map((id) => byId.get(id)).filter(Boolean).map((e) => partElementLine(e));
     const pressed = now.kind === 'direction' && now.part === k;
-    const ids = escapeHtml(part.ids.join(' '));
+    // Hovering lights every copy of what the part names; only the drawn ones
+    // show, so The symbol lights its one of each and Everything all of them.
+    const ids = escapeHtml(part.copies.join(' '));
     if (!part.direction || !part.along.length) {
       // P-1's centre: no direction to look along.
       return `<span class="sym-el-part" data-ids="${ids}" title="${escapeHtml(`${subscriptScrews(part.text)}: ${lines.join(', ')}`)}">`

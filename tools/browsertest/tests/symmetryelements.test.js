@@ -818,7 +818,33 @@ async function elementsFitAtoms(page) {
     rutileStart.view.kind === 'symbol' && rutileStart.tiles.join(' ') === '4₂/m 2₁/n 2/m' && rutileStart.drawn === 6
       && rutileStart.parts.map((part) => part.direction.join('')).join(' ') === '001 100 1-10',
     JSON.stringify({ tiles: rutileStart.tiles, drawn: rutileStart.drawn }));
+  // Hovering a part of the symbol lights what it names: its one of each in The
+  // symbol, every drawn copy in Everything (both n-glides across [100]).
+  const hoverTile = () => page.evaluate(async () => {
+    const render = await import('./render/index.js');
+    const els = new Map(render.symmetryElementsModel().elements.map((e) => [e.id, e]));
+    const tile = document.querySelector('#symElResult .sym-el-part[data-part="1"]');
+    tile.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+    const lit = render.highlightedSymmetryElements().map((id) => els.get(id));
+    tile.dispatchEvent(new MouseEvent('mouseout', { bubbles: true, relatedTarget: document.body }));
+    const named = (e) => e.direction?.join() === '1,0,0' && (e.symbol === 'n' || e.symbol === '2_1');
+    const drawnNamed = render.drawnSymmetryElements().filter((id) => named(els.get(id)));
+    return {
+      lit: lit.map((e) => e.text).sort(),
+      planes: lit.filter((e) => e.family === 'planes').length,
+      exact: lit.length === drawnNamed.length && lit.every(named),
+      after: render.highlightedSymmetryElements().length,
+    };
+  });
+  const tileInSymbol = await hoverTile();
   await showView(page, 'all');
+  const tileInAll = await hoverTile();
+  H.check('hovering 2₁/n in The symbol lights its 2₁ and its n, one each',
+    tileInSymbol.lit.length === 2 && tileInSymbol.planes === 1 && tileInSymbol.exact && tileInSymbol.after === 0,
+    tileInSymbol.lit.join(', '));
+  H.check('...in Everything every drawn copy: both n-glides across [100] and the 2₁ axes along it',
+    tileInAll.planes === 2 && tileInAll.lit.length > 2 && tileInAll.exact && tileInAll.after === 0,
+    tileInAll.lit.join(', '));
   const key = await page.evaluate(async () => {
     const render = await import('./render/index.js');
     const symbols = await import('./render/symmetrySymbols.js');

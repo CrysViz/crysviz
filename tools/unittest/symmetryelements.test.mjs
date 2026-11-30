@@ -788,6 +788,14 @@ test('the symbol view: one element per part, the copy nearest the cell centre', 
     ['2₁ ∥ [100] at y=¼, z=¼', 'n ⊥ [100] at x=¼'],
     ['2 ∥ [1-10] at x, -x+1, ½', 'm ⊥ [1-10] at x-y=0'],
   ]);
+  // Its copies: every element of the same symbol and orientation, what hovering
+  // the part lights in Everything (both n-glides across [100], every 2_1 along it).
+  const copies = rutile.view.parts[1].copies.map((id) => rutile.byId.get(id));
+  const same = (e, symbol) => e.symbol === symbol && e.direction?.join() === '1,0,0';
+  assert.deepEqual(copies.filter((e) => e.family === 'planes').map((e) => e.text).sort(), ['n ⊥ [100] at x=¼', 'n ⊥ [100] at x=¾']);
+  assert.equal(copies.length, rutile.elements.filter((e) => same(e, 'n') || same(e, '2_1')).length);
+  assert.ok(copies.every((e) => same(e, 'n') || same(e, '2_1')));
+  for (const part of rutile.view.parts) assert.ok(part.ids.every((id) => part.copies.includes(id)), part.text);
 
   const r3m = viewOf(R3m, 166);
   assert.equal(r3m.view.full, 'R -3 2/m');
@@ -865,6 +873,10 @@ test('every group in the tables finds what its full symbol names', () => {
       if (axis) assert.ok(picked.some((e) => e.symbol === axis || (axis === '-1' && e.centre)), `No. ${sg.it_number} ${axis}`);
       if (plane) assert.ok(picked.some((e) => e.family === 'planes'), `No. ${sg.it_number} ${plane}`);
       assert.ok(picked.length <= 3, `${sg.it_number}: one element per kind`);
+      // Hovering in Everything: every copy of each pick, nothing of another symbol.
+      const symbols = new Set(picked.map((e) => e.symbol));
+      assert.ok(part.ids.every((id) => part.copies.includes(id)), `${sg.it_number}: copies hold the picks`);
+      assert.ok(part.copies.every((id) => symbols.has(byId.get(id).symbol)), `${sg.it_number}: copies of the picks only`);
     }
   }
   assert.equal(groups, 230);

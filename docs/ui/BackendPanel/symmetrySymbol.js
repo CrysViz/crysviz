@@ -290,6 +290,9 @@ export function isAlongDirection(element, direction, lattice) {
  * @property {number[] | null} conventionalDirection  the same in the conventional cell
  * @property {string[]} ids       the elements drawn for it: its axis (and a rotoinversion's
  *   proper axis) and its plane, one copy each, nearest the cell centre
+ * @property {string[]} copies    every copy in the cell of what `ids` draws: the same
+ *   symbol in the same orientation (a rotoinversion's proper axes through any of its
+ *   points), what hovering the part lights in a view that draws the whole cell
  * @property {string[]} along     everything along its direction: axes and rotoinversions
  *   along it, planes containing it, every copy in the cell (empty without a direction)
  * @property {string[]} missing   what the symbol names but the elements lack (an unknown frame)
@@ -330,21 +333,31 @@ export function symbolView(elements, { number, lattice, conventional = null, sho
     const ids = [];
     /** @type {string[]} */
     const missing = [];
+    /** @type {any[]} */
+    const copies = [];
     const along = (e) => !!direction && isAlongDirection(e, direction, lattice);
     if (axis === '-1') {
-      const centre = nearestCentre(elements.filter((e) => e.symbol === '-1' || (e.kind === 'rotoinversion' && e.centre)), lattice);
-      if (centre) ids.push(centre.id);
-      else missing.push(axis);
+      const centres = elements.filter((e) => e.symbol === '-1' || (e.kind === 'rotoinversion' && e.centre));
+      const centre = nearestCentre(centres, lattice);
+      if (centre) {
+        ids.push(centre.id);
+        copies.push(...centres.filter((e) => e.symbol === centre.symbol));
+      } else {
+        missing.push(axis);
+      }
     } else if (axis) {
-      const found = nearestCentre(elements.filter((e) => e.symbol === axis && e.family !== 'planes' && along(e)), lattice);
+      const axes = elements.filter((e) => e.symbol === axis && e.family !== 'planes' && along(e));
+      const found = nearestCentre(axes, lattice);
       if (found) {
         ids.push(found.id);
+        copies.push(...axes);
         // A rotoinversion's point with its proper axis through it, so the line shows.
         const proper = ROTOINVERSION_AXIS[axis];
         if (proper) {
-          const line = nearestCentre(elements.filter((e) => e.symbol === proper && along(e)
-            && passesThrough(e, found.point, lattice)), lattice);
+          const lines = elements.filter((e) => e.symbol === proper && along(e));
+          const line = nearestCentre(lines.filter((e) => passesThrough(e, found.point, lattice)), lattice);
           if (line) ids.push(line.id);
+          copies.push(...lines.filter((e) => axes.some((a) => passesThrough(e, a.point, lattice))));
         }
       } else {
         missing.push(axis);
@@ -359,11 +372,18 @@ export function symbolView(elements, { number, lattice, conventional = null, sho
       const found = nearestCentre(planes.filter((e) => e.symbol === plane), lattice)
         ?? (plane !== 'm' ? nearestCentre(planes.filter((e) => e.symbol === 'e'), lattice)
           ?? nearestCentre(planes.filter((e) => e.kind === 'glide'), lattice) : null);
-      if (found) ids.push(found.id);
-      else missing.push(plane);
+      if (found) {
+        ids.push(found.id);
+        copies.push(...planes.filter((e) => e.symbol === found.symbol));
+      } else {
+        missing.push(plane);
+      }
     }
     const alongIds = direction ? elementsAlong(elements, direction, lattice) : [];
-    return { text, axis, plane, direction, conventionalDirection, ids, along: alongIds, missing };
+    return {
+      text, axis, plane, direction, conventionalDirection, ids,
+      copies: [...new Set(copies.map((e) => e.id))], along: alongIds, missing,
+    };
   });
   return { lattice: letter, full: [letter, ...texts].join(' '), parts, ids: [...new Set(parts.flatMap((p) => p.ids))] };
 }
