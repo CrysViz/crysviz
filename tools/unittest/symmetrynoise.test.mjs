@@ -373,3 +373,20 @@ test('a hexagonal cell sheared so that its 3-fold runs along [-1-11] keeps the h
   assert.equal(letterPairs(symmetryElementsInCell(cellOps(tableGroup(167), SHEARED), { conventional: SHEARED, ...hexagonalCard })),
     'c/c:9 n/n:12');
 });
+
+test('a 6/m point whose axis only grazes the cell keeps its -1: no "-3" these groups list nowhere else', () => {
+  const inversionSymbols = (els) => [...new Set(els.filter((e) => e.family === 'inversion').map((e) => e.symbol))].sort().join(' ');
+  for (let number = 143; number <= 194; number += 1) {
+    const sheared = symmetryElementsInCell(cellOps(tableGroup(number), SHEARED), { conventional: SHEARED, ...hexagonalCard });
+    assert.equal(inversionSymbols(sheared), inversionSymbols(symmetryElementsInCell(tableGroup(number), hexagonalCard)), `${number}`);
+  }
+  for (const number of [175, 191, 192]) {
+    const els = symmetryElementsInCell(cellOps(tableGroup(number), SHEARED), { conventional: SHEARED, ...hexagonalCard });
+    const corners = els.filter((e) => e.family === 'inversion' && e.point.every((x) => isInt(x, 1e-9)));
+    // -1 at all eight corners, lattice translates of one point; the -6 where its axis crosses the cell.
+    assert.equal(corners.filter((e) => e.symbol === '-1').length, 8, `${number}`);
+    assert.deepEqual(corners.filter((e) => e.symbol !== '-1').map((e) => e.text).sort(),
+      ['-6 ∥ [11-1] at (0, 0, 1)', '-6 ∥ [11-1] at (1, 1, 0)'], `${number}`);
+    assert.ok(!els.some((e) => e.centreOnly), `${number}`);
+  }
+});

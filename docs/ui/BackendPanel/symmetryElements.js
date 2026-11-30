@@ -1914,6 +1914,9 @@ function mergeCentresIntoBar3(found) {
   // the same class however the operations were listed.
   const entries = [...grazing.values()].sort((a, b) => a.direction.join(',').localeCompare(b.direction.join(',')));
   for (const entry of entries) {
+    // A 6/m point: its -6 outranks the -3 there, as where the axis crosses
+    // the cell (collectPoint), so the -1 stays a -1 of its own.
+    if (entry.sixfold) continue;
     const centreId = `I|${entry.pointKey}`;
     const centre = found.get(centreId);
     if (!centre) continue;
@@ -1936,7 +1939,8 @@ function mergeCentresIntoBar3(found) {
 }
 
 // Grazing -3s, by exact point: not elements of this cell, but the -1 at that
-// point belongs to them. Kept on the side of `found` under a key no element
+// point belongs to them - unless a -6 grazes there too (`sixfold`: a 6/m
+// point keeps its -1). Kept on the side of `found` under a key no element
 // uses.
 const GRAZING = Symbol('grazing -3');
 
@@ -1952,10 +1956,12 @@ function rememberGrazingBar3(found, info, point, pointKey) {
       direction: info.direction,
       classKey: `R|${info.direction.join(',')}|${point.map((c) => keyNum(mod1(c))).join(',')}`,
       ops: new Set(),
+      sixfold: false,
     };
     byDirection.set(key, entry);
   }
-  entry.ops.add(operationToXyz(info.W, apply3(info.IminusW, point)));
+  if (info.type === -6) entry.sixfold = true;
+  else entry.ops.add(operationToXyz(info.W, apply3(info.IminusW, point)));
 }
 
 function collectPoint(found, info, rawPoint) {
@@ -1971,7 +1977,10 @@ function collectPoint(found, info, rawPoint) {
     // Its -1 is still there and still in the cell, and it is still this -3's
     // centre: mergeCentresIntoBar3 needs to know, or the cell would show a
     // stray "-1" that a shifted origin (moving the point inside) does not.
-    if (info.type === -3) rememberGrazingBar3(found, info, point, pointKey);
+    // Unless the point is a 6/m one: there the -6 outranks the -3, grazing
+    // or not, and the -1 stays a -1 - as at the lattice translates of the
+    // point where the axis does cross the cell.
+    if (info.type === -3 || info.type === -6) rememberGrazingBar3(found, info, point, pointKey);
     return;
   }
   const id = isInversion ? `I|${pointKey}` : `R|${info.direction.join(',')}|${pointKey}`;
