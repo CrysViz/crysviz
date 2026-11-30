@@ -476,7 +476,8 @@ async function elementsFitAtoms(page) {
   H.check('YBCO, a conventional cell of Pmmm, is drawn in as it is, without asking, and the card offers the standard cell',
     inPlace.hasModel && inPlace.hm === 'Pmmm' && !/^sym_conv_/.test(inPlace.structureName)
       && /this cell \(a conventional cell of its group\)/.test(inPlace.text)
-      && /Make the conventional cell adds that as a new structure/.test(inPlace.text),
+      && /Drawn in this cell, a conventional cell of Pmmm\./.test(inPlace.text)
+      && /Make the conventional cell adds the symmetrised standard cell as a new structure/.test(inPlace.text),
     `${inPlace.structureName}: ${inPlace.text.slice(0, 300)}`);
   await page.evaluate(() => document.querySelector('#symElResult [data-action="make-conventional"]').click());
   await page.waitForTimeout(1500);
