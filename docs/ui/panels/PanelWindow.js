@@ -13,6 +13,8 @@
 // returning an array, for dynamic state) of
 //   { title: string, items: [{ label, checked?, onSelect() }] }
 // e.g. a future color-bar window offering Vertical/Horizontal orientation.
+// An item may instead be { element } — a ready-built row (the View window's
+// step-angle input) placed as is; clicks in it leave the menu open.
 //
 // This class owns the per-window DOM and behavior: collapse/expand (including
 // the expand-upward rule near the bottom viewport edge), floating drag with
@@ -414,7 +416,7 @@ export class PanelWindow {
   _menuSections() {
     const mode = this.dock === 'right' ? 'right' : (this.dock === 'left' ? 'left' : 'float');
     const move = (m) => { this.hooks.positionPanel(this, m); };
-    /** @type {{title?: string, items: {label: string, checked?: boolean, onSelect: () => void}[]}[]} */
+    /** @type {{title?: string, items: ({label: string, checked?: boolean, onSelect: () => void} | {element: HTMLElement})[]}[]} */
     const sections = [{
       title: 'Position',
       items: [
@@ -474,6 +476,10 @@ export class PanelWindow {
         menu.appendChild(sep);
       }
       for (const item of section.items || []) {
+        if ('element' in item) {
+          menu.appendChild(item.element);
+          continue;
+        }
         const btn = document.createElement('button');
         btn.type = 'button';
         btn.className = 'cv-panel-menu-item' + (item.checked ? ' checked' : '');

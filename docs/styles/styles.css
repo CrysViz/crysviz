@@ -3340,6 +3340,98 @@ body > #structureInfoContent {
   min-width: var(--tb-btn);
 }
 
+/* The arrows' step angle (ui/AxisStepAngle.js): "step [5]°", one field for
+   all six axes, in the arrows' own row under Reset | Lock and dressed like
+   an arrow. Shown exactly when arrows are (#cameraTools gets
+   .camera-axis-steps-shown from cameraAngleControl.js): in On mode it fills
+   the ▼ row's empty corner, in Long press it pops out under the toolbar with
+   the ▼s. Either way the toolbar never changes size for it, so a reveal
+   never moves the letter under the finger. */
+.camera-reset-stack {
+  position: relative;
+}
+
+.axis-step-field {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: calc(100% + 1px);
+  z-index: 3;
+  box-sizing: border-box;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: var(--sp-1);
+  height: 25px;
+  margin: 0; /* it is a <label>: undo the global form label's margins */
+  padding: 0 var(--sp-2);
+  background: var(--popup-bg);
+  border: 2px solid var(--line-grey);
+  border-radius: var(--radius-sm);
+  color: var(--fg-1);
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-normal);
+  line-height: 1;
+  white-space: nowrap;
+  cursor: text;
+  visibility: hidden;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.15s ease;
+}
+
+#cameraTools.camera-axis-steps-shown .axis-step-field {
+  visibility: visible;
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.axis-step-caption {
+  color: var(--fg-2);
+}
+
+.axis-step-value {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  color: var(--fg-2);
+  font-size: var(--fs-sm);
+}
+
+.axis-step-input {
+  box-sizing: border-box;
+  width: 4.2ch;
+  height: 19px;
+  margin: 0;
+  padding: 0 2px;
+  background: var(--wash-1-5);
+  border: 1px solid var(--wash-4);
+  border-radius: var(--radius-4);
+  color: var(--fg-1);
+  font: inherit;
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-bold);
+  text-align: center;
+}
+
+.axis-step-input:focus {
+  outline: none;
+  border-color: var(--accent-fg);
+  background: var(--wash-3);
+}
+
+/* The ≡ menu's "Step [5]°" row: the box at the menu's text size. */
+.axis-step-menu-row .axis-step-input {
+  width: 5ch;
+  height: 24px;
+  font-size: var(--fs-md);
+}
+
+.axis-step-menu-row > :last-child {
+  margin-left: calc(-1 * var(--sp-1));
+  color: var(--fg-2);
+}
+
 /* The overlaid arrows spill a few px past the body's padding; the floating
    window body scrolls by default (long panels), which would clip them. This
    toolbar is never tall enough to need the scroll. */

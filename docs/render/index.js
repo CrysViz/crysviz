@@ -110,7 +110,7 @@ export { removeSpins, updateSpins, deleteSpins, computeSpinColor, autoSpinScale,
 export { restyleArrowMaterials, refreshArrowCelOutlines } from './ArrowMaterial.js';
 
 export {
-  setupAxisControls, setupAxisLongPress, setAxisStepButtonsMode, applyRotationFromUI,
+  setupAxisControls, setupAxisLongPress, setAxisStepButtonsMode, setAxisStepDeg, applyRotationFromUI,
 } from './cameraAngleControl.js';
 
 export { setCelHullWidth, setCelHullPolyWidth, setCelOutlineColor } from './MaterialStyles.js';

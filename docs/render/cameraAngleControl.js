@@ -3,8 +3,11 @@ import { latticeDirs } from './LatticeModule.js'
 import { app } from '../state/store.js';
 import { requestRender } from './AnimateModule.js';
 
-// Degrees rotated per arrow-button click (a small, repeatable step).
-const STEP_DEG = 5;
+// Degrees rotated per arrow-button click (a small, repeatable step). The View
+// window's step field (ui/AxisStepAngle.js) sets it through setAxisStepDeg;
+// the click handlers read it at click time, so a change applies to all six
+// axes at once.
+let stepDeg = 5;
 const cameraPanRight = new THREE.Vector3();
 const cameraPanUp = new THREE.Vector3();
 let stepButtonsMode = 'longpress';
@@ -19,6 +22,44 @@ export function setAxisStepButtonsMode(mode) {
   // popovers overlaid above/below the letter, so the row stays one button
   // tall and matches the Measure toolbar.
   document.getElementById('cameraTools')?.classList.toggle('camera-axis-steps-on', stepButtonsMode === 'on');
+  syncStepsShown();
+}
+
+/**
+ * Set the angle one ▲/▼ click turns, for all six axes. The caller validates
+ * (ui/AxisStepAngle.js owns the range and the stored preference); this only
+ * guards against a value that would make a click do nothing or misbehave.
+ * @param {number} deg step in degrees, > 0
+ */
+export function setAxisStepDeg(deg) {
+  if (!Number.isFinite(deg) || deg <= 0) return;
+  stepDeg = deg;
+  ['x', 'y', 'z', 'a', 'b', 'c'].forEach(updateStepTitles);
+}
+
+// The arrows' tooltips name the step they turn by ("Rotate about X (+5°)").
+function updateStepTitles(axis) {
+  const name = axis === 'x' || axis === 'y' || axis === 'z' ? axis.toUpperCase() : axis;
+  const amount = `${Math.round(stepDeg * 1000) / 1000}°`;
+  const up = document.getElementById(`${axis}Up`);
+  const down = document.getElementById(`${axis}Down`);
+  if (up) up.title = `Rotate about ${name} (+${amount})`;
+  if (down) down.title = `Rotate about ${name} (−${amount})`;
+}
+
+// The step field (.axis-step-field) is shown whenever any arrows are: On
+// mode, or a long-press reveal. One class on #cameraTools says which, so the
+// CSS needs no knowledge of the individual stacks.
+function syncStepsShown() {
+  const tools = document.getElementById('cameraTools');
+  tools?.classList.toggle('camera-axis-steps-shown',
+    stepButtonsMode !== 'off' && !!tools.querySelector('.camera-axis-stack.camera-axis-revealed'));
+}
+
+// The step field counts as part of a revealed popover: focus in it keeps the
+// arrows up, and pressing in it is not an outside press.
+function inStepField(node) {
+  return node instanceof Element && !!node.closest('.axis-step-field');
 }
 
 /**
@@ -115,12 +156,13 @@ export function setupAxisControls(axis) {
   // (this is called from both setupScene and switchCameraType).
   if (upBtn && !upBtn.dataset.axisWired) {
     upBtn.dataset.axisWired = '1';
-    upBtn.addEventListener('click', () => applyRotationFromUI(+STEP_DEG, rotAxis()));
+    upBtn.addEventListener('click', () => applyRotationFromUI(+stepDeg, rotAxis()));
   }
   if (downBtn && !downBtn.dataset.axisWired) {
     downBtn.dataset.axisWired = '1';
-    downBtn.addEventListener('click', () => applyRotationFromUI(-STEP_DEG, rotAxis()));
+    downBtn.addEventListener('click', () => applyRotationFromUI(-stepDeg, rotAxis()));
   }
+  updateStepTitles(axis);
 }
 
 // How long the main axis button (viewX/viewY/.../viewC) has to be held
@@ -153,13 +195,22 @@ export function setupAxisLongPress(axis) {
   function reveal() {
     if (stepButtonsMode !== 'longpress') return;
     stack.classList.add('camera-axis-revealed');
+    syncStepsShown();
     clearTimeout(hideTimer);
-    hideTimer = setTimeout(hide, REVEAL_HOLD_MS);
+    hideTimer = setTimeout(expire, REVEAL_HOLD_MS);
   }
   function hide() {
     if (stepButtonsMode !== 'longpress') return;
     stack.classList.remove('camera-axis-revealed');
+    syncStepsShown();
     clearTimeout(hideTimer);
+  }
+  // The hold ran out: hide, unless the user is typing a new step into the
+  // step field shown with the arrows — then wait for another hold, so the
+  // arrows are still there to try the new step on.
+  function expire() {
+    if (inStepField(document.activeElement)) reveal();
+    else hide();
   }
   function cancelPendingReveal() {
     clearTimeout(pressTimer);
@@ -204,10 +255,11 @@ export function setupAxisLongPress(axis) {
     btn.addEventListener('click', () => reveal());
   });
 
-  // Pressing down anywhere outside this stack closes it immediately, same as
-  // any other popover.
+  // Pressing down anywhere outside this stack (and the step field) closes it
+  // immediately, same as any other popover.
   document.addEventListener('pointerdown', (e) => {
-    if (stack.classList.contains('camera-axis-revealed') && !stack.contains(/** @type {Node} */ (e.target))) {
+    const target = /** @type {Node} */ (e.target);
+    if (stack.classList.contains('camera-axis-revealed') && !stack.contains(target) && !inStepField(target)) {
       hide();
     }
   });

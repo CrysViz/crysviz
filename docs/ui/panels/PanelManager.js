@@ -106,6 +106,7 @@ const panelPrefDefaults = {
   // (Visual ▸ "Background picker on canvas") always wins.
   backgroundDot: false,
   axisStepButtons: 'longpress', // 'on'|'off'|'longpress' for View step-rotate arrows
+  axisStepDeg: 5, // degrees one View ▲/▼ click turns, all six axes (ui/AxisStepAngle.js)
   // Visual ▸ "Icon-only toolbars": fold Measure/View to round icons at any
   // window size. Independent of the phone workflow — it never sends the
   // Structure window to its bottom-sheet home.

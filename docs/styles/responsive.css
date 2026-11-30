@@ -410,6 +410,31 @@
   #cameraTools .camera-separator {
     display: none;
   }
+
+  /* The arrows' step field (ui/AxisStepAngle.js) keeps to column 2 as well,
+     one button wide, so a revealed c/z ▼ never lands on it: below the
+     panel's end in Long press, in the empty foot of Lock's row in On. With
+     the Reset/Lock stack dissolved into the grid, #cameraPanel anchors it. */
+  #cameraPanel {
+    position: relative;
+  }
+
+  #cameraTools .axis-step-field {
+    left: auto;
+    width: var(--tb-btn);
+    padding: 0;
+  }
+
+  #cameraTools .axis-step-caption {
+    display: none;
+  }
+
+  #cameraTools.camera-axis-steps-on .axis-step-field {
+    position: static;
+    grid-column: 2;
+    grid-row: 2;
+    align-self: end;
+  }
 }
 
 /* ================================================================
@@ -692,7 +717,8 @@
      row itself (rather than an overlay) is the natural touch fix — a
      taller menu row is what a touch picker is supposed to look like. */
   .cv-panel-menu-item,
-  .cv-colorbar-menu-item {
+  .cv-colorbar-menu-item,
+  .cv-panel-menu-row {
     min-height: var(--control-h-touch);
     display: flex;
     align-items: center;

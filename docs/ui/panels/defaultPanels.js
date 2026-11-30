@@ -12,6 +12,7 @@ import { isExperimentalMode } from '../../debug/experimentalMode.js';
 import { initFileListResize } from '../FileBrowswerPanel.js';
 import { updateForces, removeForces, updateSpins, removeSpins, updateField, toggleFieldVisibility, setPolyEdgeWidth, requestRender, setAxisStepButtonsMode } from '../../render/index.js';
 import { addCameraPanel } from '../CameraPanel.js';
+import { initAxisStepAngle, axisStepMenuItem } from '../AxisStepAngle.js';
 import { addColorPanel } from '../ColorPanel.js';
 import { collapseAllAtomExpansions } from '../WindowAndSceneControls.js';
 import { updateForceSpinWarning } from '../ForceSpinWarningBanner.js';
@@ -335,24 +336,28 @@ export function registerDefaultPanels() {
       const el = document.getElementById('cameraTools');
       if (el) body.appendChild(el);
     },
-    // Radio-style choices for the View window's step-rotate arrows.
+    // Radio-style choices for the View window's step-rotate arrows, then the
+    // step angle they turn by (ui/AxisStepAngle.js).
     menuSections: () => {
       const current = getPanelPref('axisStepButtons');
       const mode = current === 'on' || current === 'off' ? current : 'longpress';
       return [{
         title: 'Stepwise buttons',
         items: [
-          { label: 'On', value: 'on' },
-          { label: 'Off', value: 'off' },
-          { label: 'Long press', value: 'longpress' },
-        ].map(({ label, value }) => ({
-          label,
-          checked: mode === value,
-          onSelect: () => {
-            setPanelPref('axisStepButtons', value);
-            setAxisStepButtonsMode(value);
-          },
-        })),
+          ...[
+            { label: 'On', value: 'on' },
+            { label: 'Off', value: 'off' },
+            { label: 'Long press', value: 'longpress' },
+          ].map(({ label, value }) => ({
+            label,
+            checked: mode === value,
+            onSelect: () => {
+              setPanelPref('axisStepButtons', value);
+              setAxisStepButtonsMode(value);
+            },
+          })),
+          axisStepMenuItem(),
+        ],
       }];
     },
     // Base position (dock hidden) clears the dock-unhide menu button
@@ -364,6 +369,8 @@ export function registerDefaultPanels() {
   // setupScene wired the handlers earlier under the default mode; apply the
   // stored preference now that panel preferences have been loaded.
   setAxisStepButtonsMode(getPanelPref('axisStepButtons'));
+  // ...and the stored step angle, with the toolbar field that edits it.
+  initAxisStepAngle();
   // Same for the collapsed-bar handle style (Settings > "Always show small
   // drag handles") — a body class the CSS keys off.
   document.body.classList.toggle('cv-small-drag-handles', !!getPanelPref('smallDragHandles'));
