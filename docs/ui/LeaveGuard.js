@@ -170,8 +170,10 @@ export function initLeaveGuard() {
     if (!isReloadKey(e) || leaving) return;
     // Keeping: always store what is waiting first (the last edit may be
     // younger than the last check), then reload; ask only about what still
-    // is not kept.
-    const keep = keeping() && hasStructuresToLose();
+    // is not kept. Also with nothing left to lose while the kept list is not
+    // written as it is now: every row just deleted came back after the
+    // reload otherwise.
+    const keep = keeping() && (hasStructuresToLose() || !keepStatus.inSync);
     if (!keep && !armed()) return;
     e.preventDefault();
     e.stopPropagation();

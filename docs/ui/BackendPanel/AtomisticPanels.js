@@ -578,27 +578,32 @@ export async function ensureCalculatorRunner(onStatus = () => {}) {
 
 // The ASE server sends ASE's get_stress(): eV/Å³, tension-positive. Stored in
 // the app convention (eV/Å³, compression positive — model/Stress.js).
-function setCurrentEFS(out, keptIndices = null) {
+// `target` is the structure the numbers belong to: a running MD or relaxation
+// passes its own working copy, which stops being the selected structure once
+// another row is selected (or its row deleted) mid-run — the run must not
+// write into that row's structure.
+function setCurrentEFS(out, keptIndices = null, target = fileBrowser.selectedStructure) {
+  if (!target) return;
   if (Array.isArray(out?.forces)) {
     // The potential returns one force per NON-vacancy atom; expand back to the
     // full atom list (vacancies get a zero force) so structure.forces stays
     // index-aligned with structure.atoms for the Forces panel and arrows.
     const forces = expandKeptVectorsToFull(
-      fileBrowser.selectedStructure.atoms.length, out.forces, keptIndices);
-    fileBrowser.selectedStructure.forces = forces.map((v) => new Force({ vector: [...v] }));
+      target.atoms.length, out.forces, keptIndices);
+    target.forces = forces.map((v) => new Force({ vector: [...v] }));
   }
   // The potential energy, so the Files window's Parameters section (and every
   // relax/MD frame snapshotted from this structure) carries it alongside the
   // forces and stress.
   if (Number.isFinite(Number(out?.total_energy))) {
-    fileBrowser.selectedStructure.energy = Number(out.total_energy);
+    target.energy = Number(out.total_energy);
   }
   // Stress is optional — some calculators don't provide it. Don't throw when
   // it's absent; just leave the structure without a stress tensor. It arrives
   // in the app convention (eV/Å³, compression positive; see
   // atomistic/calculatorStress.js) and is stored as is.
   if (Array.isArray(out?.stress?.matrix3x3)) {
-    fileBrowser.selectedStructure.stress = new Stress({
+    target.stress = new Stress({
       tensor: out.stress.matrix3x3.map((row) => [...row]),
     });
     // A new pressure: the NEP high-pressure warning may now apply.
@@ -607,9 +612,11 @@ function setCurrentEFS(out, keptIndices = null) {
   // Where these numbers came from, for the Parameters section's "Source:"
   // and the .crysviz session (model/dataSource.js): the potential that ran.
   if (Array.isArray(out?.forces) || Number.isFinite(Number(out?.total_energy)) || Array.isArray(out?.stress?.matrix3x3)) {
-    fileBrowser.selectedStructure.dataSource = potentialSource();
+    target.dataSource = potentialSource();
   }
 
+  // Shown only while it is the structure on screen.
+  if (target !== fileBrowser.selectedStructure) return;
   if (general.forcesActive) {
     updateForces();
   }
@@ -620,9 +627,9 @@ function setCurrentEFS(out, keptIndices = null) {
 
 // Exported for the browser test: this is the working copy MD/relax actually
 // animate, and what it silently drops (symmetry, velocities) is invisible from
-// anywhere else in the UI.
-export function snapshotCurrentStructure() {
-  const src = fileBrowser.selectedStructure;
+// anywhere else in the UI. `src`: a run snapshots its own working copy, not
+// whatever row is selected by then.
+export function snapshotCurrentStructure(src = fileBrowser.selectedStructure) {
   const elements = [...src.elements];
   const atoms = src.atoms.map((atom, index) => new Atom({
     position: [...atom.position],
@@ -660,9 +667,14 @@ export function snapshotCurrentStructure() {
 
 // Copy a snapshot's positions/lattice/forces back into a structure in place
 // (preserving object identity + styles). Used to undo the in-place mutation MD
-// makes to the source structure while it animates the viewer.
-function restoreStructureInPlace(target, src) {
+// makes to the source structure while it animates the viewer. `velocities`:
+// MD writes those too (applyMDStateToViewer), and left on a single-frame
+// source they made its next MD a "Continue MD" of a row that is not a
+// trajectory, which failed. Relax passes false: it writes none, and its seed
+// frame need not carry the source's (an MD tip's, kept for Continue MD).
+function restoreStructureInPlace(target, src, { velocities = false } = {}) {
   if (!target || !src) return;
+  if (velocities) target.velocities = Array.isArray(src.velocities) ? src.velocities.map((v) => [...v]) : null;
   if (Array.isArray(src.lattice)) target.lattice = src.lattice.map((row) => [...row]);
   if (Array.isArray(src.atoms)) {
     src.atoms.forEach((atom, index) => {
@@ -1267,6 +1279,8 @@ async function runLocalRelax(shell, params, potential, job) {
     shell.statusEl.textContent = '';
     shell.resultEl.textContent = relaxed.converged
       ? `Converged after ${relaxed.steps} steps.`
+      : relaxed.removed
+        ? `Stopped after ${relaxed.steps} steps. Its row was deleted.`
       : relaxed.stopped
         ? `Stopped after ${relaxed.steps} steps, before converging.`
         : `Stopped after ${relaxed.steps} steps (max steps), not converged.`;
@@ -1309,6 +1323,9 @@ export async function runRelax(params, { runner, potential, shouldStop = () => f
   structureShip.container.push(relaxContainer);
   const relaxRow = createRow({ name: relaxLabel, traj: 1, step: 1 });
   tableBody.appendChild(relaxRow);
+  // Its row deleted mid-run: the relaxation stops, as with Stop — what it
+  // would still record has no row to go to.
+  const removed = () => !structureShip.container.includes(relaxContainer);
 
   resetLivePlot();
   ensureTrajectoryPanelForLive();
@@ -1325,9 +1342,13 @@ export async function runRelax(params, { runner, potential, shouldStop = () => f
 
   try {
     // Animate a throwaway working copy, not the source structure: the relax
-    // loop mutates fileBrowser.selectedStructure in place for live feedback, and
-    // we do not want that to alter the user's starting structure. Only relax_…
-    // holds the trajectory. (restoreStructureInPlace remains a safety net.)
+    // loop mutates it in place for live feedback, and we do not want that to
+    // alter the user's starting structure. Only relax_… holds the trajectory.
+    // (restoreStructureInPlace remains a safety net.) The loop holds on to it
+    // rather than re-reading fileBrowser.selectedStructure: selecting another
+    // row mid-run (or deleting a row, which selects another) made that row's
+    // structure the one the run moved and recorded. It is drawn only while it
+    // is the structure on screen (applyStructureToViewer).
     const workingStructure = snapshotCurrentStructure();
     // Relax has no dynamics — never let a stale velocity value (e.g. carried
     // over from an MD frame relaxed in place) survive onto relax's own frames,
@@ -1336,7 +1357,7 @@ export async function runRelax(params, { runner, potential, shouldStop = () => f
     workingStructure.velocities = null;
     fileBrowser.selectedStructure = workingStructure;
 
-    const initial = buildNEPStructure(runner, fileBrowser.selectedStructure);
+    const initial = buildNEPStructure(runner, workingStructure);
     const relaxed = await relaxUntilConverged(runner, initial, {
       fmaxTol: params.forceTol,
       maxSteps: params.maxSteps,
@@ -1345,15 +1366,16 @@ export async function runRelax(params, { runner, potential, shouldStop = () => f
       targetPressureGPa: params.targetPressure,
       pressureTolGPa: params.stressTol,
       relaxCell: params.relaxCell ?? true,
-      shouldStop,
+      symmetryStructure: workingStructure,
+      shouldStop: () => shouldStop() || removed(),
       onStep: (step, current, out, mF) => {
-        // snapshotCurrentStructure copies the viewer structure, so a save-step must
-        // also apply the current state to the viewer first.
-        const shouldSave = step % saveStride === 0;
+        // snapshotCurrentStructure copies the working structure, so a save-step
+        // must also apply the current state to it first.
+        const shouldSave = step % saveStride === 0 && !removed();
         const shouldUpdateViewer = step === 1 || shouldSave || step % viewerStride === 0;
         if (shouldUpdateViewer) {
-          applyStructureToViewer(current, fileBrowser.selectedStructure);
-          setCurrentEFS(out, current.keptIndices);
+          applyStructureToViewer(current, workingStructure);
+          setCurrentEFS(out, current.keptIndices, workingStructure);
         }
 
         lastMetrics = {
@@ -1363,7 +1385,7 @@ export async function runRelax(params, { runner, potential, shouldStop = () => f
           pressure: pressureGPaFromStress(out.stress?.matrix3x3),
         };
         if (shouldSave) {
-          relaxContainer.appendFrame(snapshotCurrentStructure());
+          relaxContainer.appendFrame(snapshotCurrentStructure(workingStructure));
           lastSavedStep = step;
           feedLiveStep(lastMetrics);
           pushRelaxSeries(lastMetrics);
@@ -1377,12 +1399,12 @@ export async function runRelax(params, { runner, potential, shouldStop = () => f
       },
     });
 
-    applyStructureToViewer(relaxed.structure, fileBrowser.selectedStructure, { full: true });
-    setCurrentEFS(relaxed.result, relaxed.structure.keptIndices);
+    applyStructureToViewer(relaxed.structure, workingStructure, { full: true });
+    setCurrentEFS(relaxed.result, relaxed.structure.keptIndices, workingStructure);
 
     // Always keep the final state in the trajectory, even off-stride.
-    if (relaxed.steps !== lastSavedStep) {
-      relaxContainer.appendFrame(snapshotCurrentStructure());
+    if (relaxed.steps !== lastSavedStep && !removed()) {
+      relaxContainer.appendFrame(snapshotCurrentStructure(workingStructure));
       if (lastMetrics) {
         feedLiveStep({ ...lastMetrics, step: relaxed.steps });
         pushRelaxSeries(lastMetrics);
@@ -1393,7 +1415,7 @@ export async function runRelax(params, { runner, potential, shouldStop = () => f
     const out = relaxed.result;
     return {
       container: relaxContainer, steps: relaxed.steps, converged: relaxed.converged, stopped: relaxed.stopped,
-      frames: stepsSaved, maxForce: relaxed.maxForce, energyEv: Number(out?.total_energy),
+      removed: removed(), frames: stepsSaved, maxForce: relaxed.maxForce, energyEv: Number(out?.total_energy),
       energyPerAtomEv: Number(out?.energy_per_atom), pressureGPa: noStress ? null : relaxed.pressureGPa,
     };
   } finally {
@@ -1649,7 +1671,8 @@ function bindMDBody(panel, shell, potential) {
             },
           });
           shell.statusEl.textContent = '';
-          shell.resultEl.textContent = result.stopped ? `Stopped at step ${result.finalStep}.` : `Finished at step ${result.finalStep}.`;
+          shell.resultEl.textContent = result.removed ? `Stopped at step ${result.finalStep}. Its trajectory was deleted.`
+            : result.stopped ? `Stopped at step ${result.finalStep}.` : `Finished at step ${result.finalStep}.`;
           return mdJobResult(potential, result);
         } catch (error) {
           failed(error);
@@ -1695,7 +1718,8 @@ function syncRunButtons() {
  * @param {any} params
  * @param {{ runner: any, potential: string, shouldStop?: () => boolean,
  *   onProgress?: (p: {step: number, steps: number, timeFs: number, temperatureK: number, text: string}) => void }} ctx
- * @returns {Promise<{ container: any, finalStep: number, stopped: boolean, frames: number }>}
+ * A run whose row is deleted stops (removed: true).
+ * @returns {Promise<{ container: any, finalStep: number, stopped: boolean, removed: boolean, frames: number }>}
  */
 export async function runMD(params, { runner, potential, shouldStop = () => false, onProgress = () => {} }) {
   // Declared out here (not inside the try) so the finally block can see them
@@ -1734,7 +1758,10 @@ export async function runMD(params, { runner, potential, shouldStop = () => fals
     // or rattled tip always falls through to the fresh-start branch below).
     const isLastFrame = !!srcContainer
       && srcContainer.structures[srcContainer.structures.length - 1] === originalStructure;
-    const resumeVelocities = (isLastFrame && originalStructure.velocities) || null;
+    // Only a trajectory grows in place: a single-structure row whose structure
+    // carries velocities (a copied MD frame) starts a new trajectory.
+    const resumeVelocities = (isLastFrame && srcContainer instanceof TrajectoryContainer
+      && originalStructure.velocities) || null;
     isContinuation = !!resumeVelocities;
 
     const mdLabel = `md_${potential}_${srcContainer?.fileName ?? 'run'}`;
@@ -1772,6 +1799,10 @@ export async function runMD(params, { runner, potential, shouldStop = () => fals
     // stores it once the run has ended, not half-written.
     const mdJob = runningJob('md');
     if (mdJob) mdJob.container = mdContainer;
+    // Its row deleted mid-run: the run stops, as with Stop. Going on would
+    // compute frames with no row to go to (and, kept on disk, into a file
+    // already closed: io/diskFrameStore.js).
+    const removed = () => !structureShip.container.includes(mdContainer);
     // Continuing picks the step/time clock up from the trajectory's own
     // record, so the plot's x-axis and the on-screen step counter don't snap
     // back to 0 partway through an otherwise-continuous run.
@@ -1823,17 +1854,22 @@ export async function runMD(params, { runner, potential, shouldStop = () => fals
       : createNoBarostat();
 
     // Animate a throwaway working copy of the source structure, not the
-    // source itself: the MD loop mutates fileBrowser.selectedStructure in
-    // place every step for live viewer feedback, and we do NOT want that to
-    // alter the user's starting structure. With a working copy the source row
-    // stays exactly as provided and only MD_… holds the trajectory. (The
-    // end-of-run restoreStructureInPlace remains as a belt-and-suspenders.)
+    // source itself: the MD loop mutates it in place every step for live
+    // viewer feedback, and we do NOT want that to alter the user's starting
+    // structure. With a working copy the source row stays exactly as provided
+    // and only MD_… holds the trajectory. (The end-of-run
+    // restoreStructureInPlace remains as a belt-and-suspenders.) The loop
+    // holds on to it rather than re-reading fileBrowser.selectedStructure:
+    // selecting another row mid-run (or deleting a row, which selects
+    // another) made that row's structure the one the run moved, gave
+    // velocities and recorded. It is drawn only while it is the structure on
+    // screen (applyMDStateToViewer).
     const workingStructure = snapshotCurrentStructure();
     fileBrowser.selectedStructure = workingStructure;
 
     const state = await initializeMDState({
       nepRunner: runner,
-      structure: fileBrowser.selectedStructure,
+      structure: workingStructure,
       temperatureTargetK: startTemperatureK,
       forceEvaluator,
       initialVelocities: resumeVelocities,
@@ -1852,23 +1888,24 @@ export async function runMD(params, { runner, potential, shouldStop = () => fals
       thermostat,
       barostat,
       offThreadForces,
-      shouldStop,
+      structure: workingStructure,
+      shouldStop: () => shouldStop() || removed(),
       onStep: ({ step, timeFs, temperatureK, targetTemperatureK, epotEv, ekinEv, etotEv,
                  pressureGPa, volumeA3, state: mdState }) => {
-        // snapshotCurrentStructure copies the viewer structure, so a save-step
-        // must also apply the current state to the viewer first. Bond-topology
+        // snapshotCurrentStructure copies the working structure, so a
+        // save-step must also apply the current state to it first. Bond-topology
         // refresh is handled inside applyMDStateToViewer (BOND_TOPOLOGY_STRIDE);
         // the old forceRerender-every-5-steps full rebuild is gone.
-        const shouldSave = step % saveStride === 0;
+        const shouldSave = step % saveStride === 0 && !removed();
         const shouldUpdateViewer = step === 1 || shouldSave || step % viewerStride === 0;
         if (shouldUpdateViewer) {
           mdProfileMeasure('viewerMs', () => {
-            applyMDStateToViewer(mdState, fileBrowser.selectedStructure);
+            applyMDStateToViewer(mdState, workingStructure);
             setCurrentEFS({
               forces: mdState.forces,
               total_energy: mdState.potentialEnergyEv,
               stress: { matrix3x3: mdState.stress },
-            });
+            }, null, workingStructure);
           });
         }
 
@@ -1878,7 +1915,7 @@ export async function runMD(params, { runner, potential, shouldStop = () => fals
         };
         if (shouldSave) {
           mdProfileMeasure('saveMs', () => {
-            const frame = snapshotCurrentStructure();
+            const frame = snapshotCurrentStructure(workingStructure);
             frame.energy = epotEv;
             mdContainer.appendFrame(frame);
             // Only the tip's velocities are ever used (Continue MD): drop the
@@ -1916,16 +1953,16 @@ export async function runMD(params, { runner, potential, shouldStop = () => fals
     });
 
     // Run-end full apply: rebuild bond topology + refresh polyhedra one last time.
-    applyMDStateToViewer(state, fileBrowser.selectedStructure, { full: true });
+    applyMDStateToViewer(state, workingStructure, { full: true });
     setCurrentEFS({
       forces: state.forces,
       total_energy: state.potentialEnergyEv,
       stress: { matrix3x3: state.stress },
-    }, state.keptIndices);
+    }, state.keptIndices, workingStructure);
 
     // Always keep the final state in the trajectory, even off-stride.
-    if (state.step !== lastSavedStep) {
-      const frame = snapshotCurrentStructure();
+    if (state.step !== lastSavedStep && !removed()) {
+      const frame = snapshotCurrentStructure(workingStructure);
       frame.energy = state.potentialEnergyEv;
       mdContainer.appendFrame(frame);
       mdContainer.dropFrameVelocities(mdContainer.frameCount - 2);
@@ -1946,7 +1983,7 @@ export async function runMD(params, { runner, potential, shouldStop = () => fals
     // Continuation keeps the row's existing name — it's the same container,
     // not a freshly labeled one.
     updateRow(mdRow, { name: isContinuation ? mdContainer.fileName : mdLabel, traj: count, step: count });
-    return { container: mdContainer, finalStep: state.step, stopped: shouldStop(), frames: count };
+    return { container: mdContainer, finalStep: state.step, stopped: shouldStop() || removed(), removed: removed(), frames: count };
   } finally {
     setAtomisticTitleStatus(null);
     // Live run is over: hand ownership of the plot back to the container's
@@ -1958,7 +1995,7 @@ export async function runMD(params, { runner, potential, shouldStop = () => fals
     // the frame the run actually started from — mdContainer.structures[0] for
     // a fresh run, but the (unmoved) resumed frame itself when continuing.
     try {
-      restoreStructureInPlace(originalStructure, seedFrame);
+      restoreStructureInPlace(originalStructure, seedFrame, { velocities: true });
     } catch { /* safety net only */ }
     // Auto-select the recorded trajectory so the viewer refreshes to the new
     // frame(s). refreshActivePanels() rebuilds the Trajectory panel (selection

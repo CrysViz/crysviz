@@ -6,7 +6,7 @@
 //  control. The rest of the singletons should be preserved.
 // .........................................................................................................
 
-import { measurements,app,fileBrowser, general} from '../state/store.js';
+import { measurements,app,fileBrowser, general, groups} from '../state/store.js';
 import {defaultPOSCAR4} from '../defaults/structure_defaults.js'
 
 // import from the old file structure that need to be combined and ported to the new structure
@@ -77,6 +77,7 @@ import {setupScene, setupCameraButtons,resizeRenderer, switchCameraType, recente
 } from '../ui/WindowAndSceneControls.js'
 import {initGizmoDrag} from '../ui/GizmoDrag.js'
 import {renderComposition} from '../ui/StructureInfoPanel/General.js';
+import { clearCompositionRowRegistry } from '../ui/StructureInfoPanel/components/CompositionRow.js';
 
 // NOTE: share-related import utils still need to move into the "share" module.
 
@@ -126,6 +127,37 @@ const setStatus = (s) => {
 // ........................................................................................................
 
 
+
+// The Files list emptied (its last row deleted): no structure is selected, and
+// the view must not go on showing the deleted one. Its objects in the scene
+// (atoms, bonds, cell, polyhedra, arrows, labels, measurements) are hidden
+// rather than torn down module by module: the next structure shown rebuilds or
+// updates them as on any switch, and updateVisualization shows them again.
+// Lights and the ground plane stay.
+/** @type {Set<any>} */
+const hiddenWhileEmpty = new Set();
+
+export function clearStructureView() {
+  for (const object of app.scene?.children ?? []) {
+    if (object.isLight || object === groups.groundMesh || !object.visible) continue;
+    object.visible = false;
+    hiddenWhileEmpty.add(object);
+  }
+  // The Structure window's formula and atom rows were the deleted
+  // structure's. Its row updaters go too: they would read the (now absent)
+  // selected structure on the next colour change.
+  clearCompositionRowRegistry();
+  const heading = document.querySelector('#structureToggle h4');
+  if (heading) heading.textContent = 'No structure loaded';
+  const composition = document.getElementById('composition');
+  if (composition) composition.innerHTML = '';
+  requestRender();
+}
+
+function showHiddenWhileEmpty() {
+  for (const object of hiddenWhileEmpty) object.visible = true;
+  hiddenWhileEmpty.clear();
+}
 
 function updateOther() {
   clearMeasureGraphics();
@@ -191,6 +223,9 @@ export function updateVisualization(options = {}) {
   if (!fileBrowser.selectedStructure) {
     return;
   }
+  // A structure again after the Files list was emptied: what clearStructureView
+  // hid comes back before it is updated for this structure.
+  if (hiddenWhileEmpty.size) showHiddenWhileEmpty();
 
   // Every instance-indexed consumer below reads periodic.visibleWrapped, which is
   // derived from periodic.wrapped. Callers that recompute .wrapped themselves
@@ -517,7 +552,9 @@ export async function loadStructure(content, fileName = '', isDefault = false, f
     // the (0,0,0) cell corner. loadCrysvizFile stamps container.cameraRestored.
     const cameraRestored = descriptor.id === 'crysviz'
       && structureContainer?.cameraRestored === true;
-    if (!cameraRestored) {
+    // Nothing selected (the Files list was emptied and the new row could not
+    // be selected, e.g. with the Files window closed): no structure to fit.
+    if (!cameraRestored && fileBrowser.selectedStructure) {
       // The first structure ever shown gets a fresh fit-to-structure camera;
       // later loads/switches keep the user's rotation and zoom, only
       // re-centering on the new structure (see `cameraFitted`).

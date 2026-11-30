@@ -699,6 +699,8 @@ export function relaxJobResult(params, potential, result) {
     steps: result.steps,
     converged: result.converged,
     stopped: result.stopped,
+    // Its row was deleted while it ran (which stops it): the trajectory is gone.
+    ...(result.removed ? { trajectoryDeleted: true } : {}),
     fmax: round(result.maxForce),
     energy: round(result.energyEv),
     energyPerAtom: round(result.energyPerAtomEv),
@@ -713,6 +715,7 @@ export function mdJobResult(potential, result) {
     trajectory: trajectoryOf(result.container, result.frames),
     finalStep: result.finalStep,
     stopped: result.stopped,
+    ...(result.removed ? { trajectoryDeleted: true } : {}),
   };
 }
 

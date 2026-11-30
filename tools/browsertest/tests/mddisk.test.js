@@ -10,6 +10,8 @@
 //      and Continue MD goes on from its last frame.
 //   4. Deleting the row removes its file once the kept list no longer names
 //      it; with keeping off, a reload removes files nothing uses.
+//   5. Deleting the row while its run fills it stops the run, with no errors
+//      from the closed file and no file left behind (keeping on and off).
 'use strict';
 const H = require('../harness');
 
@@ -206,6 +208,42 @@ const frameFromDisk = (page, k) => page.evaluate(async (k) => {
   }, info.name);
   const removed = await until(page, async () => (await runFiles(page)).length === 0);
   H.check('deleting the row removes its file once the kept list drops it', removed, JSON.stringify(await runFiles(page)));
+
+  // ---- 5. deleted while its run fills it ---------------------------------------------
+  // The run stops; nothing reads the closed file (each saved frame used to
+  // read the last one back: "read past the end" errors nobody handled, and an
+  // empty file opened anew); its file goes — with keeping on (the row was
+  // never in the kept list) and off.
+  const deleteMidRun = async (label) => {
+    await page.evaluate(async (t) => {
+      await (await import('./core/crystal-viewer.js')).loadStructure(t, 'SiE');
+    }, SI8);
+    await page.waitForTimeout(800);
+    await clickStart(page, { steps: 2000000, stride: 1 });
+    await page.waitForSelector('#runMemDisk', { timeout: 10000 });
+    await H.clickById(page, 'runMemDisk');
+    await page.waitForFunction(() => /step \d+ \//.test(document.querySelector('[data-role="source-state"]')?.textContent ?? ''), null, { timeout: 120000 });
+    await page.waitForTimeout(1500);
+    const before = await runFiles(page);
+    const errorsBefore = errors.length;
+    await page.evaluate(async () => {
+      const { structureShip } = await import('./state/store.js');
+      const i = structureShip.container.findIndex((x) => x.fileName.startsWith('md_'));
+      document.querySelectorAll('#objectTable tbody tr')[i].querySelector('.delete').click();
+    });
+    await waitForRunEnd(page);
+    const status = await statusText(page);
+    await page.waitForTimeout(1500); // frames the run computed meanwhile would have read the file
+    const gone = await until(page, async () => (await runFiles(page)).length === 0);
+    const names = await page.evaluate(async () => (await import('./state/store.js')).structureShip.container.map((c) => c.fileName));
+    const fresh = errors.slice(errorsBefore).filter((e) => !/esm\.sh|plotly|Failed to load resource|net::/i.test(e));
+    H.check(`${label}: deleting the row stops its run, which says why`, /^Stopped at step \d+\. Its trajectory was deleted\.$/.test(status)
+      && !names.some((n) => n.startsWith('md_')), `${status} ${JSON.stringify(names)}`);
+    H.check(`${label}: no errors from the closed frames file`, fresh.length === 0, fresh.slice(0, 2).join(' | '));
+    H.check(`${label}: its frames file is removed`, before.length === 1 && gone, `${JSON.stringify(before)} → ${JSON.stringify(await runFiles(page))}`);
+  };
+  await deleteMidRun('keeping on');
+
   // A leftover file of an earlier session, keeping off: removed at start-up.
   await page.evaluate(async () => {
     const k = await import('./ui/KeepStructures.js');
@@ -213,8 +251,9 @@ const frameFromDisk = (page, k) => page.evaluate(async (k) => {
   });
   await page.waitForSelector('#keepOffConfirm', { timeout: 10000 });
   await H.clickById(page, 'keepOffConfirm');
+  await page.evaluate(async () => { await window.__keepOff; });
+  await deleteMidRun('keeping off');
   await page.evaluate(async () => {
-    await window.__keepOff;
     const dir = await (await navigator.storage.getDirectory()).getDirectoryHandle('runs', { create: true });
     const file = await dir.getFileHandle('0123456789abcdef.frames', { create: true });
     const w = await file.createWritable();

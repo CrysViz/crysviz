@@ -75,7 +75,7 @@ import { makeSectionHeadline } from './panels/sectionHeadline.js';
 import { structureAtStake } from './LeaveGuard.js';
 import { structuresSignature } from '../state/exampleSignature.js';
 import { onClearLocalData } from '../state/structurePrefs.js';
-import { keepStatus, updateKeepStatus, registerKeepFlush, onKeepStatus } from '../state/keepState.js';
+import { keepStatus, updateKeepStatus, registerKeepFlush, registerKeepRowsRemoved, onKeepStatus } from '../state/keepState.js';
 import { JOBS_CHANGED, runningJob } from '../host/jobs.js';
 import { isExperimentalMode } from '../debug/experimentalMode.js';
 import {
@@ -132,6 +132,8 @@ let restoreDone = false;
 let restoring = false;
 let passes = 0;
 let othersDirty = true;
+/** A row left the list, or its frames file was closed: look for frames files no list names. */
+let runFilesDirty = false;
 /** This tab's list id, once claimed. @type {string | null} */
 let myList = null;
 /** @type {Promise<string> | null} */
@@ -625,6 +627,10 @@ async function syncHeld(flush) {
   }
   // Room was made: a row that did not fit is tried again.
   if (freed) for (const entry of entries.values()) entry.rejected = null;
+  // A frames file closed since the last pass, or a row gone: the frames files
+  // no list names are looked for once the list is written.
+  const collectRuns = runFilesDirty || freed;
+  runFilesDirty = false;
   /** @type {{name: string, reason: string}[]} */
   const notKept = [];
   /** @type {{name: string, reason: string}[]} */
@@ -673,7 +679,9 @@ async function syncHeld(flush) {
   const index = buildIndex(rows, view);
   const rowsSig = JSON.stringify({ rows: index.rows, selected: index.selected, frame: index.frame });
   const indexSig = `${rowsSig}|${fnv1a(JSON.stringify(view ?? null))}`;
-  const indexStable = flush || indexSig === prevIndexSig;
+  // A removed row is written at once: there is nothing to wait for, unlike
+  // an edit still going on, and a reload in between brought it back.
+  const indexStable = flush || freed || indexSig === prevIndexSig;
   prevIndexSig = indexSig;
   if (indexSig !== savedIndexSig && indexStable) {
     try {
@@ -682,18 +690,18 @@ async function syncHeld(flush) {
       savedFiles = new Set(rows.map((r) => r.file));
       const rowsChanged = savedRowsSig !== rowsSig;
       savedRowsSig = rowsSig;
-      if (rowsChanged) {
-        announce();
-        // Frames files of trajectories no list names (this tab's or another
-        // one's), nor open anywhere.
-        await refreshOthers();
-        const named = new Set(rows.map((r) => r.runFile).filter(Boolean));
-        for (const info of otherLists.values()) for (const f of info.runFiles) named.add(f);
-        await collectRunFiles(named);
-      }
+      if (rowsChanged) announce();
+      if (rowsChanged || collectRuns) await collectUnnamedRunFiles(rows);
     } catch (error) {
       updateKeepStatus({ error: `The list of kept structures could not be written (${error.message}).` });
     }
+  } else if (collectRuns && savedRowsSig === rowsSig) {
+    // The list is as stored (the row deleted was never in it: a run's
+    // trajectory deleted while the run went on), but its frames file may
+    // now be free to remove.
+    await collectUnnamedRunFiles(rows);
+  } else if (collectRuns) {
+    runFilesDirty = true; // once the list is written
   }
   // Files the stored list no longer names.
   if (savedRowsSig === rowsSig && staleFiles.size) {
@@ -713,6 +721,17 @@ async function syncHeld(flush) {
   });
 }
 
+/**
+ * Frames files of trajectories no list names (this tab's or another one's),
+ * nor open anywhere. @param {{runFile?: string}[]} rows this tab's stored list
+ */
+async function collectUnnamedRunFiles(rows) {
+  await refreshOthers();
+  const named = new Set(rows.map((r) => r.runFile).filter(Boolean));
+  for (const info of otherLists.values()) for (const f of info.runFiles) named.add(f);
+  await collectRunFiles(named);
+}
+
 /** Run a pass, one at a time. */
 function sync(opts) {
   if (running) {
@@ -726,6 +745,19 @@ function sync(opts) {
     })
     .finally(() => { running = null; });
   return running;
+}
+
+/**
+ * Rows left the Files list, or a deleted row's frames file was closed
+ * (state/keepState.js keptRowsRemoved): a pass now, after the one running.
+ * Until it is done the status says not in sync, so a reload pressed
+ * meanwhile stores first (ui/LeaveGuard.js).
+ */
+function rowsRemoved() {
+  if (!keepStatus.enabled || keepStatus.available !== true) return;
+  runFilesDirty = true;
+  updateKeepStatus({ inSync: false });
+  void (running ?? Promise.resolve()).then(() => sync());
 }
 
 /** Store everything now, held-still or not (a hidden page, a reload). */
@@ -797,6 +829,7 @@ function install() {
   if (installed) return;
   installed = true;
   registerKeepFlush(flushKeptStructures);
+  registerKeepRowsRemoved(rowsRemoved);
   // "Clear local data" wipes the remembered choice with the rest of
   // localStorage: the stored structures go with it.
   onClearLocalData(() => {

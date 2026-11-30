@@ -89,6 +89,9 @@ export class DiskFrameStore {
     /** @type {Error | null} the first write that failed (its frames stay in memory) */
     this.writeError = null;
     this.writes = Promise.resolve();
+    /** dispose() has begun: no more frames are taken */
+    this.closing = false;
+    /** dispose() is done: the frames are gone from memory, the file is closed or removed */
     this.closed = false;
     this.releaseLock = holdFileLock(this.file);
     openStores.add(this);
@@ -247,6 +250,10 @@ export class DiskFrameStore {
   getFramePhysics(i) {
     const m = this.meta[i];
     if (!m) throw new Error(`DiskFrameStore: frame ${i} out of range 0..${this.frameCount - 1}`);
+    // Its row was deleted: the frames are gone. Said here, at once — a read
+    // went to the worker instead, which opened the removed file anew (an
+    // empty file left behind) and failed with a rejection nobody handled.
+    if (this.closed) throw new Error('DiskFrameStore: the trajectory was deleted, its frames file is closed');
     const pending = this.pending.get(i);
     if (pending) return pending;
     const cached = this.cache.get(String(i));
@@ -266,7 +273,7 @@ export class DiskFrameStore {
   /** @param {FramePhysics} ph */
   append(ph) {
     // A run still filling a trajectory whose row was deleted: nothing to keep.
-    if (this.closed) return;
+    if (this.closing || this.closed) return;
     const i = this.meta.length;
     const n3 = ph.elements.length * 3;
     const forces = !!ph.forces;
@@ -355,7 +362,10 @@ export class DiskFrameStore {
    * @param {{ keep?: boolean }} [opts]
    */
   async dispose({ keep = false } = {}) {
-    if (this.closed) return;
+    if (this.closing || this.closed) return;
+    // Frames a still running run appends from now on are not taken: their
+    // writes would be skipped below, leaving frames that read past the end.
+    this.closing = true;
     await this.flush();
     this.closed = true;
     openStores.delete(this);

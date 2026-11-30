@@ -64,11 +64,18 @@ import { openAboutPanel } from './AboutPanel.js';
 //
 // Every binding is user-customizable (see the "editing" section below) —
 // this file only defines the DEFAULTS; localStorage overrides win.
-import { getPanel, openPanel } from './panels/PanelManager.js';
+import { getPanel, openPanel, refreshActivePanels } from './panels/PanelManager.js';
 import { selectAdjacentStructure, selectAdjacentStep } from './FileBrowswerPanel.js';
 import { setStructurePanelOpen } from './StructureInfoPanel/General.js';
 import { setMeasureMode } from './MeasurementToolbar.js';
 import { initRotationLock, isPointerOverScene, setRotationLock } from './RotationLock.js';
+
+/** Shift+↑/↓: the next or previous row, then the windows rebuilt for it as a
+ *  row click does — the Trajectory player otherwise went on driving the
+ *  trajectory selected before. */
+function selectAdjacentRow(delta) {
+  if (selectAdjacentStructure(delta)) refreshActivePanels();
+}
 
 // Inputs that take no typing: a shortcut pressed while one has focus (after
 // ticking a checkbox, say) is meant for the app, not for the control. Range
@@ -326,8 +333,8 @@ const COMMANDS = [
   { id: 'lock-rotate-screen-y', label: 'Rotate about screen y', tier: 'SHIFT', group: 'Camera · mouse over structure', scene: true, action: () => setRotationLock('screen-y'), default: bind(TIER.SPACE, { key: 'y' }) },
   { id: 'lock-rotate-screen-z', label: 'Rotate about screen z', tier: 'SHIFT', group: 'Camera · mouse over structure', scene: true, action: () => setRotationLock('screen-z'), default: bind(TIER.SPACE, { key: 'z' }) },
   { id: 'lock-rotate-free', label: 'Free rotation', tier: 'SHIFT', group: 'Camera · mouse over structure', scene: true, action: () => setRotationLock(null), default: bind(PLAIN, { code: 'KeyR' }) },
-  { id: 'next-structure', label: 'Next structure', tier: 'SHIFT', group: 'Navigation', action: () => selectAdjacentStructure(1), default: bind(TIER.SHIFT, { code: 'ArrowUp' }) },
-  { id: 'prev-structure', label: 'Previous structure', tier: 'SHIFT', group: 'Navigation', action: () => selectAdjacentStructure(-1), default: bind(TIER.SHIFT, { code: 'ArrowDown' }) },
+  { id: 'next-structure', label: 'Next structure', tier: 'SHIFT', group: 'Navigation', action: () => selectAdjacentRow(1), default: bind(TIER.SHIFT, { code: 'ArrowUp' }) },
+  { id: 'prev-structure', label: 'Previous structure', tier: 'SHIFT', group: 'Navigation', action: () => selectAdjacentRow(-1), default: bind(TIER.SHIFT, { code: 'ArrowDown' }) },
   { id: 'next-step', label: 'Next step', tier: 'SHIFT', group: 'Navigation', action: () => selectAdjacentStep(1), default: bind(TIER.SHIFT, { code: 'ArrowRight' }) },
   { id: 'prev-step', label: 'Previous step', tier: 'SHIFT', group: 'Navigation', action: () => selectAdjacentStep(-1), default: bind(TIER.SHIFT, { code: 'ArrowLeft' }) },
   { id: 'add-structure', label: 'Add Structure', tier: 'SHIFT', group: 'Other', action: () => clickButton('.add-structure-button', 'addStructure'), default: bind(TIER.SHIFT, { codes: ['Equal', 'BracketRight'] }) },

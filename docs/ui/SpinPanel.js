@@ -717,7 +717,8 @@ export function addSpinPanel(target = "cvPanelBody-spins") {
   function updateCurrentSpinsList() {
   const structure = fileBrowser.selectedStructure;
   const useManualSpins = sourceSelect.value === "manual";
-  const spins = useManualSpins ? parseManualSpins() : structure.spins;
+  // No structure (the Files list emptied): no spins to list.
+  const spins = (useManualSpins ? parseManualSpins() : structure?.spins) ?? [];
 
   if (spins.length > 0) {
     const spinLines = spins.map(spin => {

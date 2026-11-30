@@ -19,6 +19,8 @@
 //   3. A removed row is removed from the storage too.
 //   4. A row over the limit for all kept structures is not kept, and says so.
 //   5. A keyboard reload stores the latest edit first.
+//   5b. A delete is stored at once: a reload soon after it (the reload
+//      button; the reload key with every row deleted) does not bring it back.
 //   6. Turning it off asks, then deletes the storage; on and off reach the
 //      other tabs; a reload brings back the example only.
 //   7. "Clear local data" turns it off and deletes the storage too.
@@ -407,6 +409,45 @@ const ENV_ERRORS = /esm\.sh|plotly|Failed to load resource|ERR_|net::/i;
   ]);
   await page.waitForTimeout(6000);
   H.check('keyboard reload: the edit made just before it is kept', (await colorOf(page, 'SiB', 5)) === greenBefore, `${greenBefore} -> ${await colorOf(page, 'SiB', 5)}`);
+
+  // 5b. A delete is stored at once: a reload soon after it does not bring
+  //     the row back — the browser's reload button, and the reload key with
+  //     every row deleted (nothing left to lose, but the list still names
+  //     them: the guard stores first). Both used to wait for two checks.
+  await page.evaluate(async (a) => { await (await import('./core/crystal-viewer.js')).loadStructure(a, 'SiR'); }, SI('SiR'));
+  await until(page, async () => (await status(page)).inSync && (await rows(page)).names.includes('SiR')
+    && (await keptFiles(page)).filter((f) => f.endsWith('.crysviz')).length === (await rows(page)).names.length, { timeout: 20000 });
+  const beforeDelete = (await rows(page)).names;
+  await page.evaluate(async () => {
+    const { structureShip } = await import('./state/store.js');
+    const i = structureShip.container.findIndex((x) => x.fileName === 'SiR');
+    document.querySelectorAll('#objectTable tbody tr')[i].querySelector('.delete').click();
+  });
+  await page.waitForTimeout(400);
+  await reload(page);
+  r = await rows(page);
+  H.check('delete, then the reload button soon after: the row stays gone, the others come back',
+    JSON.stringify(r.names) === JSON.stringify(beforeDelete.filter((n) => n !== 'SiR')), `${JSON.stringify(beforeDelete)} -> ${JSON.stringify(r.names)}`);
+  await page.evaluate(() => {
+    for (let k = document.querySelectorAll('#objectTable tbody tr').length; k > 0; k -= 1) {
+      document.querySelector('#objectTable tbody tr .delete').click();
+    }
+  });
+  const navigated = page.waitForNavigation({ timeout: 60000 }).catch(() => null);
+  const taken = await page.evaluate(() => {
+    const e = new KeyboardEvent('keydown', { key: 'F5', code: 'F5', bubbles: true, cancelable: true });
+    window.dispatchEvent(e);
+    return e.defaultPrevented;
+  });
+  // Not taken, the browser would reload at once.
+  if (taken) await navigated; else await page.reload({ waitUntil: 'load', timeout: 90000 });
+  await page.waitForTimeout(6000);
+  r = await rows(page);
+  H.check('every row deleted, then the reload key at once: it stores first, and none comes back',
+    taken && !r.names.some((n) => beforeDelete.includes(n)), `taken ${taken}: ${JSON.stringify(r.names)}`);
+  // Something kept again for 6.
+  await page.evaluate(async (a) => { await (await import('./core/crystal-viewer.js')).loadStructure(a, 'SiB'); }, SI('SiB', 2, 0.01));
+  await until(page, async () => (await status(page)).keptRows >= 1 && (await status(page)).inSync, { timeout: 20000 });
 
   // 6. Off: asks, then deletes everything.
   await openSettings(page);

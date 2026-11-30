@@ -1,7 +1,7 @@
 import {app, general, structureShip, fileBrowser} from '../state/store.js';
 import { isDiskFrameStore } from '../io/diskFrameStore.js';
-import { keepStatus } from '../state/keepState.js';
-import {updateVisualization} from '../core/crystal-viewer.js';
+import { keepStatus, keptRowsRemoved } from '../state/keepState.js';
+import {updateVisualization, clearStructureView} from '../core/crystal-viewer.js';
 import { refreshActivePanels, refreshPanelAvailability, rebuildPanel, getPanelPref, setPanelPref } from './panels/PanelManager.js';
 import { swallowClickAfterDrag } from './panels/PanelWindow.js';
 import {createBondLengthControls} from './BondLengthPanel.js';
@@ -821,6 +821,9 @@ row.querySelector(".copy").addEventListener("click", (e) => {
     // The removed row may have been checked — re-derive combine/comparison state.
     updateCombineButtonState();
     syncOverlayFromCheckboxes();
+    // Kept structures (ui/KeepStructures.js): the list without this row is
+    // written now, not a few seconds later.
+    keptRowsRemoved();
   });
 
   rowObjects.set(row, obj);
@@ -849,7 +852,9 @@ function releaseContainerFrames(container) {
   const store = container?.store;
   if (!isDiskFrameStore(store)) return;
   const keeping = keepStatus.enabled && keepStatus.available === true;
-  void store.dispose({ keep: keeping });
+  // Once closed, a file no kept list names is removed (a run's trajectory
+  // deleted while it ran was never in the list, so no list change would).
+  void store.dispose({ keep: keeping }).then(() => { if (keeping) keptRowsRemoved(); });
 }
 
 /** Select a specific row element (its current position in the table decides
@@ -870,7 +875,10 @@ export function selectLastAddedRow() {
   const tbody = document.querySelector("#objectTable tbody");
   if (!tbody) return;
   const rows = tbody.querySelectorAll("tr");
-  if (rows.length === 0) return;
+  if (rows.length === 0) {
+    showNoStructure();
+    return;
+  }
   const row = rows[rows.length - 1];
   if (fileBrowser.selectedRow) fileBrowser.selectedRow.classList.remove("selected");
   row.classList.add("selected");
@@ -879,6 +887,23 @@ export function selectLastAddedRow() {
   row.dataset.index = rowIndex;
   fileBrowser.selectedRowIndex = rowIndex;
   updateStructureFromRowAndStep(rowIndex);
+}
+
+/** The last row was deleted: nothing is selected any more. The view, the
+ *  Structure window and the windows that follow the selection (EOS, Lattice
+ *  Analysis, ...) went on showing the deleted structure; now the view is
+ *  empty and they are told there is no active structure. The next structure
+ *  loaded is selected as usual. */
+function showNoStructure() {
+  if (fileBrowser.selectedRow) fileBrowser.selectedRow.classList.remove('selected');
+  fileBrowser.selectedRow = null;
+  fileBrowser.selectedRowIndex = 0;
+  fileBrowser.selectedStructure = null;
+  fieldBrowser.setCatalog(null);
+  deleteField();
+  clearStructureView();
+  refreshPanelAvailability();
+  notifyActiveStructureChange();
 }
 
 /** Select the row of `container`, wherever it sits in the table now (the

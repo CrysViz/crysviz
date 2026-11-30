@@ -610,6 +610,10 @@ export class Isosurface extends THREE.Group{
 
     delete() {
         this.clearMesh();
+        // Out of the scene too: left there as an empty group, it kept this
+        // field's grid (this.field) alive after its row was gone, one more
+        // group for every switch away from a field.
+        this.removeFromParent();
 
         this.marchingCubes.delete();
     }

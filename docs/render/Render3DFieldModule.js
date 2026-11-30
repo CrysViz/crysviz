@@ -141,9 +141,12 @@ export function clearField() {
 }
 export function deleteField() {
   if (groups.isosurfaceGroup) {
-    groups.isosurfaceGroup.delete();
+    groups.isosurfaceGroup.delete(); // also takes it out of the scene
     groups.isosurfaceGroup = null;
   }
+  // No isosurface, no active field: the shown structure has none (or none
+  // expanded yet), and holding on to the last one kept its grid alive.
+  groups.activeField = null;
 }
 
 export function setActiveField(field, absoluteIsoValue = null) {

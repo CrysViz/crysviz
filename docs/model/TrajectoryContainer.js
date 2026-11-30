@@ -281,6 +281,11 @@ export class TrajectoryContainer extends StructureContainer {
    * @returns {number} the new frame's index
    */
   appendFrame(structure) {
+    // Frames kept in a file whose row was deleted (io/diskFrameStore.js
+    // dispose): nothing more is kept, and reading the last frame back below
+    // would fail.
+    const disk = /** @type {any} */ (this.store);
+    if (disk.closing || disk.closed) return this.frameCount - 1;
     const ph = TrajectoryFrameStore.packStructure(structure);
     const prev = this.frameCount ? this.store.getFramePhysics(this.frameCount - 1) : null;
     if (prev && sameElements(prev.elements, ph.elements)) ph.elements = prev.elements;

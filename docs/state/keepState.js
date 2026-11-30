@@ -82,3 +82,21 @@ export function registerKeepFlush(fn) {
 export async function flushKept() {
   if (flushFn && keepStatus.enabled) await flushFn();
 }
+
+/** @type {(() => void) | null} */
+let rowsRemovedFn = null;
+
+/** KeepStructures.js registers what to do when rows leave the Files list. */
+export function registerKeepRowsRemoved(fn) {
+  rowsRemovedFn = fn;
+}
+
+/**
+ * Rows were deleted from the Files list, or a deleted row's frames file was
+ * closed: the kept list is written at once rather than at the next checks
+ * (a reload right after a delete brought the deleted rows back), and frames
+ * files no list names any more are removed.
+ */
+export function keptRowsRemoved() {
+  if (rowsRemovedFn && keepStatus.enabled) rowsRemovedFn();
+}
