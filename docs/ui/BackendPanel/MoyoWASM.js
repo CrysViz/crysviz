@@ -218,11 +218,8 @@ export async function addMoyoPanel(target = "cvPanelBody-symmetry") {
       <div class="sym-card" id="symElCard">
         <div class="sym-card-title">Symmetry elements</div>
         <div class="sym-row">
-          <label class="sym-asu-check" for="symElShowChk"
-            title="Draw the space group's symmetry elements in the cell; the key below picks which kinds">
-            <input type="checkbox" id="symElShowChk">
-            Show symmetry elements
-          </label>
+          <button class="calcButton sym-wide" type="button" id="symElShowBtn" aria-pressed="false"
+            title="Draw the space group's symmetry elements in the cell; the key below picks which kinds">Show Symmetry Elements</button>
         </div>
         <div class="sym-row sym-asu-controls">
           <label class="sym-asu-control" for="symElOpacityInput">
@@ -904,25 +901,33 @@ function wireSymmetryElementsCard({ getTol, setStatus }) {
   const card = document.getElementById('symElCard');
   if (!card) return;
 
-  // "Show symmetry elements" switches all three families together; the key
-  // then hides and shows kinds. Like Show Asymmetric Unit, switching it on
-  // runs moyo - also over stale elements that had nothing switched on (they
-  // would only say "recompute"); their key ticks and picks carry over.
-  const showCheck = /** @type {HTMLInputElement} */ (document.getElementById('symElShowChk'));
-  showCheck.addEventListener('change', async () => {
+  // "Show Symmetry Elements" draws all three families together ("Hide" takes
+  // them away); the key then hides and shows kinds. Like Show Asymmetric
+  // Unit, showing runs moyo - also over stale elements that had nothing on
+  // (they would only say "recompute"); their key ticks and picks carry over.
+  const showBtn = /** @type {HTMLButtonElement} */ (document.getElementById('symElShowBtn'));
+  let computing = false;
+  showBtn.addEventListener('click', async () => {
+    if (computing) return;
     const held = symmetryElementsModel();
     const nothingOn = !SYMMETRY_ELEMENT_FAMILIES.some((f) => symmetryElementFamilies()[f]);
-    const all = Object.fromEntries(SYMMETRY_ELEMENT_FAMILIES.map((f) => [f, showCheck.checked]));
-    if (showCheck.checked && (!held || (nothingOn && isSymmetryElementsStale()))) {
-      const computed = await computeSymmetryElements(getTol(), setStatus, { families: all, previous: held ?? undefined });
-      if (!computed) {
-        syncSymmetryElementsCard();
-        return;
+    const show = !held || nothingOn;
+    const all = Object.fromEntries(SYMMETRY_ELEMENT_FAMILIES.map((f) => [f, show]));
+    if (show && (!held || isSymmetryElementsStale())) {
+      computing = true;
+      try {
+        const computed = await computeSymmetryElements(getTol(), setStatus, { families: all, previous: held ?? undefined });
+        if (!computed) {
+          syncSymmetryElementsCard();
+          return;
+        }
+      } finally {
+        computing = false;
       }
     } else {
-      // Every kind unticked in the key: switching on again shows them, not nothing.
+      // Every kind unticked in the key: showing again draws them, not nothing.
       const { hidden } = symmetrySymbolSettings();
-      if (showCheck.checked && held && held.elements.every((e) => hidden.includes(e.symbol))) {
+      if (show && held && held.elements.every((e) => hidden.includes(e.symbol))) {
         setSymmetrySymbolsVisible(hidden, true);
       }
       setSymmetryElementFamilies(all);
@@ -1418,8 +1423,15 @@ function focusKeyOf(el, box) {
 function syncSymmetryElementsCard() {
   const model = symmetryElementsModel();
   const on = symmetryElementFamilies();
-  const showCheck = /** @type {HTMLInputElement | null} */ (document.getElementById('symElShowChk'));
-  if (showCheck) showCheck.checked = !!model && SYMMETRY_ELEMENT_FAMILIES.some((family) => on[family]);
+  // The button says what the elements are: "Hide" while they are drawn (or
+  // held stale with a family on - the note under it offers Recompute).
+  const showBtn = document.getElementById('symElShowBtn');
+  if (showBtn) {
+    const shownNow = !!model && SYMMETRY_ELEMENT_FAMILIES.some((family) => on[family]);
+    showBtn.textContent = shownNow ? 'Hide Symmetry Elements' : 'Show Symmetry Elements';
+    showBtn.classList.toggle('sym-btn-active', shownNow);
+    showBtn.setAttribute('aria-pressed', String(shownNow));
+  }
   const legendCheck = /** @type {HTMLInputElement | null} */ (document.getElementById('symElLegendChk'));
   if (legendCheck) legendCheck.checked = isSymmetryLegendEnabled();
   const box = document.getElementById('symElResult');

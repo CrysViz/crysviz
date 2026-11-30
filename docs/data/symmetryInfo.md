@@ -16,8 +16,9 @@ The space group and Hall symbol link to the corresponding page on
 
 ## Symmetry elements
 
-**Show symmetry elements** draws the symmetry elements of the detected space group in the unit
-cell, as a space-group diagram does. They come in three families:
+**Show Symmetry Elements** draws the symmetry elements of the detected space group in the unit
+cell, as a space-group diagram does (the button then reads **Hide Symmetry Elements**). They come
+in three families:
 
 - **Mirror & glide planes** — translucent planes clipped to the cell. A mirror `m` has a solid
   outline; a glide plane (`a`, `b`, `c`, `n`, `d`, the double glide `e`, or a general `g`) has a
@@ -40,7 +41,7 @@ cell, as a space-group diagram does. They come in three families:
   with that `-3`.
 
 **What is drawn first: the symbol.** A cell holds far more elements than can be read at once (a
-cubic one, hundreds), so switching them on starts with **The symbol**: one element for each
+cubic one, hundreds), so showing them starts with **The symbol**: one element for each
 part of the space group's *full* Hermann–Mauguin symbol, the copy nearest the cell centre. The
 full symbol writes, for each symmetry direction of the crystal system, the axis along it and the
 plane across it — Pm-3m in full is P 4/m -3 2/m, rutile's P4₂/mnm is P 4₂/m 2₁/n 2/m, Pmmm is
@@ -117,7 +118,7 @@ which of these it is (for example "a 2×2×1 supercell of the conventional cell"
 - **Make the conventional cell (new row)** symmetrises it — the same transformation as
   **Conv. Cell**, added as a new `sym_conv_` structure in the Files list — and draws on that. The
   asymmetric unit is only defined in the conventional cell, so this is its only way.
-- **Cancel** draws nothing (the switch goes back off).
+- **Cancel** draws nothing (the button stays **Show Symmetry Elements**).
 
 The answer is remembered for that structure for the session (Cancel is not); a structure that
 already is its conventional cell is never asked about.

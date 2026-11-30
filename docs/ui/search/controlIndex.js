@@ -195,7 +195,7 @@ export const CONTROL_INDEX = [
   {"panel":"symmetry","label":"Wedge colour","kind":"button"},
   {"panel":"symmetry","label":"Opacity","kind":"slider","id":"asuOpacityInput"},
   {"panel":"symmetry","label":"Highlight atoms inside","kind":"toggle","id":"asuHighlightChk"},
-  {"panel":"symmetry","label":"Show symmetry elements","kind":"toggle","id":"symElShowChk"},
+  {"panel":"symmetry","label":"Show Symmetry Elements","kind":"button","id":"symElShowBtn"},
   {"panel":"symmetry","label":"Plane opacity","kind":"slider","id":"symElOpacityInput"},
   {"panel":"symmetry","label":"Legend in images and videos","kind":"toggle","id":"symElLegendChk"},
   {"panel":"symmetry","label":"Enable Wyckoff Editor","kind":"button","id":"getWyckoffBtn"},

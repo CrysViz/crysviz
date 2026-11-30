@@ -62,7 +62,7 @@ async function runSym(page) {
       hasInlineStyledButtons: !!body.querySelector('#getSymBtn[style]'),
       ids: ['symTolInput', 'getSymBtn', 'getPrimBtn', 'getConvBtn', 'getWyckoffBtn', 'calcResult',
         'showAsuBtn', 'asuColorSlot', 'asuOpacityInput', 'asuHighlightChk', 'asuResult',
-        'symElShowChk', 'symElOpacityInput', 'symElLegendChk', 'symElResult']
+        'symElShowBtn', 'symElOpacityInput', 'symElLegendChk', 'symElResult']
         .filter((id) => !document.getElementById(id)),
       // The symmetry elements card has one switch; the old per-family boxes are gone.
       oldIds: ['symElPlanesChk', 'symElAxesChk', 'symElInversionChk']

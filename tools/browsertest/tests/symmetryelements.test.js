@@ -177,7 +177,7 @@ async function cellDialog(page) {
 }
 
 /**
- * Click a switch (the card's "Show symmetry elements", #symElShowChk). A
+ * Click a toggle (the card's "Show Symmetry Elements" button, #symElShowBtn). A
  * structure that is not its conventional cell asks first; `answer` is the
  * button to press then (by default today's behaviour before the question
  * existed: make the conventional cell).
@@ -298,7 +298,9 @@ async function state(page) {
       stats: render.symmetryElementsDrawStats(),
       families: render.symmetryElementFamilies(),
       // The card's one switch.
-      show: !!document.getElementById('symElShowChk')?.checked,
+      show: document.getElementById('symElShowBtn')?.getAttribute('aria-pressed') === 'true',
+      showText: document.getElementById('symElShowBtn')?.textContent.trim() ?? '',
+      showActive: !!document.getElementById('symElShowBtn')?.classList.contains('sym-btn-active'),
       boxHidden: box?.hidden ?? true,
       // The single elements: a line per symbol and orientation, a toggle per position.
       lines: all('.sym-el-item').length,
@@ -395,16 +397,18 @@ async function elementsFitAtoms(page) {
     const card = document.getElementById('symElCard');
     return {
       titles,
-      showLabel: document.querySelector('label[for="symElShowChk"]')?.textContent.replace(/\s+/g, ' ').trim(),
-      // The switch and the legend option; no box per family.
+      showLabel: document.getElementById('symElShowBtn')?.textContent.trim(),
+      showIsButton: document.getElementById('symElShowBtn')?.matches('button.calcButton') ?? false,
+      // Only the legend option; no box per family.
       boxes: [...card.querySelectorAll('input[type="checkbox"]')].map((i) => i.id),
       opacity: Number(document.getElementById('symElOpacityInput')?.value),
     };
   });
   H.check('Symmetry panel has a "Symmetry elements" card', card.titles.includes('Symmetry elements'),
     card.titles.join(' | '));
-  H.check('one switch for every family, no box per family', card.showLabel === 'Show symmetry elements'
-    && card.boxes.join() === 'symElShowChk,symElLegendChk', `${card.showLabel} / ${card.boxes.join()}`);
+  H.check('one green Show button for every family, no box per family',
+    card.showLabel === 'Show Symmetry Elements' && card.showIsButton
+    && card.boxes.join() === 'symElLegendChk', `${card.showLabel} / ${card.boxes.join()}`);
   const s0 = await state(page);
   H.check('everything starts off: no model, no group, list hidden',
     !s0.hasModel && !s0.inScene && !s0.show && s0.boxHidden, JSON.stringify({ show: s0.show, box: s0.boxHidden }));
@@ -413,7 +417,7 @@ async function elementsFitAtoms(page) {
   const blank = await H.shotCanvas(page, 'symel_off');
 
   // --- YBCO (Pmmm): the switch, then planes only ---------------------------
-  await toggle(page, 'symElShowChk');
+  await toggle(page, 'symElShowBtn');
   const shown = await state(page);
   H.check('switching on runs moyo and holds Pmmm elements', shown.hasModel && shown.hm === 'Pmmm', shown.hm);
   H.check('YBCO is symmetrised to the conventional cell first, and the status says so',
@@ -424,6 +428,8 @@ async function elementsFitAtoms(page) {
       && shown.keys.length > 0 && shown.keys.every((k) => k.endsWith(':true')) && shown.keysOff.length === 0
       && shown.byFamily.planes === 3 && shown.byFamily.axes === 3,
     JSON.stringify({ families: shown.families, ticks: shown.familyTicks, keys: shown.keys, byFamily: shown.byFamily }));
+  H.check('...and the button turns into Hide Symmetry Elements, active, as Show Asymmetric Unit does',
+    shown.showText === 'Hide Symmetry Elements' && shown.showActive, `${shown.showText} ${shown.showActive}`);
   H.check('...and the card has no family checkboxes, no chips and no "Show only checked"; Checked waits for a tick',
     shown.oldControls === 0 && JSON.stringify(shown.checkedButton) === '{"disabled":true,"label":"Checked"}',
     JSON.stringify({ old: shown.oldControls, checked: shown.checkedButton }));
@@ -730,13 +736,15 @@ async function elementsFitAtoms(page) {
     JSON.stringify({ byFamily: noPlanes.byFamily, ticks: noPlanes.familyTicks, greyed }));
 
   // --- the switch off and on again: the key's choices stay, nothing recomputed --
-  await toggle(page, 'symElShowChk');
+  await toggle(page, 'symElShowBtn');
   const switchedOff = await state(page);
   H.check('switching off draws nothing and hides the result, but keeps the elements',
     !switchedOff.show && !switchedOff.inScene && switchedOff.drawn === 0 && switchedOff.boxHidden && switchedOff.hasModel
       && !switchedOff.families.planes && !switchedOff.families.axes && !switchedOff.families.inversion,
     JSON.stringify({ show: switchedOff.show, families: switchedOff.families, box: switchedOff.boxHidden }));
-  await toggle(page, 'symElShowChk');
+  H.check('...and the button says Show Symmetry Elements again', switchedOff.showText === 'Show Symmetry Elements'
+    && !switchedOff.showActive, switchedOff.showText);
+  await toggle(page, 'symElShowBtn');
   const switchedOn = await state(page);
   H.check('...and on again: every family back, the planes still unticked, no recompute',
     switchedOn.show && switchedOn.drawnIds.join() === noPlanes.drawnIds.join() && switchedOn.familyTicks.planes === 'off'
@@ -755,7 +763,7 @@ async function elementsFitAtoms(page) {
     JSON.stringify({ model: switched.hasModel, scene: switched.inScene, show: switched.show }));
 
   // Axes only: the switch, then the planes and the points unticked in the key.
-  await toggle(page, 'symElShowChk');
+  await toggle(page, 'symElShowBtn');
   await familyTick(page, 'planes');
   await familyTick(page, 'inversion');
   const cubicStart = await state(page);
@@ -917,7 +925,7 @@ async function elementsFitAtoms(page) {
   // --- a primitive cell: symmetrised, then elements on the conventional one --
   await load(page, CU_PRIMITIVE, 'Cu_fcc_primitive');
   await openSymmetry(page);
-  await toggle(page, 'symElShowChk');
+  await toggle(page, 'symElShowBtn');
   const cu = await state(page);
   H.check('fcc Cu primitive: symmetrised to the 4-atom cube, Fm-3m',
     cu.hm === 'Fm-3m' && cu.atoms === 4 && /^sym_conv_/.test(cu.structureName), `${cu.hm} ${cu.atoms} ${cu.structureName}`);
@@ -995,7 +1003,7 @@ async function elementsFitAtoms(page) {
   // --- rutile: the key, the tooltips, picking, the legend --------------------
   await load(page, RUTILE, 'rutile');
   await openSymmetry(page);
-  await toggle(page, 'symElShowChk');
+  await toggle(page, 'symElShowBtn');
   const rutileStart = await state(page);
   H.check('rutile starts at P 4₂/m 2₁/n 2/m: 4₂ and m, 2₁ and n, 2 and m, one each',
     rutileStart.view.kind === 'symbol' && rutileStart.tiles.join(' ') === '4₂/m 2₁/n 2/m' && rutileStart.drawn === 6
@@ -1564,7 +1572,7 @@ async function elementsFitAtoms(page) {
     input.value = '0.001';
     input.dispatchEvent(new Event('change', { bubbles: true }));
   });
-  await toggle(page, 'symElShowChk');
+  await toggle(page, 'symElShowBtn');
   await showView(page, 'all');
   const tight = await state(page);
   await keyTick(page, '4');
@@ -1615,7 +1623,7 @@ async function elementsFitAtoms(page) {
   // --- P1: nothing to draw, said in words -----------------------------------
   await load(page, TRICLINIC, 'P1_test');
   await openSymmetry(page);
-  await toggle(page, 'symElShowChk');
+  await toggle(page, 'symElShowBtn');
   const p1 = await state(page);
   H.check('P1: the card says there is nothing to draw', p1.hm === 'P1' && !p1.boxHidden
     && /nothing to draw/.test(p1.text) && p1.drawn === 0, `${p1.hm}: ${p1.text}`);
@@ -1628,7 +1636,7 @@ async function elementsFitAtoms(page) {
   await load(page, RUTILE_221, 'rutile_221');
   await openSymmetry(page);
   const rowsBeforeAsk = await rowCount(page);
-  await H.clickById(page, 'symElShowChk');
+  await H.clickById(page, 'symElShowBtn');
   await page.waitForTimeout(300);
   const asked = await cellDialog(page);
   H.check('a 2×2×1 supercell: switching on asks first, and says what the cell is',
@@ -1640,7 +1648,7 @@ async function elementsFitAtoms(page) {
   H.check('Cancel: nothing drawn, no new structure, the switch goes back off',
     !cancelled.hasModel && !cancelled.inScene && !cancelled.show && cancelled.structureName === 'rutile_221'
       && await rowCount(page) === rowsBeforeAsk, JSON.stringify({ show: cancelled.show, name: cancelled.structureName }));
-  await H.clickById(page, 'symElShowChk');
+  await H.clickById(page, 'symElShowBtn');
   await page.waitForTimeout(300);
   const askedAgain = await cellDialog(page);
   H.check('a Cancel is not remembered: switching on asks again', !!askedAgain);
@@ -1726,7 +1734,7 @@ async function elementsFitAtoms(page) {
   // along there, and its mirror is the one across that axis.
   await H.loadDefaultStructure(page);
   await openSymmetry(page);
-  await toggle(page, 'symElShowChk', { answer: 'symCellHere' });
+  await toggle(page, 'symElShowBtn', { answer: 'symCellHere' });
   const ybcoHere = await state(page);
   const ybcoParts = await page.evaluate(async () => {
     const render = await import('./render/index.js');
@@ -1744,18 +1752,18 @@ async function elementsFitAtoms(page) {
       && ybcoParts.every((x) => x.planes.length === 1 && x.planes[0] === x.direction)
       && ybcoHere.tiles.join(' ') === '2/m 2/m 2/m',
     JSON.stringify({ parts: ybcoParts, byFamily: ybcoHere.byFamily, text: ybcoHere.text.slice(0, 160) }));
-  await toggle(page, 'symElShowChk', { answer: null });
+  await toggle(page, 'symElShowBtn', { answer: null });
 
   await load(page, RUTILE_221, 'rutile_221b');
   await openSymmetry(page);
   const rowsBeforeConv = await rowCount(page);
-  await toggle(page, 'symElShowChk', { answer: 'symCellConventional' });
+  await toggle(page, 'symElShowBtn', { answer: 'symCellConventional' });
   const made = await state(page);
   H.check('Make the conventional cell: a new sym_conv_ row, the 6-atom cell, as before',
     made.hasModel && made.hm === 'P4_2/mnm' && /^sym_conv_/.test(made.structureName) && made.atoms === 6
       && await rowCount(page) === rowsBeforeConv + 1 && /symmetris/i.test(made.status),
     JSON.stringify({ name: made.structureName, atoms: made.atoms, status: made.status }));
-  await toggle(page, 'symElShowChk');
+  await toggle(page, 'symElShowBtn');
 
   // --- atoms that change under the elements and the wedge ----------------------
   // SrTiO3 is its own conventional cell, and so is every structure below
@@ -1779,7 +1787,7 @@ async function elementsFitAtoms(page) {
       wedgeNote: visible('asuStale'),
       list: visible('symElResult'),
       asuResult: visible('asuResult'),
-      show: document.getElementById('symElShowChk').checked,
+      show: document.getElementById('symElShowBtn').getAttribute('aria-pressed') === 'true',
       families: render.symmetryElementFamilies(),
       familyTicks: Object.fromEntries([...document.querySelectorAll('#symElResult .sym-el-family-tick')]
         .map((i) => [i.dataset.family, (i.indeterminate && 'mixed') || (i.checked ? 'on' : 'off')])),
@@ -1825,7 +1833,7 @@ async function elementsFitAtoms(page) {
   await load(page, SRTIO3, 'SrTiO3_stale');
   await openSymmetry(page);
   // Planes and axes: the switch, then the points unticked in the key.
-  await toggle(page, 'symElShowChk', { answer: null });
+  await toggle(page, 'symElShowBtn', { answer: null });
   await familyTick(page, 'inversion');
   await H.clickById(page, 'showAsuBtn');
   await waitForWedge(true);
@@ -1948,7 +1956,7 @@ async function elementsFitAtoms(page) {
     const c = structureShip.container[structureShip.container.length - 1];
     showTrajectoryFrame(0, c, { full: true });
   });
-  await toggle(page, 'symElShowChk', { answer: null });
+  await toggle(page, 'symElShowBtn', { answer: null });
   await H.clickById(page, 'showAsuBtn');
   await waitForWedge(true);
   await settle();
@@ -2006,7 +2014,7 @@ async function elementsFitAtoms(page) {
     const { fileBrowser } = await import('./state/store.js');
     fileBrowser.selectedStructure.elements[0] = 'Xq';
   });
-  await toggle(page, 'symElShowChk');
+  await toggle(page, 'symElShowBtn');
   const failed = await state(page);
   H.check('a moyo failure is reported in the status line and leaves the switch off',
     !failed.hasModel && !failed.show && /Symmetry analysis failed/.test(failed.status), failed.status);
