@@ -33,9 +33,16 @@ in three families:
   Tables define it: half a cell edge for `a`/`b`/`c`; for a plane normal to a cell axis, half the
   face diagonal for `n` and a quarter of it for `d`; for a diagonal plane such as x,x,z, `n` and
   `d` only for half or a quarter of the body diagonal, (a+b+c)/2 — the (a+b)/2 glide there is a
-  `g`, as in P4bm. A plane carrying two glides at once is `e`: a/2 and b/2 (Cmce), or c/2 and
-  (a+b)/2 on the diagonal planes of an I cell (I4/mcm, Im-3m); its tooltip gives both glides. In
-  hexagonal and trigonal groups a plane containing the 3-fold axis is lettered as in the C-centred
+  `g`, as in P4bm. In the cubic groups the Tables' extended symbols (Vol. A, Table 4.3.2.1) name
+  the general glides on the planes normal to <110> by their glide components: `g` (½,½,0), `g₁`
+  (¼,¼,0), a quarter of the face diagonal, and `g₂` (¼,¼,½), that and half the cell edge in the
+  plane — `g` in P-43m, Pm-3m and Pn-3m, `g₂` in F-43m, Fm-3m and Fd-3m, `g₁` in F-43c, Fm-3c and
+  Fd-3c; any other general glide stays `g`. A plane carries one letter, its most specific: the
+  (½,½,0) glide the Tables also list for F-43m, Fm-3m and Fd-3m lies on their mirrors (it is a
+  lattice vector of F), so those planes read `m`. A plane carrying two glides at once is `e`: a/2
+  and b/2 (Cmce), or c/2 and (a+b)/2 on the diagonal planes of an I cell (I4/mcm, Im-3m); its
+  tooltip gives both glides. In hexagonal and trigonal groups a plane containing the 3-fold axis
+  is lettered as in the C-centred
   orthohexagonal cell, as the tables' extended symbols are: `b` for a plane normal to an a axis,
   `a` for one containing an a axis, `n` when half of c is added, `c` for c/2 alone — so every plane
   of a set of equivalent planes carries the same letter (P31m `a`, P3m1 `b`, R-3c `n`).
@@ -82,7 +89,7 @@ cell they meet (an axis on a cell edge is drawn on all four edges). A busy cell 
 more than 60 elements in the cell, as in most cubic groups and some others such as F222, I4/mmm,
 R-3m or P6/mmm — starts Everything without its screw axes and `-4` points, except those the full
 symbol names (P6₃/mmc keeps its 6₃, Fd-3m its 4₁), and, in a supercell holding that many planes,
-without its general glides `g`; the card names them, a tick in the key brings them back, and the
+without its general glides `g` (`g₁`, `g₂`); the card names them, a tick in the key brings them back, and the
 Representatives and direction views always draw them.
 
 **Graphical symbols of symmetry elements** (open the first time; it stays as you leave it) — the
