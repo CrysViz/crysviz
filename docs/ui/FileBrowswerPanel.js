@@ -1,5 +1,6 @@
 import {app, general, structureShip, fileBrowser} from '../state/store.js';
 import { isDiskFrameStore } from '../io/diskFrameStore.js';
+import { filesTableBody, filesTableRows } from './filesTable.js';
 import { keepStatus, keptRowsRemoved } from '../state/keepState.js';
 import {updateVisualization, clearStructureView} from '../core/crystal-viewer.js';
 import { refreshActivePanels, refreshPanelAvailability, rebuildPanel, getPanelPref, setPanelPref } from './panels/PanelManager.js';
@@ -36,8 +37,8 @@ export function showError(message) {
 }
 
 export function countChecked() {
-  return [...document.querySelectorAll('#objectTable tbody input[type="checkbox"]')]
-    .filter((cb) => cb.checked).length;
+  return [...(filesTableBody()?.querySelectorAll('input[type="checkbox"]') ?? [])]
+    .filter((cb) => /** @type {HTMLInputElement} */ (cb).checked).length;
 }
 
 /** Selection changed. The ≡ selection menu is always openable and each of
@@ -49,8 +50,7 @@ export function updateCombineButtonState() {}
 /** Check or uncheck every row, then re-derive the dependent UI (overlay /
  *  comparison) from the new selection. */
 function setAllRowsChecked(checked) {
-  document
-    .querySelectorAll('#objectTable tbody input[type="checkbox"]')
+  (filesTableBody()?.querySelectorAll('input[type="checkbox"]') ?? [])
     .forEach((cb) => { /** @type {HTMLInputElement} */ (cb).checked = checked; });
   updateCombineButtonState();
   syncOverlayFromCheckboxes();
@@ -116,7 +116,7 @@ export function openNamePopup({ prompt, defaultName, confirmLabel, onCancel = ()
 /** The checked rows, in table order, and their containers — what the ≡
  *  menu's Make Trajectory and Average Structure act on. */
 function checkedRowsAndContainers() {
-  const tbody = document.querySelector('#objectTable tbody');
+  const tbody = filesTableBody();
   const rows = tbody ? Array.from(tbody.querySelectorAll('tr')) : [];
   const checkedRows = rows.filter((r) => r.querySelector('input[type="checkbox"]')?.checked);
   const containers = checkedRows.map((r) => structureShip.container[rows.indexOf(r)]).filter(Boolean);
@@ -305,7 +305,7 @@ function describeMoveFrame(where) {
  * @returns {Promise<boolean>} true: average anyway
  */
 function confirmLargeMoves(mean, names) {
-  const rowAt = (i) => document.querySelectorAll('#objectTable tbody tr')[i];
+  const rowAt = (i) => filesTableRows()[i];
   const stepBox = (row) => /** @type {HTMLInputElement | null} */ (row?.querySelector('input[type="number"]'));
   /** What to put back: the row shown, the camera, and every row's step box touched. */
   let before = null;
@@ -470,7 +470,7 @@ export function initCombineTrajectoriesButton() {
 function nextCopyName(sourceName) {
   const suffix = `_${sourceName}`;
   let n = 0;
-  for (const el of document.querySelectorAll('#objectTable tbody tr .name-inner')) {
+  for (const el of filesTableBody()?.querySelectorAll('tr .name-inner') ?? []) {
     const name = el.textContent ?? '';
     if (!name.startsWith('copy_') || !name.endsWith(suffix)) continue;
     const index = name.slice('copy_'.length, name.length - suffix.length);
@@ -862,6 +862,7 @@ function releaseContainerFrames(container) {
  *  e.g. a copy inserted right after its source row. */
 function selectRow(row) {
   if (!row) return;
+  const previous = fileBrowser.selectedRow;
   const rowIndex = Array.from(row.parentElement.children).indexOf(row);
   if (fileBrowser.selectedRow) fileBrowser.selectedRow.classList.remove("selected");
   row.classList.add("selected");
@@ -869,10 +870,22 @@ function selectRow(row) {
   row.dataset.index = String(rowIndex);
   fileBrowser.selectedRowIndex = rowIndex;
   updateStructureFromRowAndStep(rowIndex);
+  rebuildWindowsIfRowChanged(previous, row);
+}
+
+/** A selection made in code (a plot point of Lattice Analysis, EOS or the
+ *  phonon windows, the host's select_structure, Shift+↑/↓, a new copy) that
+ *  lands on another row rebuilds the windows for it, as a row click does:
+ *  the Trajectory player and the other rebuilt windows otherwise went on
+ *  showing the row selected before. A frame change within the same row
+ *  (playback, scrubbing, a plot point of the shown trajectory) rebuilds
+ *  nothing. */
+function rebuildWindowsIfRowChanged(previous, row) {
+  if (row !== previous) refreshActivePanels();
 }
 
 export function selectLastAddedRow() {
-  const tbody = document.querySelector("#objectTable tbody");
+  const tbody = filesTableBody();
   if (!tbody) return;
   const rows = tbody.querySelectorAll("tr");
   if (rows.length === 0) {
@@ -899,6 +912,10 @@ function showNoStructure() {
   fileBrowser.selectedRow = null;
   fileBrowser.selectedRowIndex = 0;
   fileBrowser.selectedStructure = null;
+  // As at start-up: no structure shown before the next one (it held on to
+  // the deleted one until another was shown).
+  lastActiveContainer = null;
+  ensureArrowRanges(null); // the force/spin colour ranges belong to no structure now
   fieldBrowser.setCatalog(null);
   deleteField();
   clearStructureView();
@@ -911,7 +928,7 @@ function showNoStructure() {
  *  when the container is not in the list. */
 export function selectContainer(container) {
   const index = structureShip.container.indexOf(container);
-  const row = document.querySelectorAll('#objectTable tbody tr')[index];
+  const row = filesTableRows()[index];
   if (index < 0 || !row) return false;
   selectRow(row);
   return true;
@@ -1075,7 +1092,7 @@ export function overlayEntryLabel(entry) {
  * @returns {Array<{row: HTMLElement, rowIndex: number, name: string, step: number, steps: number}>}
  */
 export function tickedStructureRows() {
-  const rows = /** @type {HTMLElement[]} */ ([...document.querySelectorAll('#objectTable tbody tr')]);
+  const rows = /** @type {HTMLElement[]} */ (filesTableRows());
   return rows.map((row, rowIndex) => ({ row, rowIndex }))
     .filter(({ row }) => /** @type {HTMLInputElement|null} */ (row.querySelector('input[type="checkbox"]'))?.checked)
     .map(({ row, rowIndex }) => ({
@@ -1253,7 +1270,7 @@ function reconcileOverlayEntries(checkedRows, defaultOpacity) {
  * would recurse back into rebuildPanel.
  */
 export function syncOverlayFromCheckboxes() {
-  const tbody = document.querySelector('#objectTable tbody');
+  const tbody = filesTableBody();
   const rows = tbody ? Array.from(tbody.querySelectorAll('tr')) : [];
   const checkedRows = rows.filter((r) => r.querySelector('input[type="checkbox"]')?.checked);
 
@@ -1396,7 +1413,7 @@ function applyRowStepChange(rowIndex) {
 
 // Function to update structure data from a row and its step input
 function updateStructureFromRowAndStep(rowIndex) {
-  const stepInput = document.querySelector(`#objectTable tbody tr:nth-child(${rowIndex + 1}) input[type="number"]`);
+  const stepInput = /** @type {HTMLInputElement} */ (filesTableRows()[rowIndex]?.querySelector('input[type="number"]'));
   const step = parseInt(stepInput.value, 10) - 1;
   const container = structureShip.container[rowIndex];
   fileBrowser.stepInput = step;
@@ -1538,16 +1555,17 @@ function finishFrameSwitch(container, step, structure, rowChanged) {
  * file-browser row (and setting its step). `rowIndex` is the container index
  * (see getContainers()/getStructures()); `step` is the 0-based frame within it.
  * Updates the browser highlight + 3D view and fires the active-structure
- * change. Returns false if the row/step is out of range. Intended for addons
+ * change; on another row, the windows are rebuilt for it as on a row click.
+ * Returns false if the row/step is out of range. Intended for addons
  * that map their own UI (e.g. an EOS E–V point) to a loaded structure.
  */
 export function selectStructure(rowIndex, step = 0) {
-  const tbody = document.querySelector('#objectTable tbody');
-  const rows = tbody ? tbody.querySelectorAll('tr') : [];
+  const rows = filesTableRows();
   const container = structureShip.container[rowIndex];
   if (rowIndex < 0 || rowIndex >= rows.length || !container) return false;
   const clampedStep = Math.max(0, Math.min(step, container.structures.length - 1));
   const row = rows[rowIndex];
+  const previous = fileBrowser.selectedRow;
   const stepInput = row.querySelector('input[type="number"]');
   if (stepInput) stepInput.value = String(clampedStep + 1); // step is 1-based in the UI
   if (fileBrowser.selectedRow) fileBrowser.selectedRow.classList.remove('selected');
@@ -1556,6 +1574,7 @@ export function selectStructure(rowIndex, step = 0) {
   fileBrowser.selectedRow = row;
   fileBrowser.selectedRowIndex = rowIndex;
   updateStructureFromRowAndStep(rowIndex);
+  rebuildWindowsIfRowChanged(previous, row);
   return true;
 }
 
@@ -1566,8 +1585,7 @@ export function selectStructure(rowIndex, step = 0) {
  * Shift+Arrow keyboard shortcut. No-op if fewer than two structures are loaded.
  */
 export function selectAdjacentStructure(delta) {
-  const tbody = document.querySelector('#objectTable tbody');
-  const rows = tbody ? tbody.querySelectorAll('tr') : [];
+  const rows = filesTableRows();
   if (rows.length < 2) return false;
   const current = fileBrowser.selectedRowIndex ?? 0;
   const next = ((current + delta) % rows.length + rows.length) % rows.length;

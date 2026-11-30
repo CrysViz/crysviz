@@ -19,7 +19,7 @@ import { addTrajectoryPlayer, removeTrajectoryPlayer, isLivePlotActive } from '.
 import { addComparisonOverlayPanel, removeComparisonOverlayPanel } from '../ComparisonOverlayPanel.js';
 import { addForcePanel, removeForcePanel } from '../ForcePanel.js';
 import { addSpinPanel, removeSpinPanel } from '../SpinPanel.js';
-import { addFieldPanel, fieldBrowser } from '../FieldPanel.js';
+import { addFieldPanel, removeFieldPanel, fieldBrowser } from '../FieldPanel.js';
 import { addPlanesPanel, removePlanesPanel, setPlanesVisible, planesData } from '../PlanesPanel.js';
 import { addBondPanel, removeBondPanel } from '../BondPanel.js';
 import { createToggleRow } from '../ToggleSwitch.js';
@@ -598,6 +598,10 @@ export function registerDefaultPanels() {
     // Field meshes are managed by the Features "Show Volumetric Field" toggle
     // and the row/step switch logic (FileBrowswerPanel), not by panel teardown.
     buildContent(body) { addFieldPanel(body.id); },
+    // The field list subscribes to its catalog: torn down with the window
+    // (a structure without fields selected, its row deleted), or it kept the
+    // last catalog — and its fields' grids — alive.
+    onDestroyContent() { removeFieldPanel(); },
     defaults: { dock: 'left', order: 50, collapsed: true },
   });
 

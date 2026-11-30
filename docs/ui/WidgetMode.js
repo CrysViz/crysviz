@@ -9,6 +9,7 @@
 // See docs/styles/widgetMode.css for the chrome rules.
 
 import { fileBrowser, general, structureShip } from '../state/store.js';
+import { filesTableBody } from './filesTable.js';
 import { updateVisualization } from '../core/crystal-viewer.js';
 import { setActivePipelineFromController } from './ColorPanel.js';
 import { updateSpins, updatePolyhedra, autoSpinScale, latticeDirs, restyleArrowMaterials } from '../render/index.js';
@@ -817,7 +818,7 @@ function buildVariants() {
 function registerVariantRow(container) {
   structureShip.container.push(container);
   const row = createRow({ name: container.fileName, traj: 1, step: 1 });
-  document.querySelector('#objectTable tbody')?.appendChild(row);
+  filesTableBody()?.appendChild(row);
   return structureShip.container.length - 1;
 }
 

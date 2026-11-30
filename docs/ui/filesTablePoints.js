@@ -9,6 +9,7 @@
 // themselves stay in their containers (structureShip).
 
 import { fileBrowser, structureShip } from '../state/store.js';
+import { filesTableRows } from './filesTable.js';
 
 /** @typedef {{container: object, step: number, rowIndex: number, name: string}} TablePoint */
 
@@ -29,7 +30,7 @@ export function rowName(row) {
  *  @param {{frame?: 'shown' | 'last'}} [options]
  *  @returns {TablePoint[]} */
 export function checkedStructurePoints({ frame = 'shown' } = {}) {
-  const rows = document.querySelectorAll('#objectTable tbody tr');
+  const rows = filesTableRows();
   /** @type {TablePoint[]} */
   const points = [];
   rows.forEach((row, rowIndex) => {
@@ -51,6 +52,6 @@ export function checkedStructurePoints({ frame = 'shown' } = {}) {
  *  @returns {TablePoint[]} */
 export function trajectoryPoints(container) {
   const rowIndex = structureShip.container.indexOf(container);
-  const name = rowName(document.querySelectorAll('#objectTable tbody tr')[rowIndex]);
+  const name = rowName(filesTableRows()[rowIndex]);
   return Array.from({ length: container.structures.length }, (_, step) => ({ container, step, rowIndex, name }));
 }

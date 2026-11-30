@@ -479,6 +479,14 @@ export default stub;
   });
   const allRows = rowInfo.names.map((_, i) => i);
   const trajRow = away.trajRow;
+  // Selecting the single-frame row folded the Lattice Analysis window, as a
+  // row click does (selectStructure rebuilds the windows on another row):
+  // unfold it for its controls.
+  await page.evaluate(async () => {
+    const { getPanel } = await import('./ui/panels/PanelManager.js');
+    getPanel('latticeAnalysis').expand();
+  });
+  await page.waitForTimeout(600);
 
   // Tick every row (the trajectory row shows frame 2 after the re-select
   // above) and switch the source.

@@ -60,6 +60,9 @@ export class DepthPeelPipeline extends StagedTransparencyPipeline {
     this._pass.scene = scene;
     this._pass.camera = camera;
     this._pass.setLayerCount(this._layerCountFor(camera, interactive));
+    // The full count's targets stay allocated while the camera moves (fewer
+    // layers peeled): no reallocation per move, and no leaked listeners.
+    this._pass.keepLayers = general.depthPeelLayers ?? 15;
     this._syncOverlayVisibility();
     prepareCelOutlinePass(renderer, scene, camera);
     this._pass.render(renderer);

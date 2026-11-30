@@ -1,5 +1,6 @@
 import {structureShip,fileBrowser,general} from '../../state/store.js'
 import { createRow,selectLastAddedRow } from '../FileBrowswerPanel.js';
+import { filesTableBody } from '../filesTable.js';
 import init, { analyze_cell } from '../../external/moyo-test/moyo_wasm.js';
 import { Structure } from "../../model/index.js";
 import { Atom } from "../../model/index.js";
@@ -756,7 +757,7 @@ export function newContainerFromSymmetrisation(primConv,positions,lattice,elemen
   const container = buildSymmetrisedContainer(fileName, positions, lattice, elements);
   structureShip.container.push(container)
   const row = createRow({ name: fileName, traj: container.structures.length, step: container.structures.length });
-  document.querySelector("#objectTable tbody").appendChild(row);
+  filesTableBody()?.appendChild(row);
   fileBrowser.fileData.push({ name: fileName, traj: container.structures.length, step: container.structures.length });
   selectLastAddedRow();
   return container;

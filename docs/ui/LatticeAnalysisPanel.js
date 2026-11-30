@@ -24,6 +24,7 @@ import {
   latticeCsv, latticeTableRows, latticeTableText,
 } from '../lattice/latticeSeries.js';
 import { downloadBlob } from './SavePanel.js';
+import { filesTableRows } from './filesTable.js';
 import { plotLatticeSeries, onLatticePointClick } from '../lattice/latticePlots.js';
 import { setRedrawHandler, LATTICE_PLOT_CARDS, LATTICE_PLOT_IDS } from './LatticePlotsPanel.js';
 import { openPanel, refreshPanelAvailability } from './panels/PanelManager.js';
@@ -80,7 +81,7 @@ let eosSource = null;
 /** The EOS points whose rows are still loaded, as points of this window. */
 function eosPointsNow() {
   if (!eosSource) return [];
-  const rows = document.querySelectorAll('#objectTable tbody tr');
+  const rows = filesTableRows();
   const out = [];
   eosSource.points.forEach((p, i) => {
     const rowIndex = structureShip.container.indexOf(p.container);

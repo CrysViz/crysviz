@@ -26,6 +26,7 @@
  */
 
 import { fileBrowser, structureShip, general, groups } from '../../state/store.js';
+import { filesTableBody } from '../filesTable.js';
 import { Structure } from '../../model/index.js';
 import { StructureContainer } from '../../model/index.js';
 import { Atom } from '../../model/index.js';
@@ -266,7 +267,7 @@ function fullRebuild(nAtoms, lattice, cartPositions, elements, forces) {
     liveContainer.structures = [liveStructure];
     structureShip.container.push(liveContainer);
     const row = createRow({ name: 'live_md', traj: 1, step: 1 });
-    document.querySelector('#objectTable tbody').appendChild(row);
+    filesTableBody()?.appendChild(row);
     fileBrowser.fileData.push({ name: 'live_md', traj: 1, step: 1 });
     selectLastAddedRow();
   } else {

@@ -179,15 +179,18 @@ export function mountPotentialNotice(host, { pressures = () => [], showPotential
   if (before) host.insertBefore(el, before);
   else host.appendChild(el);
 
-  // Stop listening once the notice has been in the page and left it (its
-  // window was rebuilt); one built in a detached container waits.
+  // Dropped once the notice has been in the page and left it (its window was
+  // rebuilt); one built in a detached container waits.
   let wasConnected = false;
+  const gone = () => {
+    if (el.isConnected) wasConnected = true;
+    return !el.isConnected && wasConnected;
+  };
   /** @type {HTMLButtonElement|null} */
   let expand = null;
   const render = () => {
-    if (el.isConnected) wasConnected = true;
-    else if (wasConnected) {
-      window.removeEventListener(CHANGE_EVENT, render);
+    if (gone()) {
+      notices.delete(notice);
       return;
     }
     const potential = activePotential();
@@ -249,7 +252,33 @@ export function mountPotentialNotice(host, { pressures = () => [], showPotential
       el.appendChild(alert);
     }
   };
-  window.addEventListener(CHANGE_EVENT, render);
+  const notice = { render, gone };
+  sweepNotices();
+  notices.add(notice);
+  if (!listening && typeof window !== 'undefined') {
+    window.addEventListener(CHANGE_EVENT, renderNotices);
+    listening = true;
+  }
   render();
   return { element: el, update: render };
+}
+
+/**
+ * The mounted notices: one listener re-renders them all. A notice whose
+ * window was rebuilt is dropped at the next change or the next notice
+ * mounted. Each used to listen on its own and stop only at the next change
+ * of potential, so until then every rebuilt window stayed alive through its
+ * listener: one more EOS window for every row switch or load.
+ * @type {Set<{render: () => void, gone: () => boolean}>}
+ */
+const notices = new Set();
+let listening = false;
+
+function sweepNotices() {
+  for (const notice of notices) if (notice.gone()) notices.delete(notice);
+}
+
+function renderNotices() {
+  sweepNotices();
+  for (const notice of notices) notice.render();
 }

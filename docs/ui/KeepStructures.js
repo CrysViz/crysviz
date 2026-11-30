@@ -65,6 +65,7 @@
 //     the old one removed once the list names the new one.
 
 import { structureShip, fileBrowser } from '../state/store.js';
+import { filesTableRows } from './filesTable.js';
 import { getPanelPref, setPanelPref, syncPanelPref } from './panels/PanelManager.js';
 import { captureStateAsync, captureViewState, applyViewState } from './ShareModule.js';
 import { selectStructure } from './FileBrowswerPanel.js';
@@ -484,7 +485,7 @@ function entryFor(container) {
 /** The step a row shows (its step field, 1-based in the table). */
 function rowStep(rowIndex) {
   const input = /** @type {HTMLInputElement | null} */ (
-    document.querySelectorAll('#objectTable tbody tr')[rowIndex]?.querySelector('input[type="number"]'));
+    filesTableRows()[rowIndex]?.querySelector('input[type="number"]'));
   const step = parseInt(input?.value ?? '1', 10) - 1;
   return Number.isFinite(step) && step >= 0 ? step : 0;
 }
