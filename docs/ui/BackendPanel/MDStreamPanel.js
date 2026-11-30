@@ -32,7 +32,7 @@ import { StructureContainer } from '../../model/index.js';
 import { Atom } from '../../model/index.js';
 import { Force } from '../../model/index.js';
 import { updateForces, removeForces } from '../../render/index.js';
-import { updateLattice, updateAsymmetricUnit, updateAsuAtomHighlight } from '../../render/index.js';
+import { updateLattice, updateAsymmetricUnit, updateAsuAtomHighlight, updateSymmetryElements } from '../../render/index.js';
 import { rebuildAtoms } from '../../render/index.js';
 import { refreshAtomColors } from '../../render/index.js';
 import { reapplyAtomForceColors } from '../ColorPanel.js';
@@ -274,6 +274,7 @@ function fullRebuild(nAtoms, lattice, cartPositions, elements, forces) {
     liveContainer.structures[0] = liveStructure;
     fileBrowser.selectedStructure = liveStructure;
     updateAsymmetricUnit();
+    updateSymmetryElements();
   }
 
   // Temporarily disable periodic images and bonds so the mesh has exactly N instances

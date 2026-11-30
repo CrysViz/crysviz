@@ -34,7 +34,7 @@ import {loadFromFilePath} from '../io/index.js';
 import {updateBonds,rebuildBonds,disposeBondsMesh} from '../render/index.js'
 import {updateOverlayBonds,rebuildOverlayBonds} from '../render/index.js'
 import { updateLattice,recomputeLatticeDirs} from '../render/index.js'
-import { updateAsymmetricUnit, updateAsuAtomHighlight } from '../render/index.js'
+import { updateAsymmetricUnit, updateAsuAtomHighlight, updateSymmetryElements } from '../render/index.js'
 import { updatePolyhedra, notifyColorsChanged } from '../render/index.js'
 import {rebuildAtoms,updateAtoms,deriveVisibleWrapped} from '../render/index.js';
 import {rebuildOverlayAtoms,updateOverlayAtoms} from '../render/index.js';
@@ -336,6 +336,8 @@ export function updateVisualization(options = {}) {
     // Unconditional: this is also what drops a wedge whose structure is no
     // longer selected.
     updateAsymmetricUnit();
+    // Same for the symmetry elements (render/SymmetryElementsModule.js).
+    updateSymmetryElements();
   }
   // Atoms can move without the cell changing (Wyckoff editor), so the
   // in-wedge highlight refreshes every pass; it is a no-op while off.

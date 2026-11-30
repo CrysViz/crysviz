@@ -20,7 +20,14 @@ import {
   asymmetricUnitNeedsCellBox, latticesMatch, requestRender,
   refreshAsuAppearance, setAsuAtomHighlight, isAsuAtomHighlightOn,
   asuAtomsInside, asymmetricUnitShift, ASU_DROPPED_EVENT,
+  showSymmetryElements, setSymmetryElementFamily, symmetryElementFamilies,
+  symmetryElementsModel, highlightSymmetryElements, refreshSymmetryElementsAppearance,
+  setSymmetrySymbolVisible, hiddenSymmetrySymbols,
+  SYMMETRY_ELEMENTS_EVENT, SYMMETRY_ELEMENT_FAMILIES,
 } from '../../render/index.js';
+import {
+  symmetryElementsInCell, rowMajorOperations, groupByLatticeTranslation, formatFraction,
+} from './symmetryElements.js';
 import { openSwatchColorPicker } from '../SwatchColorPicker.js';
 
 
@@ -77,6 +84,7 @@ export const PT_INVERTED = {
 
 
 let asuDroppedListener = null;
+let symElChangedListener = null;
 
 async function initMoyo() {
   const _wasmReady = await init(); // no-arg: moyo_wasm.js resolves the .wasm via import.meta.url
@@ -182,6 +190,34 @@ export async function addMoyoPanel(target = "cvPanelBody-symmetry") {
           </label>
         </div>
         <div class="sym-result" id="asuResult" hidden></div>
+      </div>
+
+      <div class="sym-card" id="symElCard">
+        <div class="sym-card-title">Symmetry elements</div>
+        <div class="sym-row sym-el-toggles">
+          <label class="sym-asu-check" for="symElPlanesChk">
+            <input type="checkbox" id="symElPlanesChk" data-family="planes">
+            <span class="sym-el-swatch sym-el-mirror" aria-hidden="true"></span>
+            Mirror &amp; glide planes
+          </label>
+          <label class="sym-asu-check" for="symElAxesChk">
+            <input type="checkbox" id="symElAxesChk" data-family="axes">
+            <span class="sym-el-swatch sym-el-axis" aria-hidden="true"></span>
+            Rotation &amp; screw axes
+          </label>
+          <label class="sym-asu-check" for="symElInversionChk">
+            <input type="checkbox" id="symElInversionChk" data-family="inversion">
+            <span class="sym-el-swatch sym-el-inversion" aria-hidden="true"></span>
+            Inversion centres &amp; rotoinversions
+          </label>
+        </div>
+        <div class="sym-row sym-asu-controls">
+          <label class="sym-asu-control" for="symElOpacityInput">
+            <span class="sym-asu-control-label">Plane opacity</span>
+            <input type="range" id="symElOpacityInput" min="0" max="1" step="0.01">
+          </label>
+        </div>
+        <div class="sym-result sym-el-result" id="symElResult" hidden></div>
       </div>
 
       <div class="sym-card">
@@ -446,6 +482,280 @@ export async function addMoyoPanel(target = "cvPanelBody-symmetry") {
     document.addEventListener(ASU_DROPPED_EVENT, asuDroppedListener);
 
     syncAsuButton();
+
+    wireSymmetryElementsCard({ getTol, setStatus });
+}
+
+// --- symmetry elements -------------------------------------------------------
+
+const SYM_EL_CHECKS = { planes: 'symElPlanesChk', axes: 'symElAxesChk', inversion: 'symElInversionChk' };
+const SYM_EL_FAMILY_TITLES = {
+  planes: 'Mirror & glide planes',
+  axes: 'Rotation & screw axes',
+  inversion: 'Inversion centres & rotoinversions',
+};
+
+// A family with more elements in the cell than this is unreadable drawn all
+// at once: a cubic cell has over a hundred axes, most of them the screw axes
+// the lattice translations add between the rotation axes. Those start hidden
+// there - the card says so, and one click on their chip brings them back. A
+// group with fewer shows everything, screws included (Pnma has nothing else).
+const BUSY_FAMILY = 60;
+
+/** The symbols to start hidden for these elements (see BUSY_FAMILY). */
+function defaultHiddenSymbols(elements) {
+  const hidden = new Set();
+  const busy = (family, extra, keep) => {
+    const members = elements.filter((e) => e.family === family);
+    if (members.length <= BUSY_FAMILY || !members.some(keep)) return;
+    for (const e of members) if (extra(e)) hidden.add(e.symbol);
+  };
+  busy('axes', (e) => e.screw > 0, (e) => e.screw === 0);
+  busy('planes', (e) => e.symbol === 'g', (e) => e.symbol !== 'g');
+  busy('inversion', (e) => e.symbol === '-4', (e) => e.symbol !== '-4');
+  return [...hidden];
+}
+
+// The list entry a click pinned: its highlight outlives the pointer leaving.
+/** @type {string[] | null} */
+let pinnedSymElIds = null;
+
+/**
+ * Run moyo and hand the selected structure's symmetry elements to the
+ * renderer.
+ *
+ * Same frame rule as the asymmetric unit: the elements are drawn in the
+ * conventional cell, so a structure that is not already in it is symmetrised
+ * first (a new sym_conv_ structure, visible in the Files list) and the
+ * elements go onto that. In any other cell the glide letters and axis
+ * directions would be named against the wrong axes, and a primitive cell of a
+ * centred lattice would hold only part of the picture.
+ *
+ * @param {number} tolerance
+ * @param {(text?: string) => void} setStatus
+ * @returns {boolean} whether elements are now held for the selected structure
+ */
+function computeSymmetryElements(tolerance, setStatus) {
+  let result;
+  try {
+    result = callMoyo('getConvUnit', tolerance);
+  } catch (error) {
+    setStatus(describeMoyoFailure(error, tolerance));
+    return false;
+  }
+  let structure = fileBrowser.selectedStructure;
+  let operations = result.operations;
+  let symmetrised = false;
+  if (!isConventionalCellDisplayed(result, structure, tolerance)) {
+    newContainerFromSymmetrisation('conv', result.positions, result.lattice, result.elements);
+    // Row selection sets this synchronously (see the asymmetric unit above).
+    structure = fileBrowser.selectedStructure;
+    symmetrised = true;
+    try {
+      // The operations of the structure now on screen, in its own basis.
+      operations = moyoDataset(structure, tolerance).dataset.operations;
+    } catch (error) {
+      setStatus(describeMoyoFailure(error, tolerance));
+      return false;
+    }
+  }
+  const [a, b, c] = structure.lattice;
+  const det = a[0] * (b[1] * c[2] - b[2] * c[1]) - a[1] * (b[0] * c[2] - b[2] * c[0])
+    + a[2] * (b[0] * c[1] - b[1] * c[0]);
+  const elements = symmetryElementsInCell(rowMajorOperations(operations), { handedness: Math.sign(det) || 1 });
+  showSymmetryElements({
+    elements,
+    lattice: structure.lattice,
+    structure,
+    info: {
+      hm: String(result.spg_symbol).replace(/\s+/g, ''),
+      number: result.spg_number,
+      tolerance,
+    },
+    hidden: defaultHiddenSymbols(elements),
+  });
+  renderSymmetryResult(result);
+  setStatus(symmetrised
+    ? 'Symmetrised to the conventional cell — the symmetry elements are drawn in it'
+    : '');
+  return true;
+}
+
+/**
+ * The Symmetry elements card: three family toggles, the plane opacity and the
+ * list. State lives in the renderer (render/SymmetryElementsModule.js); the
+ * card only ever reads it back, so a panel rebuild or a drop from outside
+ * cannot leave the two disagreeing.
+ */
+function wireSymmetryElementsCard({ getTol, setStatus }) {
+  const card = document.getElementById('symElCard');
+  if (!card) return;
+
+  for (const family of SYMMETRY_ELEMENT_FAMILIES) {
+    const check = /** @type {HTMLInputElement} */ (document.getElementById(SYM_EL_CHECKS[family]));
+    check.addEventListener('change', () => {
+      // Like Show Asymmetric Unit, the first family switched on runs moyo.
+      if (check.checked && !symmetryElementsModel() && !computeSymmetryElements(getTol(), setStatus)) {
+        syncSymmetryElementsCard();
+        return;
+      }
+      setSymmetryElementFamily(family, check.checked);
+      pinnedSymElIds = null;
+      highlightSymmetryElements(null);
+      requestRender();
+      syncSymmetryElementsCard();
+    });
+  }
+
+  const opacityInput = /** @type {HTMLInputElement} */ (document.getElementById('symElOpacityInput'));
+  opacityInput.value = String(general.symmetryPlaneOpacity);
+  opacityInput.addEventListener('input', () => {
+    general.symmetryPlaneOpacity = parseFloat(opacityInput.value);
+    refreshSymmetryElementsAppearance();
+    requestRender();
+  });
+
+  // Elements belong to the tolerance they were found at: a new tolerance can
+  // mean a new group, so they are recomputed with the same families on.
+  document.getElementById('symTolInput')?.addEventListener('change', () => {
+    if (!symmetryElementsModel()) return;
+    const on = symmetryElementFamilies();
+    if (computeSymmetryElements(getTol(), setStatus)) {
+      for (const family of SYMMETRY_ELEMENT_FAMILIES) setSymmetryElementFamily(family, on[family]);
+    }
+    pinnedSymElIds = null;
+    requestRender();
+    syncSymmetryElementsCard();
+  });
+
+  // Hover or focus an entry to pick its element out; click to keep it picked.
+  const box = document.getElementById('symElResult');
+  const rowOf = (event) => /** @type {HTMLElement | null} */ (
+    event.target instanceof Element ? event.target.closest('.sym-el-row') : null);
+  const idsOf = (row) => (row?.dataset.ids ? row.dataset.ids.split(' ') : null);
+  const show = (ids) => {
+    highlightSymmetryElements(ids);
+    requestRender();
+  };
+  box.addEventListener('mouseover', (event) => {
+    const row = rowOf(event);
+    if (row) show(idsOf(row));
+  });
+  box.addEventListener('mouseout', (event) => {
+    const row = rowOf(event);
+    const into = event.relatedTarget instanceof Node ? event.relatedTarget : null;
+    if (row && !row.contains(into)) show(pinnedSymElIds);
+  });
+  box.addEventListener('focusin', (event) => {
+    const row = rowOf(event);
+    if (row) show(idsOf(row));
+  });
+  box.addEventListener('focusout', () => show(pinnedSymElIds));
+  box.addEventListener('click', (event) => {
+    const chip = event.target instanceof Element ? event.target.closest('.sym-el-chip') : null;
+    if (chip instanceof HTMLElement) {
+      setSymmetrySymbolVisible(chip.dataset.symbol, chip.getAttribute('aria-pressed') !== 'true');
+      pinnedSymElIds = null;
+      requestRender();
+      syncSymmetryElementsCard();
+      return;
+    }
+    const row = rowOf(event);
+    if (!row) return;
+    const ids = idsOf(row);
+    const same = !!pinnedSymElIds && !!ids && pinnedSymElIds.join(' ') === ids.join(' ');
+    pinnedSymElIds = same ? null : ids;
+    for (const other of box.querySelectorAll('.sym-el-row.is-pinned')) other.classList.remove('is-pinned');
+    if (!same) row.classList.add('is-pinned');
+    show(pinnedSymElIds ?? ids);
+  });
+
+  // A structure switch or a changed cell drops the elements from outside the
+  // panel; the boxes must not go on claiming they are drawn.
+  if (symElChangedListener) document.removeEventListener(SYMMETRY_ELEMENTS_EVENT, symElChangedListener);
+  symElChangedListener = () => { if (card.isConnected) syncSymmetryElementsCard(); };
+  document.addEventListener(SYMMETRY_ELEMENTS_EVENT, symElChangedListener);
+
+  syncSymmetryElementsCard();
+}
+
+/** The colour class of an element's list swatch (styles/symmetryPanel.css). */
+function symElTint(element) {
+  if (element.family === 'planes') return element.kind === 'mirror' ? 'sym-el-mirror' : 'sym-el-glide';
+  return element.family === 'axes' ? 'sym-el-axis' : 'sym-el-inversion';
+}
+
+/** Checkboxes and list, read back from what the renderer holds. */
+function syncSymmetryElementsCard() {
+  const model = symmetryElementsModel();
+  const on = symmetryElementFamilies();
+  for (const family of SYMMETRY_ELEMENT_FAMILIES) {
+    const check = /** @type {HTMLInputElement | null} */ (document.getElementById(SYM_EL_CHECKS[family]));
+    if (check) check.checked = !!model && on[family];
+  }
+  const box = document.getElementById('symElResult');
+  if (!box) return;
+  const shown = SYMMETRY_ELEMENT_FAMILIES.filter((family) => on[family]);
+  if (!model || !shown.length) {
+    box.hidden = true;
+    box.innerHTML = '';
+    return;
+  }
+
+  const { elements, info } = model;
+  const where = `${escapeHtml(info.hm)} (${info.number}), conventional cell, tolerance ${info.tolerance} Å`;
+  if (!elements.length) {
+    box.innerHTML = `<p class="sym-asu-note sym-el-none">${where}: nothing to draw — no symmetry
+      element besides the identity and the lattice translations.</p>`;
+    box.hidden = false;
+    return;
+  }
+
+  // One entry per element of the group, with how many copies the cell holds
+  // (an axis on a cell edge is drawn on all four parallel edges), under a row
+  // of chips that show or hide one kind of element at a time.
+  const hidden = new Set(hiddenSymmetrySymbols());
+  const sections = shown.map((family) => {
+    const members = elements.filter((e) => e.family === family);
+    const classes = groupByLatticeTranslation(members);
+    const drawn = members.filter((e) => !hidden.has(e.symbol)).length;
+    const symbols = [...new Map(members.map((e) => [e.symbol, e])).values()];
+    const chips = symbols.map((e) => `<button type="button" class="sym-el-chip" data-symbol="${escapeHtml(e.symbol)}"
+        aria-pressed="${hidden.has(e.symbol) ? 'false' : 'true'}"
+        title="${hidden.has(e.symbol) ? 'Show' : 'Hide'} the ${escapeHtml(e.label)} elements">${escapeHtml(e.label)}</button>`).join('');
+    const rows = classes.map(({ representative: e, ids }) => {
+      const rest = e.text.slice(e.label.length).trim();
+      const glide = e.kind === 'glide'
+        ? `glide (${e.glide.map((v) => formatFraction(v, { unicode: false })).join(', ')})\n` : '';
+      const title = `${glide}${e.operations.join('\n')}`;
+      const copies = ids.length > 1
+        ? `<span class="sym-el-mult" title="copies in the cell">×${ids.length}</span>` : '';
+      const off = hidden.has(e.symbol) ? ' is-hidden' : '';
+      return `<li><button type="button" class="sym-el-row${off}" data-ids="${escapeHtml(ids.join(' '))}"
+          title="${escapeHtml(title)}"><span class="sym-el-swatch ${symElTint(e)}" aria-hidden="true"></span><span
+          class="sym-el-symbol">${escapeHtml(e.label)}</span><span
+          class="sym-el-locus">${escapeHtml(rest)}</span>${copies}</button></li>`;
+    }).join('');
+    const body = rows || '<li class="sym-el-empty">none in this group</li>';
+    return `<div class="sym-el-group" data-family="${family}">
+        <div class="sym-el-group-title"><span>${escapeHtml(SYM_EL_FAMILY_TITLES[family])}</span>
+          <span class="sym-el-count">${classes.length} · ${drawn} drawn</span></div>
+        ${chips ? `<div class="sym-el-chips">${chips}</div>` : ''}
+        <ul class="sym-el-list">${body}</ul>
+      </div>`;
+  }).join('');
+
+  const hiddenHere = [...hidden].map((sym) => elements.find((e) => e.symbol === sym))
+    .filter((e) => e && on[e.family]);
+  const hiddenNote = hiddenHere.length
+    ? `<p class="sym-asu-note sym-el-hidden-note">Hidden: ${hiddenHere.map((e) => escapeHtml(e.label))
+      .join(', ')} — a busy cell starts without them; click a symbol to show it.</p>`
+    : '';
+  box.innerHTML = `
+    <p class="sym-asu-note sym-el-where">${where}. Hover an entry to pick it out, click to keep it.</p>
+    ${hiddenNote}
+    <div class="sym-el-scroll">${sections}</div>`;
+  box.hidden = false;
 }
 
 function gcd(a, b) { return b ? gcd(b, a % b) : a; }

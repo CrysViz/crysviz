@@ -1,0 +1,1091 @@
+// symmetryElements.js
+//
+// The symmetry ELEMENTS of a space group - the mirror and glide planes,
+// rotation and screw axes, inversion centres and rotoinversion points that a
+// space-group diagram draws - worked out from its symmetry OPERATIONS.
+//
+// Every operation (W, w) has a geometric element: the set of points it leaves
+// fixed once its intrinsic (screw or glide) translation is taken off.
+//
+//   type      from det(W) and trace(W): 1, 2, 3, 4, 6 (proper) and
+//             -1, m (= -2), -3, -4, -6 (improper)
+//   intrinsic w_intr = (1/k) sum_{j<k} W^j w, k the order of W. Along the
+//             axis for a rotation (the screw part), in the plane for a
+//             reflection (the glide part), zero for the rest.
+//   location  the solutions of (I - W) x = w - w_intr: a line, a plane or a
+//             point.
+//
+// One coset representative per operation is not enough to draw a cell's worth
+// of elements: a 2-fold axis at x = 0 and another at x = 1/2 are the same
+// operation combined with different lattice translations. So every operation
+// is combined with a box of lattice translations t, every result that meets
+// the unit cell is clipped to it, and the duplicates - the same element type on
+// the same geometric locus - are merged. A line carrying a 2 and a parallel
+// line carrying a 2_1 are different loci, so they stay apart.
+//
+// Pure arithmetic: no DOM and no three.js, so node can import it
+// (tools/unittest/symmetryelements.test.mjs). Everything is in FRACTIONAL
+// coordinates of the cell the operations are expressed in; the render module
+// pushes the finished geometry through the lattice. The Symmetry panel only
+// ever hands this the conventional cell's operations (see MoyoWASM.js), which
+// is also what the glide letters and axis directions are named against.
+
+/**
+ * A Seitz operation in the cell's fractional coordinates.
+ * `rotation` is a flat ROW-major 3x3 integer matrix: x' = W x + w.
+ * moyo serialises column-major; rowMajorOperations() converts.
+ * @typedef {{rotation: number[], translation: number[]}} SeitzOperation
+ */
+
+/**
+ * @typedef {object} SymmetryElement
+ * @property {string} id           unique key of this element in this cell
+ * @property {string} classKey     shared by the lattice translates of one element
+ * @property {'planes'|'axes'|'inversion'} family
+ * @property {'mirror'|'glide'|'rotation'|'screw'|'inversion'|'rotoinversion'} kind
+ * @property {string} symbol       ASCII: m a b c n d e g, 2 2_1 3 3_1 ... 6_5, -1 -3 -4 -6
+ * @property {string} label        display form: subscripted screws (2₁)
+ * @property {number} order        n of the n-fold axis (2 for planes and -1)
+ * @property {number} screw        screw index (0 for a pure rotation)
+ * @property {number[]|null} glide canonical glide vector (planes; zero for m)
+ * @property {number[]|null} direction integer axis direction, or the plane
+ *   normal as a lattice direction; null for -1
+ * @property {{h: number[], d: number}|null} plane  h . x = d (planes)
+ * @property {number[]} point      the inversion point (points); a point on the
+ *   locus otherwise
+ * @property {number[][]|null} segment  the axis clipped to the cell (axes and
+ *   rotoinversions), fractional end points
+ * @property {number[][]|null} polygon  the plane clipped to the cell (planes),
+ *   fractional vertices in order around the polygon
+ * @property {string} locus        where, e.g. "x=¼, y=0", "y=¼", "(0, 0, 0)"
+ * @property {string} text         symbol + direction + locus, e.g.
+ *   "2₁ ∥ [001] at x=¼, y=0"
+ * @property {boolean} centre     a -3 whose point is also the inversion centre
+ *   there (always, for -3): the -1 is folded into it rather than listed apart
+ * @property {string[]} operations the operations the element carries, in xyz
+ *   form with their translation reduced along the element
+ */
+
+/** Fractional tolerance for "on the boundary" and for merging duplicates. */
+const EPS = 1e-6;
+
+/** A clipped axis shorter than this (fractional, per unit of its direction) only touches the cell. */
+const MIN_SEGMENT = 1e-4;
+
+/** A clipped plane of smaller area (fractional) only touches the cell. */
+const MIN_AREA = 1e-6;
+
+/** Element order by rotation type. Rotoinversions: -3 and -6 are order 6. */
+const ORDER = { 1: 1, 2: 2, 3: 3, 4: 4, 6: 6, '-1': 2, '-2': 2, '-3': 6, '-4': 4, '-6': 6 };
+
+const SUBSCRIPT = ['₀', '₁', '₂', '₃', '₄', '₅', '₆'];
+const AXIS_NAMES = ['x', 'y', 'z'];
+const GLIDE_AXIAL = ['a', 'b', 'c'];
+const FAMILY_ORDER = { planes: 0, axes: 1, inversion: 2 };
+
+// ---------------------------------------------------------------------------
+// Small linear algebra on flat row-major 3x3 matrices
+// ---------------------------------------------------------------------------
+
+const IDENTITY = [1, 0, 0, 0, 1, 0, 0, 0, 1];
+
+function mul3(a, b) {
+  const out = new Array(9);
+  for (let i = 0; i < 3; i += 1) {
+    for (let j = 0; j < 3; j += 1) {
+      out[3 * i + j] = a[3 * i] * b[j] + a[3 * i + 1] * b[3 + j] + a[3 * i + 2] * b[6 + j];
+    }
+  }
+  return out;
+}
+
+function apply3(m, v) {
+  return [
+    m[0] * v[0] + m[1] * v[1] + m[2] * v[2],
+    m[3] * v[0] + m[4] * v[1] + m[5] * v[2],
+    m[6] * v[0] + m[7] * v[1] + m[8] * v[2],
+  ];
+}
+
+function det3(m) {
+  return m[0] * (m[4] * m[8] - m[5] * m[7])
+    - m[1] * (m[3] * m[8] - m[5] * m[6])
+    + m[2] * (m[3] * m[7] - m[4] * m[6]);
+}
+
+function row(m, i) { return [m[3 * i], m[3 * i + 1], m[3 * i + 2]]; }
+function add3(a, b) { return [a[0] + b[0], a[1] + b[1], a[2] + b[2]]; }
+function sub3(a, b) { return [a[0] - b[0], a[1] - b[1], a[2] - b[2]]; }
+function scale3(a, s) { return [a[0] * s, a[1] * s, a[2] * s]; }
+function dot3(a, b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
+function norm3(a) { return Math.hypot(a[0], a[1], a[2]); }
+
+function cross3(a, b) {
+  return [
+    a[1] * b[2] - a[2] * b[1],
+    a[2] * b[0] - a[0] * b[2],
+    a[0] * b[1] - a[1] * b[0],
+  ];
+}
+
+/** Inverse of an invertible 3x3 (adjugate over determinant). */
+function inverse3(m) {
+  const d = det3(m);
+  return [
+    (m[4] * m[8] - m[5] * m[7]) / d, (m[2] * m[7] - m[1] * m[8]) / d, (m[1] * m[5] - m[2] * m[4]) / d,
+    (m[5] * m[6] - m[3] * m[8]) / d, (m[0] * m[8] - m[2] * m[6]) / d, (m[2] * m[3] - m[0] * m[5]) / d,
+    (m[3] * m[7] - m[4] * m[6]) / d, (m[1] * m[6] - m[0] * m[7]) / d, (m[0] * m[4] - m[1] * m[3]) / d,
+  ];
+}
+
+/** [min, max] of c . x over the unit cube. */
+function cubeRange(c) {
+  let lo = 0;
+  let hi = 0;
+  for (const v of c) {
+    if (v < 0) lo += v;
+    else hi += v;
+  }
+  return [lo, hi];
+}
+
+/** The integers in [lo, hi], widened by the boundary tolerance. */
+function integersIn(lo, hi) {
+  const out = [];
+  for (let n = Math.ceil(lo - 1e-4); n <= Math.floor(hi + 1e-4); n += 1) out.push(n);
+  return out;
+}
+
+function gcd(a, b) {
+  let x = Math.abs(a);
+  let y = Math.abs(b);
+  while (y) [x, y] = [y, x % y];
+  return x;
+}
+
+/** An integer vector divided by its gcd, first non-zero component positive. */
+function primitiveDirection(v) {
+  const ints = v.map((c) => Math.round(c));
+  const g = ints.reduce((acc, c) => gcd(acc, c), 0) || 1;
+  const first = ints.find((c) => c !== 0) ?? 1;
+  const sign = first < 0 ? -1 : 1;
+  return ints.map((c) => (c / g) * sign + 0);
+}
+
+/** Two rows of an integer rank-2 matrix that are independent, and their cross product. */
+function independentRows(m) {
+  for (const [i, j] of [[0, 1], [0, 2], [1, 2]]) {
+    const c = cross3(row(m, i), row(m, j));
+    if (Math.abs(c[0]) + Math.abs(c[1]) + Math.abs(c[2]) > 0.5) return { i, j, cross: c };
+  }
+  return null;
+}
+
+/** Positive remainder in [0, 1), with values a hair below an integer folded to 0. */
+function mod1(x) {
+  const r = x - Math.floor(x);
+  return r > 1 - EPS ? 0 : r + 0;
+}
+
+function nearlyInteger(x, tol = 1e-4) {
+  return Math.abs(x - Math.round(x)) < tol;
+}
+
+/** Round for a dedup key: well inside EPS, well outside float noise. */
+function keyNum(x) {
+  return String(Math.round(x * 1e5) + 0);
+}
+
+// ---------------------------------------------------------------------------
+// Formatting
+// ---------------------------------------------------------------------------
+
+const VULGAR = {
+  '1/2': '½', '1/3': '⅓', '2/3': '⅔', '1/4': '¼', '3/4': '¾', '1/6': '⅙', '5/6': '⅚',
+  '1/8': '⅛', '3/8': '⅜', '5/8': '⅝', '7/8': '⅞',
+};
+
+/**
+ * A coordinate as a fraction - ½, ¼, 1/12 - when it is one with a
+ * crystallographic denominator, else a short decimal.
+ * @param {number} x
+ * @param {{unicode?: boolean}} [options] unicode: vulgar-fraction glyphs (½)
+ *   rather than "1/2"
+ * @returns {string}
+ */
+export function formatFraction(x, { unicode = true } = {}) {
+  for (const den of [1, 2, 3, 4, 6, 8, 12, 24]) {
+    const num = Math.round(x * den);
+    if (Math.abs(num / den - x) > 1e-4) continue;
+    if (num === 0) return '0';
+    const g = gcd(num, den);
+    const n = Math.abs(num) / g;
+    const dd = den / g;
+    const sign = num < 0 ? '-' : '';
+    if (dd === 1) return `${sign}${n}`;
+    const plain = `${n}/${dd}`;
+    return sign + (unicode ? (VULGAR[plain] ?? plain) : plain);
+  }
+  return String(Number(x.toFixed(4)));
+}
+
+/** "[1-10]" for a direction. */
+export function formatDirection(v) {
+  return `[${v.map((c) => String(c)).join('')}]`;
+}
+
+/** "-x+y+1/2" for one row of an operation in xyz notation. */
+function xyzComponent(rowValues, shift) {
+  let out = '';
+  rowValues.forEach((c, j) => {
+    if (c === 0) return;
+    const name = AXIS_NAMES[j];
+    const mag = Math.abs(c) === 1 ? name : `${Math.abs(c)}${name}`;
+    out += c < 0 ? `-${mag}` : (out ? `+${mag}` : mag);
+  });
+  if (Math.abs(shift) > EPS) {
+    const f = formatFraction(shift, { unicode: false });
+    out += shift < 0 ? f : (out ? `+${f}` : f);
+  }
+  return out || '0';
+}
+
+/**
+ * An operation in the usual xyz notation, e.g. "-y+1/2,x,z+1/4".
+ * @param {number[]} rotation row-major
+ * @param {number[]} translation
+ * @returns {string}
+ */
+export function operationToXyz(rotation, translation) {
+  return [0, 1, 2].map((i) => xyzComponent(row(rotation, i), translation[i])).join(',');
+}
+
+/** "x−y" style left-hand side of a plane equation. */
+function linearForm(h) {
+  let out = '';
+  h.forEach((c, j) => {
+    if (c === 0) return;
+    const mag = Math.abs(c) === 1 ? AXIS_NAMES[j] : `${Math.abs(c)}${AXIS_NAMES[j]}`;
+    out += c < 0 ? `-${mag}` : (out ? `+${mag}` : mag);
+  });
+  return out;
+}
+
+/** "(0, ½, 0)" */
+function formatPoint(p) {
+  return `(${p.map((c) => formatFraction(c)).join(', ')})`;
+}
+
+/**
+ * Where a line is. An axial line names its two fixed coordinates ("x=¼, y=0");
+ * any other is written as its points in terms of one free coordinate, the way
+ * the tables write it ("x, x+½, x").
+ */
+function formatLine(direction, point) {
+  const nonzero = direction.map((c, i) => (c !== 0 ? i : -1)).filter((i) => i >= 0);
+  if (nonzero.length === 1) {
+    return [0, 1, 2].filter((i) => i !== nonzero[0])
+      .map((i) => `${AXIS_NAMES[i]}=${formatFraction(point[i])}`).join(', ');
+  }
+  const free = lineParameterIndex(direction);
+  const name = AXIS_NAMES[free];
+  return [0, 1, 2].map((i) => {
+    if (direction[i] === 0) return formatFraction(point[i]);
+    const ratio = direction[i] / direction[free];
+    const offset = point[i] - ratio * point[free];
+    let coeff;
+    if (Math.abs(ratio - 1) < EPS) coeff = name;
+    else if (Math.abs(ratio + 1) < EPS) coeff = `-${name}`;
+    else coeff = `${formatFraction(ratio)}${name}`;
+    if (Math.abs(offset) < EPS) return coeff;
+    const f = formatFraction(offset);
+    return offset < 0 ? `${coeff}${f}` : `${coeff}+${f}`;
+  }).join(', ');
+}
+
+function formatPlane(h, d) {
+  const nonzero = h.filter((c) => c !== 0);
+  if (nonzero.length === 1 && Math.abs(nonzero[0]) === 1) {
+    const i = h.findIndex((c) => c !== 0);
+    return `${AXIS_NAMES[i]}=${formatFraction(d * h[i])}`;
+  }
+  return `${linearForm(h)}=${formatFraction(d)}`;
+}
+
+function screwLabel(order, screw) {
+  return screw ? `${order}${SUBSCRIPT[screw]}` : String(order);
+}
+
+// ---------------------------------------------------------------------------
+// Operations
+// ---------------------------------------------------------------------------
+
+/**
+ * moyo's operations (column-major rotations, as serialised by nalgebra) in the
+ * row-major form everything here reads.
+ * @param {Array<{rotation: number[], translation: number[]}>} operations
+ * @returns {SeitzOperation[]}
+ */
+export function rowMajorOperations(operations) {
+  return (operations ?? []).map((op) => {
+    const m = op.rotation;
+    return {
+      rotation: [m[0], m[3], m[6], m[1], m[4], m[7], m[2], m[5], m[8]].map((v) => Math.round(v)),
+      translation: [...op.translation],
+    };
+  });
+}
+
+/**
+ * The rotation type of W: 1, 2, 3, 4, 6 for a proper rotation, -1, -2 (a
+ * mirror), -3, -4, -6 for an improper one; null for a matrix that is not a
+ * crystallographic rotation.
+ * @param {number[]} W row-major
+ * @returns {number|null}
+ */
+export function rotationType(W) {
+  const det = Math.round(det3(W));
+  const trace = Math.round(W[0] + W[4] + W[8]);
+  if (det === 1) return ({ 3: 1, '-1': 2, 0: 3, 1: 4, 2: 6 })[trace] ?? null;
+  if (det === -1) return ({ '-3': -1, 1: -2, 0: -3, '-1': -4, '-2': -6 })[trace] ?? null;
+  return null;
+}
+
+/**
+ * The pure translations among the operations, reduced to [0,1): the lattice
+ * centring vectors of the cell (just [0,0,0] for a primitive cell).
+ * @param {SeitzOperation[]} operations
+ * @returns {number[][]}
+ */
+export function centringVectors(operations) {
+  /** @type {number[][]} */
+  const out = [[0, 0, 0]];
+  for (const op of operations) {
+    if (op.rotation.some((v, k) => v !== IDENTITY[k])) continue;
+    const t = op.translation.map(mod1);
+    if (out.some((c) => c.every((v, k) => Math.abs(v - t[k]) < EPS))) continue;
+    out.push(t);
+  }
+  return out;
+}
+
+/** Whether v lies in the lattice spanned by the integers and the centrings. */
+function inLattice(v, centrings) {
+  return centrings.some((c) => v.every((x, k) => nearlyInteger(x - c[k], 1e-5)));
+}
+
+/**
+ * What analyseRotation knows about one rotation part. Only `type` is set for
+ * the identity and for a matrix that is no crystallographic rotation.
+ * @typedef {object} RotationInfo
+ * @property {number|null} type        rotationType(W)
+ * @property {'point'|'line'|'plane'} [kind] shape of the fixed-point set
+ * @property {number} [order]
+ * @property {number[]} [S]            sum of W^j, j < order
+ * @property {number[]} [IminusW]
+ * @property {number[]} [W]
+ * @property {number[]} [direction]    axis, or the plane normal as a lattice direction
+ * @property {number[]} [inverse]      solves for the point (points) or the line's anchor (lines)
+ * @property {number[]} [h]            plane: h . x = d
+ * @property {number} [planeRow]
+ * @property {number} [planeScale]
+ * @property {number[] | null} [step]  plane: an integer e with h . e = 1
+ * @property {{i: number, j: number, cross: number[]}} [lineRows]
+ * @property {number} [sense]          line: +1/-1 rotation sense about direction, 0 for 2-folds
+ * @property {number} [i0]             line: the parameter coordinate
+ * @property {number[]} [free]         line: the other two
+ * @property {number[][]} [tRows]
+ */
+
+/**
+ * Everything about W that does not depend on the translation, computed once
+ * per distinct rotation part.
+ * @param {number[]} W
+ * @param {number} handedness
+ * @returns {RotationInfo}
+ */
+function analyseRotation(W, handedness) {
+  const type = rotationType(W);
+  if (type === null || type === 1) return { type };
+  const order = ORDER[type];
+  let S = [0, 0, 0, 0, 0, 0, 0, 0, 0];
+  let power = IDENTITY;
+  for (let j = 0; j < order; j += 1) {
+    S = S.map((v, k) => v + power[k]);
+    power = mul3(power, W);
+  }
+  const IminusW = IDENTITY.map((v, k) => v - W[k]);
+  const info = { type, order, S, IminusW, W };
+
+  if (type === -1) return { ...info, kind: 'point', inverse: inverse3(IminusW) };
+
+  // The axis (or the mirror normal, as a lattice direction) is the eigenvector
+  // for +1 of a proper W and for -1 of an improper one; W -/+ I has rank 2, so
+  // the cross product of two independent rows spans its kernel.
+  const eps = type > 0 ? 1 : -1;
+  const M = W.map((v, k) => v - eps * IDENTITY[k]);
+  const rows = independentRows(M);
+  const direction = primitiveDirection(rows ? rows.cross : [0, 0, 1]);
+
+  if (type === -2) {
+    // (I - W) has rank 1 for a reflection: every row is a multiple of the
+    // plane's h, so the largest one fixes h . x = d.
+    let best = 0;
+    let bestSize = -1;
+    for (let i = 0; i < 3; i += 1) {
+      const size = Math.abs(IminusW[3 * i]) + Math.abs(IminusW[3 * i + 1]) + Math.abs(IminusW[3 * i + 2]);
+      if (size > bestSize) { best = i; bestSize = size; }
+    }
+    const raw = row(IminusW, best);
+    const g = raw.reduce((acc, c) => gcd(acc, c), 0) || 1;
+    const first = raw.find((c) => c !== 0) ?? 1;
+    const scale = (first < 0 ? -1 : 1) / g;
+    const h = raw.map((c) => c * scale + 0);
+    // A lattice translation t moves the plane by h . t / 2 and nothing else
+    // that matters (its in-plane part changes the glide by a lattice vector),
+    // so one t per value of h . t is enough: multiples of an e with h . e = 1.
+    let step = null;
+    for (let x = -2; x <= 2 && !step; x += 1) {
+      for (let y = -2; y <= 2 && !step; y += 1) {
+        for (let z = -2; z <= 2 && !step; z += 1) {
+          if (x * h[0] + y * h[1] + z * h[2] === 1) step = [x, y, z];
+        }
+      }
+    }
+    return { ...info, kind: 'plane', direction, h, planeRow: best, planeScale: scale, step };
+  }
+
+  if (type < 0) return { ...info, kind: 'point', direction, inverse: inverse3(IminusW) };
+
+  // A proper rotation: the axis is a line. Its rows are orthogonal to the
+  // direction (the kernel), so two independent rows plus the direction itself
+  // make an invertible system for the point of the line nearest the origin.
+  const lineRows = independentRows(IminusW);
+  const inverse = inverse3([...row(IminusW, lineRows.i), ...row(IminusW, lineRows.j), ...direction]);
+
+  // Translations along the axis only change the coset representative, so the
+  // parameter coordinate's component of t can stay 0 (its direction component
+  // is +/-1, so any t is such a one plus a multiple of the direction). The
+  // other two then follow from (I - W) x - w - t being parallel to the axis
+  // for a point x of the cell: t_j = c_j . x + o_j, with c_j below.
+  const i0 = lineParameterIndex(direction);
+  const free = [0, 1, 2].filter((k) => k !== i0);
+  const tRows = free.map((j) => sub3(row(IminusW, j), scale3(row(IminusW, i0), direction[j] / direction[i0])));
+
+  // Rotation sense for the screw handedness: the sign of the triple product
+  // [u, x, Wx] for any x off the axis. Mirrored by a left-handed basis.
+  let sense = 0;
+  if (order > 2) {
+    const smallest = direction.map(Math.abs).indexOf(Math.min(...direction.map(Math.abs)));
+    const x = [0, 0, 0];
+    x[smallest] = 1;
+    sense = Math.sign(dot3(direction, cross3(x, apply3(W, x)))) * (handedness < 0 ? -1 : 1);
+  }
+  return { ...info, kind: 'line', direction, lineRows, inverse, sense, i0, free, tRows };
+}
+
+// ---------------------------------------------------------------------------
+// Clipping to the cell [0,1]^3
+// ---------------------------------------------------------------------------
+
+function pointInCell(p) {
+  return p.every((c) => c >= -EPS && c <= 1 + EPS);
+}
+
+// Into [0,1] exactly. Everything passed here was accepted with the boundary
+// widened by EPS, so this only tidies float noise at the faces.
+function snap(p) {
+  return p.map((c) => {
+    if (c < EPS) return 0;
+    if (c > 1 - EPS) return 1;
+    return c;
+  });
+}
+
+/** The part of the line p + s u inside the cell, or null if it misses or only touches it. */
+function clipLine(p, u) {
+  // The ends are the exact face crossings: widening the faces by EPS there
+  // and snapping afterwards would move one coordinate of an end and not the
+  // others, nudging it off the line. EPS only decides whether a line lying in
+  // a face counts as inside.
+  let lo = -Infinity;
+  let hi = Infinity;
+  for (let i = 0; i < 3; i += 1) {
+    if (u[i] === 0) {
+      if (p[i] < -EPS || p[i] > 1 + EPS) return null;
+      continue;
+    }
+    const a = -p[i] / u[i];
+    const b = (1 - p[i]) / u[i];
+    lo = Math.max(lo, Math.min(a, b));
+    hi = Math.min(hi, Math.max(a, b));
+  }
+  const reach = Math.max(...u.map(Math.abs));
+  if (!(hi - lo > MIN_SEGMENT / reach)) return null;
+  return [snap(add3(p, scale3(u, lo))), snap(add3(p, scale3(u, hi)))];
+}
+
+const CORNERS = [
+  [0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1],
+  [1, 1, 0], [1, 0, 1], [0, 1, 1], [1, 1, 1],
+];
+const EDGES = [
+  [0, 1], [0, 2], [0, 3], [1, 4], [1, 5], [2, 4],
+  [2, 6], [3, 5], [3, 6], [4, 7], [5, 7], [6, 7],
+];
+
+/** The polygon where the plane h . x = d cuts the cell, ordered around itself, or null. */
+function clipPlane(h, d) {
+  /** @type {number[][]} */
+  const points = [];
+  const push = (p) => {
+    if (!points.some((q) => Math.abs(q[0] - p[0]) < EPS && Math.abs(q[1] - p[1]) < EPS
+      && Math.abs(q[2] - p[2]) < EPS)) points.push(snap(p));
+  };
+  const scale = norm3(h);
+  for (const [ia, ib] of EDGES) {
+    const a = CORNERS[ia];
+    const b = CORNERS[ib];
+    const fa = (dot3(h, a) - d) / scale;
+    const fb = (dot3(h, b) - d) / scale;
+    if (Math.abs(fa) < EPS) push(a);
+    if (Math.abs(fb) < EPS) push(b);
+    if ((fa < -EPS && fb > EPS) || (fa > EPS && fb < -EPS)) {
+      push(add3(a, scale3(sub3(b, a), fa / (fa - fb))));
+    }
+  }
+  if (points.length < 3) return null;
+
+  // Cyclic order around the centroid. Angular order of a convex polygon's
+  // vertices survives any affine map, so ordering them in fractional space is
+  // ordering them on screen.
+  const centroid = scale3(points.reduce((acc, p) => add3(acc, p), [0, 0, 0]), 1 / points.length);
+  const n = scale3(h, 1 / scale);
+  const helper = Math.abs(n[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0];
+  const e1 = cross3(n, helper);
+  const e2 = cross3(n, e1);
+  points.sort((p, q) => {
+    const dp = sub3(p, centroid);
+    const dq = sub3(q, centroid);
+    return Math.atan2(dot3(dp, e2), dot3(dp, e1)) - Math.atan2(dot3(dq, e2), dot3(dq, e1));
+  });
+  let area = 0;
+  for (let i = 1; i + 1 < points.length; i += 1) {
+    area += norm3(cross3(sub3(points[i], points[0]), sub3(points[i + 1], points[0]))) / 2;
+  }
+  return area > MIN_AREA ? points : null;
+}
+
+// ---------------------------------------------------------------------------
+// Glide classification
+// ---------------------------------------------------------------------------
+
+// Per plane normal: an integer basis of the lattice vectors lying in the plane
+// and the centrings that can be brought into it. Small and reused for every
+// plane of that orientation.
+function planeLattice(h, centrings, cache) {
+  const key = h.join(',');
+  const hit = cache.get(key);
+  if (hit) return hit;
+
+  // The integer vectors in the plane form a 2D lattice of covolume |h| (h
+  // primitive). Among the short ones, the pair whose cross product is +/-h is
+  // a basis of it.
+  /** @type {number[][]} */
+  const candidates = [];
+  for (let x = -2; x <= 2; x += 1) {
+    for (let y = -2; y <= 2; y += 1) {
+      for (let z = -2; z <= 2; z += 1) {
+        if ((x || y || z) && x * h[0] + y * h[1] + z * h[2] === 0) candidates.push([x, y, z]);
+      }
+    }
+  }
+  candidates.sort((p, q) => dot3(p, p) - dot3(q, q));
+  let basis = null;
+  outer: for (let i = 0; i < candidates.length; i += 1) {
+    for (let j = i + 1; j < candidates.length; j += 1) {
+      const c = cross3(candidates[i], candidates[j]);
+      const off = cross3(c, h);
+      if (off.every((v) => v === 0) && dot3(c, c) === dot3(h, h)) {
+        basis = [candidates[i], candidates[j]];
+        break outer;
+      }
+    }
+  }
+
+  // A centring vector c is in the plane's direction space iff h . c is an
+  // integer; then c + n lies in the plane for some small integer n.
+  /** @type {number[][]} */
+  const inPlane = [];
+  for (const c of centrings) {
+    const hc = dot3(h, c);
+    if (!nearlyInteger(hc, 1e-5)) continue;
+    let found = null;
+    for (const x of [0, -1, 1]) {
+      for (const y of [0, -1, 1]) {
+        for (const z of [0, -1, 1]) {
+          const v = add3(c, [x, y, z]);
+          if (!found && Math.abs(dot3(h, v)) < 1e-5) found = v;
+        }
+      }
+    }
+    if (found) inPlane.push(found);
+  }
+  const value = { basis, inPlane };
+  cache.set(key, value);
+  return value;
+}
+
+const RANK = { m: 0, axial: 1, n: 2, d: 3, g: 4 };
+
+function glideClass(g) {
+  const mags = g.map(Math.abs);
+  const nonzero = mags.map((m, i) => (m > 1e-5 ? i : -1)).filter((i) => i >= 0);
+  if (!nonzero.length) return { kind: 'm', letter: 'm' };
+  const is = (m, target) => Math.abs(m - target) < 1e-4;
+  if (nonzero.length === 1 && is(mags[nonzero[0]], 0.5)) {
+    return { kind: 'axial', letter: GLIDE_AXIAL[nonzero[0]] };
+  }
+  if (nonzero.length >= 2 && nonzero.every((i) => is(mags[i], 0.5))) return { kind: 'n', letter: 'n' };
+  if (nonzero.length >= 2 && nonzero.every((i) => is(mags[i], 0.25) || is(mags[i], 0.75))) {
+    return { kind: 'd', letter: 'd' };
+  }
+  return { kind: 'g', letter: 'g' };
+}
+
+/**
+ * The glide letter of a reflection with glide part g (in the plane), and the
+ * representative of g modulo the in-plane lattice the letter was read from.
+ *
+ * The letter belongs to the glide vector modulo lattice vectors IN THE PLANE,
+ * centrings included, so every representative is tried and the most specific
+ * name wins: m, then a/b/c, then n, then d, then the general g. A glide that is
+ * both a/2 and b/2 (they differ by an in-plane centring vector, as in Cmce) is
+ * the double glide plane e.
+ */
+function classifyGlide(g, h, centrings, cache) {
+  const { basis, inPlane } = planeLattice(h, centrings, cache);
+  /** @type {number[][]} */
+  const starts = [];
+  for (const c of inPlane) {
+    let v = add3(g, c);
+    if (basis) {
+      // Reduce the coefficients on the in-plane basis to [-1/2, 1/2].
+      const n = cross3(basis[0], basis[1]);
+      const nn = dot3(n, n);
+      const alpha = dot3(cross3(v, basis[1]), n) / nn;
+      const beta = dot3(cross3(basis[0], v), n) / nn;
+      v = sub3(v, add3(scale3(basis[0], Math.round(alpha)), scale3(basis[1], Math.round(beta))));
+    }
+    starts.push(v);
+  }
+  let best = null;
+  const axialLetters = new Set();
+  for (const start of starts) {
+    for (let i = -1; i <= 1; i += 1) {
+      for (let j = -1; j <= 1; j += 1) {
+        const v = basis
+          ? add3(start, add3(scale3(basis[0], i), scale3(basis[1], j)))
+          : start;
+        const cls = glideClass(v);
+        if (cls.kind === 'axial') axialLetters.add(cls.letter);
+        const rank = RANK[cls.kind];
+        const size = dot3(v, v);
+        if (!best || rank < best.rank || (rank === best.rank && size < best.size - 1e-9)) {
+          best = { rank, size, letter: cls.letter, vector: v.map((x) => (Math.abs(x) < 1e-9 ? 0 : x)) };
+        }
+      }
+    }
+  }
+  if (best.letter !== 'm' && best.rank === RANK.axial && axialLetters.size >= 2) {
+    return { letter: 'e', vector: best.vector };
+  }
+  return { letter: best.letter, vector: best.vector };
+}
+
+// ---------------------------------------------------------------------------
+// Axes: lattice period along a direction
+// ---------------------------------------------------------------------------
+
+/** Smallest f in (0, 1] with f u a lattice vector (centrings included). */
+function axisPeriod(direction, centrings) {
+  let best = 1;
+  for (const den of [2, 3, 4, 6]) {
+    for (let num = 1; num < den; num += 1) {
+      const f = num / den;
+      if (f >= best) continue;
+      if (inLattice(scale3(direction, f), centrings)) best = f;
+    }
+  }
+  return best;
+}
+
+/** The coordinate a line is parametrised by: one where the direction is +/-1, so its lattice translates stay integral. */
+function lineParameterIndex(direction) {
+  const unit = direction.findIndex((c) => Math.abs(c) === 1);
+  return unit >= 0 ? unit : direction.findIndex((c) => c !== 0);
+}
+
+/** The point of the line where the parameter coordinate is zero. */
+function lineAnchor(direction, point) {
+  const i0 = lineParameterIndex(direction);
+  return sub3(point, scale3(direction, point[i0] / direction[i0]));
+}
+
+// ---------------------------------------------------------------------------
+// Enumeration
+// ---------------------------------------------------------------------------
+
+/**
+ * Every symmetry element of the group that meets the unit cell [0,1]^3
+ * (closed: an element on a cell face is drawn on both opposite faces, as a
+ * space-group diagram draws it at every corner).
+ *
+ * @param {SeitzOperation[]} operations row-major, in the cell's own basis,
+ *   centring translations included (moyo's operations for a conventional cell)
+ * @param {{handedness?: number}} [options] handedness: the sign of the
+ *   lattice's determinant. A left-handed basis mirrors the screw senses.
+ * @returns {SymmetryElement[]}
+ */
+export function symmetryElementsInCell(operations, { handedness = 1 } = {}) {
+  const centrings = centringVectors(operations);
+  /** @type {Map<string, any>} */
+  const byRotation = new Map();
+  for (const op of operations) {
+    const key = op.rotation.join(',');
+    if (!byRotation.has(key)) byRotation.set(key, { W: op.rotation, translations: [] });
+    const entry = byRotation.get(key);
+    const t = op.translation.map(mod1);
+    if (!entry.translations.some((u) => u.every((v, k) => Math.abs(v - t[k]) < EPS))) {
+      entry.translations.push(t);
+    }
+  }
+
+  /** @type {Map<string, any>} */
+  const found = new Map();
+  const planeCache = new Map();
+  const periods = new Map();
+
+  for (const { W, translations } of byRotation.values()) {
+    const info = analyseRotation(W, handedness);
+    if (info.type === null || info.type === 1) continue;
+
+    // Each operation is combined with exactly the lattice translations whose
+    // element can meet the cell - the ranges come from the fixed-point
+    // equation with x running over the cell, so they are tight rather than a
+    // guessed box (see analyseRotation for each kind).
+    for (const w0 of translations) {
+      for (const t of translationsReachingCell(info, w0)) {
+        const w = add3(w0, t);
+        const intrinsic = scale3(apply3(info.S, w), 1 / info.order);
+        const located = sub3(w, intrinsic);
+        if (info.kind === 'point') {
+          collectPoint(found, info, apply3(info.inverse, located));
+        } else if (info.kind === 'line') {
+          collectLine(found, info, located, intrinsic, centrings, periods);
+        } else {
+          collectPlane(found, info, located, intrinsic, centrings, planeCache);
+        }
+      }
+    }
+  }
+
+  mergeCentresIntoBar3(found);
+  const elements = [...found.values()].map(finishElement);
+  elements.sort(compareElements);
+  return elements;
+}
+
+/**
+ * The lattice translations t for which the element of (W, w0 + t) can meet the
+ * cell, one per distinct element.
+ *
+ *   point  (I - W) x = w0 + t, so t_i = row_i . x - w0_i over the cell.
+ *   line   t keeps a zero in the axis's parameter coordinate; the other two
+ *          range over c_j . x + o_j (analyseRotation's tRows).
+ *   plane  only h . t moves the plane: t = m e with h . e = 1, and
+ *          h . x = (h . w0 + m) / 2 bounds m.
+ */
+function translationsReachingCell(info, w0) {
+  /** @type {number[][]} */
+  const out = [];
+  if (info.kind === 'point') {
+    const ranges = [0, 1, 2].map((i) => {
+      const [lo, hi] = cubeRange(row(info.IminusW, i));
+      return integersIn(lo - w0[i], hi - w0[i]);
+    });
+    for (const a of ranges[0]) for (const b of ranges[1]) for (const c of ranges[2]) out.push([a, b, c]);
+    return out;
+  }
+  if (info.kind === 'line') {
+    const u = info.direction;
+    const ranges = info.free.map((j, n) => {
+      const [lo, hi] = cubeRange(info.tRows[n]);
+      const offset = -w0[j] + w0[info.i0] * u[j] / u[info.i0];
+      return integersIn(lo + offset, hi + offset);
+    });
+    for (const a of ranges[0]) {
+      for (const b of ranges[1]) {
+        const t = [0, 0, 0];
+        t[info.free[0]] = a;
+        t[info.free[1]] = b;
+        out.push(t);
+      }
+    }
+    return out;
+  }
+  const [lo, hi] = cubeRange(info.h);
+  const hw = dot3(info.h, w0);
+  for (const m of integersIn(2 * lo - hw, 2 * hi - hw)) out.push(scale3(info.step, m));
+  return out;
+}
+
+/**
+ * A -3 point is always an inversion centre ((-3)^3 = -1 there), and the
+ * tables' -3 symbol already carries that centre. Listing and drawing the -1
+ * as an element of its own would put two markers and two entries on one
+ * point, so the -1 folds into the -3 element(s) through it: they carry its
+ * operation, and the renderer draws the centre with them. Several -3 can share
+ * a centre (four body diagonals at a cubic corner); each carries it.
+ */
+function mergeCentresIntoBar3(found) {
+  for (const element of found.values()) {
+    if (element.type !== -3) continue;
+    const centreId = `I|${element.pointKey}`;
+    const centre = found.get(centreId);
+    if (!centre) continue;
+    for (const op of centre.ops) element.ops.add(op);
+    element.centre = true;
+  }
+  for (const element of [...found.values()]) {
+    if (element.type === -3 && element.centre) found.delete(`I|${element.pointKey}`);
+  }
+}
+
+function collectPoint(found, info, rawPoint) {
+  if (!pointInCell(rawPoint)) return;
+  const point = snap(rawPoint);
+  const isInversion = info.type === -1;
+  // A rotoinversion is its point AND its axis. One whose axis only grazes the
+  // cell at that point (a -3 at a corner along a diagonal that leaves at once)
+  // belongs to the neighbouring cell's picture, and drawing it would stack
+  // four -3 symbols on every corner of a cubic cell.
+  if (!isInversion && !clipLine(point, info.direction)) return;
+  const pointKey = point.map(keyNum).join(',');
+  const id = isInversion ? `I|${pointKey}` : `R|${info.direction.join(',')}|${pointKey}`;
+  // Before -n replaces a lower rotoinversion on the same point (6/m carries
+  // both -6 and -3 there), keep the higher one.
+  const existing = found.get(id);
+  const rank = -info.type;
+  if (existing && existing.rank >= rank) {
+    existing.ops.add(operationToXyz(info.W, apply3(info.IminusW, point)));
+    return;
+  }
+  const ops = existing?.ops ?? new Set();
+  ops.add(operationToXyz(info.W, apply3(info.IminusW, point)));
+  found.set(id, {
+    id,
+    family: 'inversion',
+    kind: isInversion ? 'inversion' : 'rotoinversion',
+    type: info.type,
+    rank,
+    pointKey,
+    order: isInversion ? 2 : -info.type,
+    screw: 0,
+    direction: isInversion ? null : info.direction,
+    point,
+    classKey: isInversion
+      ? `I|${point.map((c) => keyNum(mod1(c))).join(',')}`
+      : `R|${info.direction.join(',')}|${point.map((c) => keyNum(mod1(c))).join(',')}`,
+    ops,
+  });
+}
+
+function collectLine(found, info, located, intrinsic, centrings, periods) {
+  const u = info.direction;
+  const [i, j] = [info.lineRows.i, info.lineRows.j];
+  const raw = apply3(info.inverse, [located[i], located[j], 0]);
+  const segment = clipLine(raw, u);
+  if (!segment) return;
+
+  const anchor = lineAnchor(u, raw);
+  const i0 = lineParameterIndex(u);
+  const anchorKey = anchor.map((c, k) => (k === i0 ? '0' : keyNum(c))).join(',');
+  const id = `A|${u.join(',')}|${anchorKey}`;
+
+  const dirKey = u.join(',');
+  if (!periods.has(dirKey)) periods.set(dirKey, axisPeriod(u, centrings));
+  const period = periods.get(dirKey);
+
+  // The screw part in units of the shortest lattice vector along the axis,
+  // measured in the operation's own positive sense (an op that turns by
+  // -360/n about u turns by +360/n about -u).
+  const along = dot3(intrinsic, u) / (period * dot3(u, u));
+  const signed = info.sense < 0 ? -along : along;
+  const screw = ((Math.round(info.order * signed) % info.order) + info.order) % info.order;
+
+  // The operation with its translation reduced along the axis, for listing.
+  const reduced = add3(located, scale3(u, period * mod1(along)));
+  const op = operationToXyz(info.W, reduced);
+
+  const existing = found.get(id);
+  if (existing) {
+    existing.ops.add(op);
+    if (info.order <= existing.order) return;
+  }
+  const ops = existing?.ops ?? new Set([op]);
+  found.set(id, {
+    id,
+    family: 'axes',
+    kind: screw ? 'screw' : 'rotation',
+    type: info.type,
+    order: info.order,
+    screw,
+    direction: u,
+    point: anchor.map((c, k) => (k === i0 ? 0 : c)),
+    segment,
+    classKey: `A|${dirKey}|${anchor.map((c, k) => (k === i0 ? '0' : keyNum(mod1(c)))).join(',')}`,
+    ops,
+  });
+}
+
+function collectPlane(found, info, located, intrinsic, centrings, planeCache) {
+  const h = info.h;
+  const d = located[info.planeRow] * info.planeScale;
+  const polygon = clipPlane(h, d);
+  if (!polygon) return;
+  const id = `P|${h.join(',')}|${keyNum(d)}`;
+  const existing = found.get(id);
+  if (existing) {
+    return;
+  }
+  const glide = classifyGlide(intrinsic, h, centrings, planeCache);
+  const op = operationToXyz(info.W, add3(located, glide.vector));
+  found.set(id, {
+    id,
+    family: 'planes',
+    kind: glide.letter === 'm' ? 'mirror' : 'glide',
+    type: -2,
+    order: 2,
+    screw: 0,
+    letter: glide.letter,
+    glide: glide.vector,
+    direction: info.direction,
+    plane: { h, d },
+    polygon,
+    point: scale3(polygon.reduce((acc, p) => add3(acc, p), [0, 0, 0]), 1 / polygon.length),
+    classKey: `P|${h.join(',')}|${keyNum(mod1(d))}`,
+    ops: new Set([op]),
+  });
+}
+
+function finishElement(raw) {
+  /** @type {SymmetryElement} */
+  const element = {
+    id: raw.id,
+    classKey: raw.classKey,
+    family: raw.family,
+    kind: raw.kind,
+    symbol: '',
+    label: '',
+    order: raw.order,
+    screw: raw.screw,
+    glide: raw.glide ?? null,
+    direction: raw.direction,
+    plane: raw.plane ?? null,
+    point: raw.point,
+    segment: raw.segment ?? null,
+    polygon: raw.polygon ?? null,
+    locus: '',
+    text: '',
+    operations: [...raw.ops].sort(),
+    centre: !!raw.centre,
+  };
+  if (raw.family === 'planes') {
+    element.symbol = raw.letter;
+    element.label = raw.letter;
+    element.locus = formatPlane(raw.plane.h, raw.plane.d);
+    element.text = `${element.label} ⊥ ${formatDirection(raw.direction)} at ${element.locus}`;
+  } else if (raw.family === 'axes') {
+    element.symbol = raw.screw ? `${raw.order}_${raw.screw}` : String(raw.order);
+    element.label = screwLabel(raw.order, raw.screw);
+    element.locus = formatLine(raw.direction, raw.point);
+    element.text = `${element.label} ∥ ${formatDirection(raw.direction)} at ${element.locus}`;
+  } else if (raw.kind === 'inversion') {
+    element.symbol = '-1';
+    element.label = '-1';
+    element.locus = formatPoint(raw.point);
+    element.text = `-1 at ${element.locus}`;
+  } else {
+    // A rotoinversion's element is its axis AND the point on it, and the
+    // axis passes through the point, so the point says where both are.
+    element.symbol = `-${raw.order}`;
+    element.label = `-${raw.order}`;
+    element.locus = formatPoint(raw.point);
+    element.text = `${element.label} ∥ ${formatDirection(raw.direction)} at ${element.locus}`;
+    // Its axis through the cell, for drawing the stub the symbol sits on.
+    element.segment = clipLine(raw.point, raw.direction);
+  }
+  return element;
+}
+
+const KIND_ORDER = { mirror: 0, glide: 1, rotation: 0, screw: 0, inversion: 0, rotoinversion: 1 };
+
+function compareElements(a, b) {
+  return (FAMILY_ORDER[a.family] - FAMILY_ORDER[b.family])
+    || (KIND_ORDER[a.kind] - KIND_ORDER[b.kind])
+    || (b.order - a.order)
+    || (a.screw - b.screw)
+    || a.symbol.localeCompare(b.symbol)
+    || (a.direction ?? []).join(',').localeCompare((b.direction ?? []).join(','))
+    || a.classKey.localeCompare(b.classKey)
+    || a.id.localeCompare(b.id);
+}
+
+/** How far an element sits from the origin, to pick the copy a listing names. */
+function originDistance(element) {
+  if (element.plane) return Math.abs(element.plane.d);
+  return dot3(element.point, element.point);
+}
+
+/**
+ * The elements grouped by lattice translation: one entry per distinct element
+ * of the space group, with every copy of it the cell holds. This is what a
+ * listing wants - "4 ∥ [001] at x=0, y=0" once, not once per cell edge. The
+ * entry is named after the copy nearest the origin, which is always one that
+ * is drawn (a copy reduced mod 1 can be one that only touches the cell).
+ *
+ * @param {SymmetryElement[]} elements
+ * @returns {Array<{classKey: string, family: string, representative: SymmetryElement, ids: string[]}>}
+ */
+export function groupByLatticeTranslation(elements) {
+  /** @type {Map<string, {classKey: string, family: string, representative: SymmetryElement, ids: string[]}>} */
+  const classes = new Map();
+  for (const element of elements) {
+    const entry = classes.get(element.classKey);
+    if (!entry) {
+      classes.set(element.classKey, {
+        classKey: element.classKey, family: element.family, representative: element, ids: [element.id],
+      });
+      continue;
+    }
+    entry.ids.push(element.id);
+    const here = originDistance(element);
+    const there = originDistance(entry.representative);
+    if (here < there - EPS || (Math.abs(here - there) <= EPS && element.id < entry.representative.id)) {
+      entry.representative = element;
+    }
+  }
+  return [...classes.values()];
+}
+
+/**
+ * Counts per family, for the card's summary line.
+ * @param {SymmetryElement[]} elements
+ * @returns {{planes: number, axes: number, inversion: number}}
+ */
+export function countByFamily(elements) {
+  const counts = { planes: 0, axes: 0, inversion: 0 };
+  for (const element of elements) counts[element.family] += 1;
+  return counts;
+}

@@ -61,13 +61,14 @@ async function runSym(page) {
       // the old inline-styled markup is gone
       hasInlineStyledButtons: !!body.querySelector('#getSymBtn[style]'),
       ids: ['symTolInput', 'getSymBtn', 'getPrimBtn', 'getConvBtn', 'getWyckoffBtn', 'calcResult',
-        'showAsuBtn', 'asuColorSlot', 'asuOpacityInput', 'asuHighlightChk', 'asuResult']
+        'showAsuBtn', 'asuColorSlot', 'asuOpacityInput', 'asuHighlightChk', 'asuResult',
+        'symElPlanesChk', 'symElAxesChk', 'symElInversionChk', 'symElOpacityInput', 'symElResult']
         .filter((id) => !document.getElementById(id)),
     };
   });
 
-  H.check('panel is four centred cards (info / symmetrize / asymmetric unit / Wyckoff)',
-    layout.cards === 4 && layout.centred, JSON.stringify(layout.titles));
+  H.check('panel is five centred cards (info / symmetrize / asymmetric unit / symmetry elements / Wyckoff)',
+    layout.cards === 5 && layout.centred, JSON.stringify(layout.titles));
   H.check('result block starts hidden', layout.resultHidden === true);
   H.check('all control ids still present', layout.ids.length === 0, layout.ids.join(','));
 

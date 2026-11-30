@@ -11,6 +11,7 @@ import { requestRender } from './AnimateModule.js';
 import { pendingFramePositions } from '../model/materializeFrame.js';
 import { updateGroundPlane } from './GroundPlaneModule.js';
 import { updateAsuAtomHighlight, refreshAsymmetricUnitIfStale } from './AsymmetricUnitModule.js';
+import { refreshSymmetryElementsIfStale } from './SymmetryElementsModule.js';
 import { fastUpdatePolyhedra } from './PolyhedraFrameModule.js';
 
 // ── Render fast path for MD / relax frames ────────────────────────────────────
@@ -392,6 +393,7 @@ export function applyFrameFast(structure) {
   // Same reason: which atoms fall inside the asymmetric-unit wedge changes as
   // they move. The wedge itself only changes if the cell does.
   refreshAsymmetricUnitIfStale();
+  refreshSymmetryElementsIfStale();
   updateAsuAtomHighlight();
 
   requestRender();

@@ -390,6 +390,17 @@
      with. It reads against both the light and dark scenes, which is why no
      palette needs to restate it. */
   --asu-color: #a05cd6;
+  /* Symmetry elements (render/SymmetryElementsModule.js), mirrored into
+     three.js by ThemeManager like --asu-color: one hue per kind, each clear of
+     the wedge's violet, the axis legend's red/green/blue and --tool-active's
+     orange, at a mid lightness that reads on the light and the dark scenes
+     alike. Mirror and glide planes are related hues (both planes) that still
+     tell apart side by side; the dashed outline does the rest. The Symmetry
+     panel's list swatches use the same tokens. */
+  --symel-mirror-color: #1a9aa6;
+  --symel-glide-color: #3a9a55;
+  --symel-axis-color: #d23f7a;
+  --symel-inversion-color: #c2850f;
   /* Background-color picker dot (styles.css .background-dot) border — dark on
      this theme's light-ish scene, for the same contrast reason --lattice-color
      is dark here. Used to be a raw `@media (prefers-color-scheme: dark)` rule

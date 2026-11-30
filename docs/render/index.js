@@ -88,6 +88,14 @@ export {
 } from './AsymmetricUnitModule.js';
 
 export {
+  showSymmetryElements, hideSymmetryElements, setSymmetryElementFamily, symmetryElementFamilies,
+  symmetryElementsModel, isSymmetryElementsVisible, highlightSymmetryElements,
+  highlightedSymmetryElements, refreshSymmetryElementsAppearance, refreshSymmetryElementsIfStale,
+  updateSymmetryElements, setSymmetrySymbolVisible, hiddenSymmetrySymbols,
+  SYMMETRY_ELEMENTS_EVENT, SYMMETRY_ELEMENT_FAMILIES,
+} from './SymmetryElementsModule.js';
+
+export {
   updatePolyhedra, updatePolyhedraColors, setPolyhedronStyles, groupPolyhedraByCategory, holdPolyhedra, releasePolyhedra,
   resolvePolyhedronStyle, polyhedraElementKeyOf, polyhedronGroupKey, setPolyEdgeWidth, notifyColorsChanged,
   polyhedronFaceColor, applyFocusToPolyhedra, effectivePolyhedraMode,
