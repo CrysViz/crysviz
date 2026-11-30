@@ -466,6 +466,13 @@ export function symbolView(elements, { number, lattice, conventional = null, sho
     const candidates = conventionalDirection
       ? candidateDirections(conventionalDirection, number, conventional)
       : [{ direction: null, conventional: null, rotation: IDENTITY }];
+    // A '1' names nothing, so any direction of its set holds all of it: show
+    // the one with the simplest indices in the cell ([010] rather than
+    // [3-10] for the tertiary direction of an orthohexagonal cell).
+    if (!axis && !plane) {
+      const size = (c) => (c.direction ? c.direction.reduce((sum, v) => sum + Math.abs(v), 0) : 0);
+      candidates.sort((p, q) => size(p) - size(q));
+    }
     // A C-centred monoclinic lattice has more than one standard cell (c' = c + a
     // keeps the C), and they give the glide planes at y = 0 and y = ¼ of C2/c
     // the letters c and n the other way round: there a plane the cell itself
