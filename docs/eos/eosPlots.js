@@ -195,8 +195,72 @@ function paramText(form, V0, K0, K0Prime, prefix = '') {
   return `${prefix}${form.short}<br>V₀ = ${V0.toFixed(2)} Å³<br>K₀ = ${K0.toFixed(2)} GPa<br>K₀′ = ${k0p}`;
 }
 
+// The EOS checks' marks (EOSPanel.js, eos_analysis.py): points that do not
+// fit, the volume gap of a jump, and the two branches of a transition.
+// Colours encode data (which mark is which), as the series colours above.
+const CHECK_COLORS = {
+  OUTLIER: '#f4a261',
+  BAND: 'rgba(244, 162, 97, 0.18)',
+  BRANCHES: ['#e76f51', '#2a9d8f'],
+};
+
+/** The parameter box of the two-branch view: V0 and K0 of each branch. */
+function branchText(branches, kind) {
+  return (branches ?? []).map((b) => {
+    const p = kind === 'P' && b.pv ? b.pv : (b.ev ? b.ev.slice(1) : null);
+    if (!p) return null;
+    return `${b.name.replace(' branch', '')}: V₀ = ${p[0].toFixed(2)} Å³, K₀ = ${p[1].toFixed(1)} GPa`;
+  }).filter(Boolean).join('<br>');
+}
+
+/** Open diamonds on the points the checks flag (indices into xs/ys). */
+function outlierTrace(xs, ys, marks, size, axes = {}) {
+  const idx = (marks?.outliers ?? []).filter((i) => Number.isFinite(xs[i]) && Number.isFinite(ys[i]));
+  if (!idx.length) return null;
+  return {
+    x: idx.map((i) => xs[i]), y: idx.map((i) => ys[i]), customdata: idx,
+    mode: 'markers', type: 'scatter', name: 'Does not fit',
+    marker: { symbol: 'diamond-open', color: CHECK_COLORS.OUTLIER, size, line: { color: CHECK_COLORS.OUTLIER, width: 2 } },
+    hovertemplate: 'does not fit the curve (see Checks)<extra></extra>',
+    ...axes,
+  };
+}
+
+/** Shaded volume bands (a jump's gap) on one x axis. */
+function bandShapes(marks, xref, yref) {
+  return (marks?.bands ?? []).filter((b) => Array.isArray(b) && b.length === 2 && b.every(Number.isFinite)).map(([a, b]) => ({
+    type: 'rect', xref, yref, x0: Math.min(a, b), x1: Math.max(a, b), y0: 0, y1: 1,
+    fillcolor: CHECK_COLORS.BAND, line: { width: 0 }, layer: 'below',
+  }));
+}
+
+/** The two branches' curves (dashed), each over its own volumes (+5 %).
+ *  kind 'E': E(V) from the branch's E–V fit; 'P': P(V) from its P–V fit, or
+ *  the pressure its E–V fit implies. */
+function branchTraces(branches, kind, form, axes = {}) {
+  const out = [];
+  (branches ?? []).forEach((b, i) => {
+    const [lo, hi] = b.range;
+    const pad = 0.05 * (hi - lo || hi);
+    let fn = null;
+    if (kind === 'E' && b.ev) fn = (V) => form.energy(V, ...b.ev);
+    else if (kind === 'P' && b.pv) fn = (V) => form.pressure(V, ...b.pv);
+    else if (kind === 'P' && b.ev) fn = (V) => form.pressure(V, b.ev[1], b.ev[2], b.ev[3]);
+    if (!fn) return;
+    const { xs, ys } = fitCurve(lo - pad, hi + pad, fn, 120);
+    out.push({
+      x: xs, y: ys, mode: 'lines', type: 'scatter', name: b.name,
+      line: { color: CHECK_COLORS.BRANCHES[i % 2], width: 2.5, dash: 'dot' }, ...axes,
+    });
+  });
+  return out;
+}
+
 /** ctx: { volumes, energies, evParams: [E0,V0,K0,K0Prime],
  *         form?: EOS_FORMS id (default Birch–Murnaghan 3rd order),
+ *         marks?: {outliers: number[] (indices), bands: [V, V][]} (the checks),
+ *         branches?: {name, range: [V, V], ev: [E0,V0,K0,K0'] | null, pv: [V0,K0,K0'] | null}[]
+ *           (a two-branch fit, drawn over the single one),
  *         labels?: string[] (hover text per point),
  *         currentIndex?: number | null (point shown in the viewer, ringed) } */
 export async function plotEV(plotId, ctx, isExpanded = false) {
@@ -209,8 +273,10 @@ export async function plotEV(plotId, ctx, isExpanded = false) {
   const layout = baseLayout(plotId, 'Volume (Å³)', 'Energy (eV)', isExpanded);
   const [, V0, K0, K0Prime] = evParams;
   const sizes = fontSizes(isExpanded);
+  // The two-branch view shows the branches instead of the one curve.
+  const twoBranches = !!ctx.branches?.length;
   layout.annotations = [{
-    text: paramText(form, V0, K0, K0Prime),
+    text: twoBranches ? branchText(ctx.branches, 'E') : paramText(form, V0, K0, K0Prime),
     xref: 'paper', yref: 'paper', x: 0.5, y: 0.98, xanchor: 'center', yanchor: 'top',
     showarrow: false, bgcolor: layout.legend.bgcolor, bordercolor: layout.legend.bordercolor,
     borderwidth: 1, font: { color: layout.font.color, size: sizes.annotation },
@@ -220,10 +286,14 @@ export async function plotEV(plotId, ctx, isExpanded = false) {
   /** @type {any[]} */
   const data = [
     dataTrace(volumes, energies, 'E = %{y:.6f} eV', ctx.labels, 6 * mScale),
-    { x: xs, y: ys, mode: 'lines', type: 'scatter', name: 'Fit', line: { color: COLORS.EV_FIT, width: 2 } },
+    ...(twoBranches ? [] : [{ x: xs, y: ys, mode: 'lines', type: 'scatter', name: 'Fit', line: { color: COLORS.EV_FIT, width: 2 } }]),
   ];
+  data.push(...branchTraces(ctx.branches, 'E', form));
+  const flagged = outlierTrace(volumes, energies, ctx.marks, 15 * mScale);
+  if (flagged) data.push(flagged);
   const ring = shownRing(plotId, volumes, energies, ctx.currentIndex, 13 * mScale);
   if (ring) data.push(ring);
+  layout.shapes = bandShapes(ctx.marks, 'x', 'paper');
 
   await renderInto(plotId, data, layout);
 }
@@ -250,7 +320,9 @@ export async function plotPV(plotId, ctx, isExpanded = false) {
   const vMax = Math.max(...volumes);
   const hasEvCurve = Array.isArray(evParams) && evParams.length === 4;
   if (!pvParams && !hasEvCurve) return;
-  const showPDiff = hasEvCurve && !!pvParams && showErrorPlots;
+  const twoBranches = !!ctx.branches?.length;
+  // The P difference is about the one curve: not in the two-branch view.
+  const showPDiff = hasEvCurve && !!pvParams && showErrorPlots && !twoBranches;
   const showVDiff = !!(referenceData && referenceFit && showErrorPlots);
   const sizes = fontSizes(isExpanded);
   const mScale = markerScale(isExpanded);
@@ -332,13 +404,16 @@ export async function plotPV(plotId, ctx, isExpanded = false) {
   /** @type {any[]} */
   const data = [];
   if (pressures) data.push(dataTrace(volumes, pressures, 'P = %{y:.4f} GPa', ctx.labels, 6 * mScale, onMain));
-  if (pv) {
+  if (pv && !twoBranches) {
     data.push({ x: pv.xs, y: pv.ys, mode: 'lines', type: 'scatter', name: 'P-V Fit', line: { color: COLORS.PV_FIT, width: 2 }, ...onMain });
   }
-  if (ev) {
+  if (ev && !twoBranches) {
     // Dashed next to a P-V fit; the only curve (solid) when there is none.
     data.push({ x: ev.xs, y: ev.ys, mode: 'lines', type: 'scatter', name: 'P from E-V', line: { color: COLORS.EV_FIT, width: 2, dash: pv ? 'dash' : 'solid' }, ...onMain });
   }
+  data.push(...branchTraces(ctx.branches, 'P', form, onMain));
+  const flagged = pressures ? outlierTrace(volumes, pressures, ctx.marks, 15 * mScale, onMain) : null;
+  if (flagged) data.push(flagged);
   const ring = pressures ? shownRing(plotId, volumes, pressures, ctx.currentIndex, 13 * mScale, onMain) : null;
   if (ring) data.push(ring);
 
@@ -347,13 +422,13 @@ export async function plotPV(plotId, ctx, isExpanded = false) {
   const [annoV0, annoK0, annoK0Prime] = pvParams ?? evParams.slice(1);
   const mainAnnoX = (mainXDomain[0] + mainXDomain[1]) / 2;
   layout.annotations = [{
-    text: paramText(form, annoV0, annoK0, annoK0Prime, pvParams ? '' : 'from E-V · '),
+    text: twoBranches ? branchText(ctx.branches, 'P') : paramText(form, annoV0, annoK0, annoK0Prime, pvParams ? '' : 'from E-V · '),
     xref: 'paper', yref: 'paper', x: mainAnnoX, y: domains.main[1], xanchor: 'center', yanchor: 'top',
     showarrow: false, bgcolor: layout.legend.bgcolor, bordercolor: '#666666', borderwidth: 1,
     font: { color: fontColor, size: sizes.annotation },
   }];
 
-  layout.shapes = [];
+  layout.shapes = bandShapes(ctx.marks, 'x', 'y domain');
 
   if (showPDiff) {
     const diff = fitCurve(vMin, vMax, (V) => {

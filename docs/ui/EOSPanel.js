@@ -20,7 +20,9 @@
 import {
   CONVERSION_FACTORS, detectColumns, parseReferenceData, formatParam, EOS_FORMS, DEFAULT_EOS_FORM, eosForm,
 } from '../eos/eosMath.js';
-import { fitEOS, fitReferencePV } from '../eos/eosFit.js';
+import { fitEOS, fitReferencePV, analyzeEOS } from '../eos/eosFit.js';
+import { spaceGroupChanges, cellShapeSteps, SPACEGROUP_TOLERANCES } from '../eos/eosStructureChecks.js';
+import { showPointsInLatticeAnalysis } from './LatticeAnalysisPanel.js';
 import { plotEV, plotPV, clearPlot, onEOSPointClick } from '../eos/eosPlots.js';
 import { runEOSScan } from '../eos/eosCompute.js';
 import { setRedrawHandler, setPlotVisible, getShowErrorPlots } from './EOSPlotsPanel.js';
@@ -73,7 +75,22 @@ const state = {
   // In words, what the fitted points are ("5 checked structures, each at
   // its last frame"): the source an EOS trajectory's record keeps.
   sourceLabel: '',
+  // Atoms per cell of the fitted points (the energy noise floor is per
+  // atom), or null (a data file).
+  nAtoms: null,
+  // The checks of the shown fit (runChecks): analyze_eos's result, the
+  // structural signals, whether they are running, and the two-branch view.
+  checks: null,
+  structureChecks: null,
+  checksRunning: false,
+  branchView: false,
 };
+
+/** Above this many points the leave-one-out and branch searches wait for
+ *  the Check for jumps button (the parameter checks always run). */
+const JUMP_CHECK_MAX = 150;
+/** Only the newest checks may show. */
+let checkGeneration = 0;
 
 // The "From loaded structures" choices, kept across rebuilds (a structure
 // switch rebuilds this window): which set ('auto' until picked: the checked
@@ -200,6 +217,8 @@ async function redraw(plotId) {
     form: state.pvResult?.form ?? state.evResult?.form ?? eosFormChoice,
     labels: state.frameLabels?.length === state.volumes.length ? state.frameLabels : null,
     currentIndex: state.framePoints?.length === state.volumes.length ? shownPointIndex() : null,
+    marks: checkMarks(),
+    branches: state.branchView ? branchCurves() : null,
   };
   if (plotId === 'ev-plot' && state.evResult) {
     await plotEV('ev-plot', { volumes: state.volumes, energies: state.energies, evParams: state.evResult.params, ...pointCtx }, isExpanded);
@@ -294,6 +313,7 @@ function updateTrajectoryButton(container) {
 async function clearShownFit(container) {
   state.pvResult = null;
   state.evResult = null;
+  clearChecks();
   container.querySelector('.eos-results').hidden = true;
   await Promise.all([clearPlot('ev-plot'), clearPlot('pv-plot')]);
 }
@@ -359,6 +379,8 @@ async function fitAndDisplay(container, { openPlots = true } = {}) {
     if (evResult) await redraw('ev-plot');
     await redraw('pv-plot');
     setStatus(container, unconverged || 'Fit complete.');
+    // The checks run behind the shown fit; their marks appear when done.
+    runChecks().catch((error) => console.error('EOS checks failed:', error));
     return { pvResult, evResult };
   } catch (error) {
     if (generation !== fitGeneration) return null;
@@ -411,6 +433,7 @@ async function handlePrimaryFile(container, file) {
     // A file's points are no frames, and it replaces a followed source.
     stopFollowing();
     setFramePoints(null);
+    state.nAtoms = null; // unknown: the energy noise floor is per cell
 
     const { p, e, v, headers, hasHeaders, hasEnergy } = columnData.columnInfo;
     setDataInfo(container, `${file.name}: detected columns — Pressure: ${p + 1}${hasHeaders ? ` ("${headers[p]}")` : ''}, `
@@ -532,6 +555,7 @@ export async function ingestComputedScan(scan, { potential = general.atomisticPo
     scanContainer ? scan.volumes.map((_, k) => `point ${k + 1} (frame ${k + 1})`) : null);
 
   state.sourceLabel = `computed with ${label}`;
+  state.nAtoms = scan.structures?.[0]?.atoms?.length ?? null;
   setDataInfo(container, `Computed with ${label}: ${scan.volumes.length} points`
     + (state.framePoints ? ' — click a plot point to view its structure.' : ''));
   return fitAndDisplay(container);
@@ -822,6 +846,7 @@ async function fitFromStructures({ explicit = false } = {}) {
     columnInfo: { p: 2, e: 1, v: 0, headers: null, hasHeaders: false, hasEnergy: !!dataset.energies },
   };
   const used = dataset.order.map((i) => points[i]);
+  state.nAtoms = dataset.order.map((i) => series.nAtoms[i]).find(Number.isFinite) ?? null;
   setFramePoints(used.map(({ container, step }) => ({ container, step })),
     used.map((p) => pointLabel(p, follow.source)),
     follow.source === 'selected' ? 'row' : 'frame');
@@ -908,6 +933,363 @@ onActiveStructureChange(() => {
     safeRedraw('pv-plot');
   }
 });
+
+// ---- checks: warnings, outliers, jumps ------------------------------------------
+
+function clearChecks() {
+  checkGeneration += 1;
+  state.checks = null;
+  state.structureChecks = null;
+  state.checksRunning = false;
+  state.branchView = false;
+  renderChecks();
+}
+
+/** Atoms per cell of a container's first frame, or null. */
+function atomCountOf(container) {
+  const ph = container?.store?.getFramePhysics?.(0);
+  if (ph && typeof ph.then !== 'function' && Array.isArray(ph.elements)) return ph.elements.length;
+  const s = container?.structures?.[0];
+  return Array.isArray(s?.atoms) ? s.atoms.length : null;
+}
+
+/** What point k (volume order) is, for a check's message. */
+function pointName(k) {
+  const label = state.frameLabels?.[k];
+  const v = state.volumes?.[k];
+  const at = Number.isFinite(v) ? `V = ${v.toFixed(2)} Å³` : '';
+  return label ? `${label} (${at})` : `the point at ${at}`;
+}
+
+/** The marks the checks put on the plots: points that do not fit, and the
+ *  volume gaps of a jump, a volume step or a structural change. */
+function checkMarks() {
+  const c = state.checks;
+  if (!c || c.error) return null;
+  const outliers = [...new Set((c.outliers?.points ?? []).map((p) => p.index))];
+  const bands = [];
+  if (c.transition?.found) bands.push(c.transition.volumes);
+  else for (const step of c.steps ?? []) bands.push(step.volumes);
+  const sc = state.structureChecks;
+  const vol = (k) => state.volumes[k];
+  for (const ch of sc?.spaceGroups?.changes ?? []) bands.push([vol(ch.between[0]), vol(ch.between[1])]);
+  for (const st of sc?.cellSteps ?? []) bands.push([vol(st.between[0]), vol(st.between[1])]);
+  const seen = new Set();
+  const unique = bands.filter((b) => {
+    const key = b.map((x) => x.toFixed(6)).join(':');
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+  return outliers.length || unique.length ? { outliers, bands: unique } : null;
+}
+
+/** The two branches of a found transition, as eosPlots.js draws them. */
+function branchCurves() {
+  const t = state.checks?.transition;
+  if (!t?.found) return null;
+  const vols = (idx) => idx.map((i) => state.volumes[i]);
+  return [['low_volume', 'Low-volume branch'], ['high_volume', 'High-volume branch']].map(([key, name]) => {
+    const fit = t.branches[key];
+    const v = vols(t.split[key]);
+    const ok = (r) => r && !['error', 'not-converged'].includes(r.failed) && r.params.every(Number.isFinite);
+    return {
+      name,
+      range: [Math.min(...v), Math.max(...v)],
+      ev: ok(fit.energy_volume) ? fit.energy_volume.params : null,
+      pv: ok(fit.pressure_volume) ? fit.pressure_volume.params : null,
+    };
+  });
+}
+
+/** Space groups (three tolerances) and cell-shape steps of the fitted
+ *  structures, in volume order (eos/eosStructureChecks.js). */
+async function structureChecksFor(points) {
+  const series = await latticePointSeries(points);
+  const cellSteps = cellShapeSteps(series);
+  let spaceGroups = null;
+  try {
+    const moyo = await import('./BackendPanel/MoyoWASM.js');
+    const { hallEntry } = await import('./BackendPanel/hallSymbols.js');
+    await moyo.ensureMoyoReady();
+    const groups = [];
+    for (const p of points) {
+      const frame = await Promise.resolve(p.container.frameAtDetached(p.step));
+      groups.push(SPACEGROUP_TOLERANCES.map((tolerance) => {
+        try {
+          const { dataset } = moyo.moyoDataset(frame, tolerance);
+          return { number: dataset.number, hm: hallEntry(dataset.hall_number)?.hm ?? String(dataset.number) };
+        } catch {
+          return null;
+        }
+      }));
+    }
+    spaceGroups = spaceGroupChanges(groups);
+  } catch (error) {
+    console.warn('Space groups for the EOS checks failed:', error);
+  }
+  return { cellSteps, spaceGroups };
+}
+
+/**
+ * Check the shown fit (eos_analysis.py analyze_eos, in the fit's form): the
+ * parameter warnings always; the points that do not fit and a jump (two
+ * branches) up to JUMP_CHECK_MAX points, or when `jumps` is true; and, for
+ * points that are structures, their space groups and cell shapes. Runs
+ * behind the shown fit: the results land in the Checks list and as marks
+ * on the plots. Resolves when done (or superseded).
+ * @param {{jumps?: boolean}} [options]
+ */
+export async function runChecks({ jumps } = {}) {
+  const generation = ++checkGeneration;
+  const fitGen = fitGeneration;
+  state.checks = null;
+  state.structureChecks = null;
+  state.branchView = false;
+  if (!state.volumes?.length || !(state.pvResult || state.evResult)) {
+    renderChecks();
+    return;
+  }
+  const n = state.volumes.length;
+  const doJumps = jumps ?? n <= JUMP_CHECK_MAX;
+  state.checksRunning = true;
+  renderChecks();
+  const form = state.evResult?.form ?? state.pvResult?.form ?? eosFormChoice;
+  const points = state.framePoints?.length === n ? state.framePoints.slice() : null;
+  try {
+    const [analysis, structural] = await Promise.all([
+      analyzeEOS(state.volumes, state.energies, state.pressures, { form, nAtoms: state.nAtoms, jumps: doJumps }),
+      points ? structureChecksFor(points) : Promise.resolve(null),
+    ]);
+    if (generation !== checkGeneration || fitGen !== fitGeneration) return;
+    state.checks = analysis ? { ...analysis, jumpsSkipped: !doJumps } : { error: 'The checks could not run (details in the browser console).' };
+    state.structureChecks = structural;
+  } catch (error) {
+    if (generation !== checkGeneration) return;
+    state.checks = { error: error.message || String(error) };
+  } finally {
+    if (generation === checkGeneration) state.checksRunning = false;
+  }
+  renderChecks();
+  safeRedraw('ev-plot');
+  safeRedraw('pv-plot');
+}
+
+/** The checks' findings as list items: {kind: 'warn' | 'note' | 'ok', text}. */
+function checkItems() {
+  const c = state.checks;
+  if (!c) return [];
+  if (c.error) return [{ kind: 'warn', text: c.error }];
+  const items = [];
+  const quantityName = { energy: 'energy', pressure: 'pressure' };
+  const t = c.transition ?? {};
+  if (t.found) {
+    const [a, b] = t.between.map((i) => pointName(i));
+    let text = `Two branches, a jump between ${a} and ${b}: two EOS branches predict the points `
+      + `${t.improvement >= 100 ? '100+' : t.improvement.toFixed(0)}× better than one curve.`;
+    if (Number.isFinite(t.pressure)) {
+      text += t.pressure_method === 'enthalpy'
+        ? ` The branches' enthalpies cross at ${t.pressure.toFixed(2)} GPa`
+        : ` The jump lies between the two points' pressures, about ${t.pressure.toFixed(2)} GPa`;
+      text += Number.isFinite(t.delta_volume) ? `, with a volume collapse of ${t.delta_volume.toFixed(2)} Å³.` : '.';
+    }
+    items.push({ kind: 'warn', text, transition: true });
+  }
+  for (const p of c.outliers?.points ?? []) {
+    items.push({
+      kind: 'warn',
+      text: `${pointName(p.index)} does not fit${p.branch ? ' its branch' : ''}: left out, its ${quantityName[p.quantity]} `
+        + `misses the curve by ${p.score.toFixed(1)}× the scatter (a failed relaxation, or another phase?).`,
+    });
+  }
+  if (!t.found) {
+    // A step next to a point already flagged is that point, said once.
+    const flagged = new Set((c.outliers?.points ?? []).map((p) => p.index));
+    for (const step of c.steps ?? []) {
+      if (step.between.some((i) => flagged.has(i))) continue;
+      items.push({
+        kind: 'warn',
+        text: `The volume step between ${pointName(step.between[0])} and ${pointName(step.between[1])} is `
+          + `${step.ratio.toFixed(0)}× what the compressibility predicts for its pressure step: a jump?`,
+      });
+    }
+  }
+  const params = (c.warnings ?? []).filter((w) => w.code !== 'TRANSITION'); // the jump is said above
+  if (t.found && params.length) {
+    // One curve across a jump has meaningless parameters: their warnings
+    // follow from the jump, so they fold into one note.
+    items.push({
+      kind: 'note',
+      text: `The single curve's parameters are not meaningful across the jump (${params.length} warning${params.length === 1 ? '' : 's'} `
+        + 'about them left out); Fit two branches shows each branch\'s.',
+    });
+  } else {
+    // The same warning from both fits, said once.
+    const byText = new Map();
+    for (const w of params) {
+      const rest = w.fit ? w.message.slice(w.fit.length + 2) : w.message;
+      const key = `${w.code}|${rest}`;
+      if (byText.has(key)) byText.get(key).fits.push(w.fit);
+      else byText.set(key, { fits: [w.fit], rest, message: w.message });
+    }
+    for (const { fits, rest, message } of byText.values()) {
+      items.push({ kind: 'warn', text: fits.length > 1 ? `${fits.join(' and ')}: ${rest}` : message });
+    }
+  }
+  const sc = state.structureChecks;
+  for (const ch of sc?.spaceGroups?.changes ?? []) {
+    items.push({
+      kind: 'warn', structural: true,
+      text: `The space group changes between ${pointName(ch.between[0])} (${ch.from.hm}, ${ch.from.number}) and `
+        + `${pointName(ch.between[1])} (${ch.to.hm}, ${ch.to.number}), at all three tolerances (0.001–0.1 Å).`,
+    });
+  }
+  const sensitive = sc?.spaceGroups?.sensitive ?? [];
+  if (sensitive.length) {
+    const first = sensitive[0];
+    const groupsText = first.groups.map((g, i) => `${g.number} at ${SPACEGROUP_TOLERANCES[i]} Å`).join(', ');
+    items.push({
+      kind: 'note',
+      text: `The space group of ${pointName(first.index)}${sensitive.length > 1 ? ` and ${sensitive.length - 1} more point(s)` : ''} `
+        + `depends on the tolerance (${groupsText}): not counted as a change.`,
+    });
+  }
+  for (const st of sc?.cellSteps ?? []) {
+    const fmt = (v) => (st.unit === '°' ? `${v.toFixed(2)}°` : v.toFixed(4));
+    items.push({
+      kind: 'warn', structural: true,
+      text: `${st.label} jumps between ${pointName(st.between[0])} and ${pointName(st.between[1])} `
+        + `(${fmt(st.from)} → ${fmt(st.to)}, ${Number.isFinite(st.ratio) && st.ratio < 100 ? `${st.ratio.toFixed(0)}×` : '100+×'} the typical step).`,
+    });
+  }
+  if (c.jumpsSkipped) {
+    items.push({ kind: 'note', skipped: true, text: `The outlier and jump checks wait for a click with ${c.n_points} points (they refit the curve about ${c.n_points * 3} times).` });
+  } else {
+    if (!c.outliers?.checked && c.outliers?.reason) items.push({ kind: 'note', text: `Outlier check: ${c.outliers.reason}.` });
+    if (!t.checked && t.reason) items.push({ kind: 'note', text: `Jump check: ${t.reason}.` });
+  }
+  if (!items.some((i) => i.kind === 'warn')) {
+    items.unshift({ kind: 'ok', text: `No outliers, jumps or unusual parameters (${c.n_points} points).` });
+  }
+  return items;
+}
+
+/** A parameter with its error, for the two-branch table. */
+function branchParam(r, key, digits = 3) {
+  const i = (r?.params?.length === 4 ? ['E0', 'V0', 'K0', 'K0Prime'] : ['V0', 'K0', 'K0Prime']).indexOf(key);
+  if (!r || i < 0 || !Number.isFinite(r.params[i])) return '–';
+  if (r.fixed?.[i]) return `${r.params[i]} (fixed)`;
+  const err = r.errors?.[i];
+  return Number.isFinite(err) ? `${r.params[i].toFixed(digits)} ± ${err.toFixed(digits)}` : r.params[i].toFixed(digits);
+}
+
+/** Fill the Checks list (and the two-branch table when shown). */
+function renderChecks() {
+  const body = builtBody();
+  const box = body?.querySelector('.eos-checks');
+  if (!box) return;
+  box.replaceChildren();
+  const add = (tag, cls, text) => {
+    const el = document.createElement(tag);
+    if (cls) el.className = cls;
+    if (text !== undefined) el.textContent = text;
+    box.appendChild(el);
+    return el;
+  };
+  const head = add('h4', 'eos-checks-title', 'Checks');
+  head.title = 'Each point predicted by a fit to the others (flagged at 4× the scatter, never less than 1 meV/atom or 0.1 GPa); '
+    + 'two EOS branches against one curve (needs 5 points per branch for P–V, 6 for E–V); K₀ up to 500 GPa, K₀′ 1–12, '
+    + 'at most 30 % volume loss from 0 to 10 GPa; space groups at 0.001, 0.01 and 0.1 Å; cell-shape steps.';
+  if (state.checksRunning) {
+    add('div', 'eos-check eos-check-note', 'Checking the fit for outliers and jumps…');
+    return;
+  }
+  if (!state.checks) return;
+  const items = checkItems();
+  const list = add('ul', 'eos-check-list');
+  for (const item of items) {
+    const li = document.createElement('li');
+    li.className = `eos-check eos-check-${item.kind}`;
+    li.textContent = item.text;
+    list.appendChild(li);
+  }
+  const actions = add('div', 'eos-primary-actions-row eos-check-actions');
+  const button = (id, text, title, onClick) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.id = id;
+    b.className = 'eos-pane-btn';
+    b.textContent = text;
+    b.title = title;
+    b.addEventListener('click', onClick);
+    actions.appendChild(b);
+  };
+  if (items.some((i) => i.skipped)) {
+    button('eosRunJumpsBtn', 'Check for jumps', 'Run the outlier and jump checks on all points', () => {
+      runChecks({ jumps: true }).catch((error) => console.error(error));
+    });
+  }
+  // Anything flagged: the structures may show it.
+  if (state.framePoints?.length === state.volumes?.length && items.some((i) => i.kind === 'warn')) {
+    button('eosShowLatticeBtn', 'Show in Lattice Analysis',
+      'Open Lattice Analysis on the same structures, to see how their cell changes across the flagged points', () => {
+        showPointsInLatticeAnalysis({
+          points: state.framePoints, labels: state.frameLabels ?? [],
+          sortBy: state.pressures ? 'pressure' : 'volume',
+        });
+      });
+  }
+  const t = state.checks.transition;
+  if (t?.found && !state.branchView) {
+    button('eosFitBranchesBtn', 'Fit two branches', 'Show the two branches\' fits and where they meet', () => {
+      state.branchView = true;
+      renderChecks();
+      safeRedraw('ev-plot');
+      safeRedraw('pv-plot');
+    });
+  }
+  if (t?.found && state.branchView) {
+    const table = document.createElement('table');
+    table.className = 'result-table eos-result-table eos-branch-table';
+    const branches = [t.branches.low_volume, t.branches.high_volume];
+    const fitOf = (b) => b.energy_volume ?? b.pressure_volume;
+    const rows = [
+      ['', 'Low volume', 'High volume'],
+      ['V₀ (Å³)', ...branches.map((b) => branchParam(fitOf(b), 'V0'))],
+      ['K₀ (GPa)', ...branches.map((b) => branchParam(fitOf(b), 'K0', 2))],
+      ['K₀′', ...branches.map((b) => branchParam(fitOf(b), 'K0Prime'))],
+      ...(branches[0].energy_volume ? [['E₀ (eV)', ...branches.map((b) => branchParam(b.energy_volume, 'E0', 4))]] : []),
+      ['Points', String(t.split.low_volume.length), String(t.split.high_volume.length)],
+    ];
+    rows.forEach((cells, r) => {
+      const tr = document.createElement('tr');
+      for (const text of cells) {
+        const cell = document.createElement(r === 0 ? 'th' : 'td');
+        cell.textContent = text;
+        tr.appendChild(cell);
+      }
+      table.appendChild(tr);
+    });
+    box.insertBefore(table, actions);
+    const note = document.createElement('div');
+    note.className = 'eos-fit-stats eos-branch-note';
+    note.textContent = (Number.isFinite(t.pressure)
+      ? (t.pressure_method === 'enthalpy'
+        ? `Transition pressure ≈ ${t.pressure.toFixed(2)} GPa, where the branches' enthalpies cross`
+        : `Transition between the neighbouring points' pressures, ≈ ${t.pressure.toFixed(2)} GPa`)
+        + (Number.isFinite(t.delta_volume) ? `; volume collapse ${t.delta_volume.toFixed(2)} Å³.` : '.')
+      : 'The branches\' enthalpies do not cross in the range of the points.')
+      + ' A relaxation series that starts each point from the previous one can stay on a branch past the '
+      + 'transition (hysteresis): the jump in the points is where the run switched, the enthalpy crossing the equilibrium.';
+    box.insertBefore(note, actions);
+    button('eosOneFitBtn', 'Back to one fit', 'Hide the two branches', () => {
+      state.branchView = false;
+      renderChecks();
+      safeRedraw('ev-plot');
+      safeRedraw('pv-plot');
+    });
+  }
+}
 
 // ---- EOS trajectory ----------------------------------------------------------
 
@@ -1008,6 +1390,7 @@ export async function showStoredEOS(container) {
   state.pvResult = fit.pvResult;
   state.evResult = fit.evResult;
   state.sourceLabel = fit.source;
+  state.nAtoms = atomCountOf(container);
   setFramePoints(fit.volumes.map((_, step) => ({ container, step })),
     fit.names ?? fit.volumes.map((_, k) => `frame ${k + 1}`));
   // The reference data saved with it replace the window's; without any,
@@ -1036,6 +1419,7 @@ export async function showStoredEOS(container) {
   if (fit.evResult) await redraw('ev-plot');
   await redraw('pv-plot');
   setStatus(body, `Saved ${eosForm(fit.form).label} fit shown. Pick another equation of state to refit its points.`);
+  runChecks().catch((error) => console.error('EOS checks failed:', error));
   return true;
 }
 
@@ -1275,6 +1659,7 @@ export function addEOSPanel(target = 'cvPanelBody-eos') {
     </div>
 
     <div class="eos-results control-group" hidden>
+      <div class="eos-checks"></div>
       <div class="eos-pv-results">
         <h4 id="eos-pv-title">P-V Fit</h4>
         <table class="result-table eos-result-table">

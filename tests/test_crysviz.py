@@ -535,6 +535,7 @@ class PackagingMetadataTests(unittest.TestCase):
             "qt": ["pywebview[qt]>=6.2,<7"],
             "gtk": ["pywebview[gtk]>=6.2,<7"],
             "mcp": ["mcp>=2.3,<3"],
+            "eos": ["numpy>=1.24", "scipy>=1.10"],
         })
 
     def test_generated_frontend_directories_are_excluded(self):

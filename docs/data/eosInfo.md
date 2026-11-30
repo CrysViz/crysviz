@@ -42,6 +42,37 @@ fit); switching it refits the data on show.
   determined.
 - *Vinet* — fits E₀, V₀, K₀ and K₀′; often the better form under strong compression.
 
+## Checks
+
+Every fit is checked in the background, and the **Checks** list at the top of the results says what
+it found; flagged points are marked on the plots (open diamonds) and a jump's volume gap is shaded.
+
+- **Points that do not fit.** Each point is predicted by a fit to all the others (leave-one-out). A
+  point that this misses by more than 4× the scatter of that fit (never less than 1 meV per atom for
+  energies, 0.1 GPa for pressures) is flagged — a failed relaxation, or a point of another phase.
+  Needs 6 points.
+- **A jump: two branches.** Every split between neighbouring volumes is fitted as two EOS branches;
+  when two branches predict the points left out far better (4×) than one curve, the jump is reported
+  with the transition pressure — where the two branches' enthalpies cross — and the volume collapse.
+  **Fit two branches** shows both branches' fits; **Back to one fit** returns. A relaxation series
+  that starts each point from the previous one can stay on a phase past the transition (hysteresis):
+  the jump in the points is where the run switched, the enthalpy crossing the equilibrium transition.
+  Needs 5 points per branch for P–V data (6 for E–V only).
+- **Volume steps.** With pressures, a volume step between neighbours much larger than the material's
+  compressibility predicts for the pressure step hints at a jump, even with few points.
+- **Parameters.** K₀ not positive or above 500 GPa (diamond is about 440); K₀′ outside 1–12; V₀
+  outside the fitted volumes (extrapolated); a curve so soft that the volume shrinks by more than 30 %
+  from 0 to 10 GPa; E–V and P–V fits disagreeing on V₀ or K₀ by more than 5 %; a parameter whose
+  error is half its value or more.
+- **Structures** (a fit of loaded structures): each point's space group is found at three tolerances
+  (0.001, 0.01 and 0.1 Å) — a change counts only when it holds at all three, and a group that depends
+  on the tolerance is named but not counted — and a step in c/a, b/a or an angle much larger than the
+  typical one is reported. **Show in Lattice Analysis** opens Lattice Analysis on the same structures,
+  against pressure.
+
+Up to 150 points the checks run by themselves; with more, **Check for jumps** runs the outlier and
+jump checks. The same checks are in Python: `from crysviz.eos import analyze_eos`.
+
 ## EOS trajectory
 
 **Create EOS trajectory…** (under the fit results) turns a fit of structures — loaded or computed —

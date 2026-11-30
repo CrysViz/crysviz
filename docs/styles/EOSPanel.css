@@ -156,6 +156,58 @@
   padding: var(--sp-3) 0 0;
 }
 
+/* The Checks list at the top of the results (EOSPanel.js renderChecks):
+   one line per finding, a coloured edge says what kind. */
+.eos-checks:empty {
+  display: none;
+}
+
+.eos-checks {
+  margin-bottom: var(--sp-4);
+}
+
+.eos-check-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+
+.eos-check {
+  font-size: var(--fs-sm);
+  line-height: var(--lh-normal);
+  padding: var(--sp-1) var(--sp-2);
+  border-left: 3px solid var(--panel-border);
+  color: var(--panel-fg);
+}
+
+.eos-check-warn {
+  border-left-color: var(--warn);
+}
+
+.eos-check-ok {
+  border-left-color: var(--ok);
+}
+
+.eos-check-note {
+  color: var(--muted-fg);
+}
+
+.eos-check-actions {
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+}
+
+.eos-branch-table {
+  margin-top: var(--sp-3);
+}
+
+.eos-branch-note {
+  margin-top: var(--sp-2);
+}
+
 .eos-ref-info {
   margin-top: var(--sp-2);
   font-size: var(--fs-sm);
