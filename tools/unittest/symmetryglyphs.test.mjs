@@ -18,7 +18,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  LINE_STYLES, PLANE_RULE, SCREW_RULE, SYMBOL_SIZES, barbCount, dashPattern, edgeLineStyle, edgeMarks,
+  LINE_STYLES, PLANE_RULE, SCREW_RULE, SYMBOL_SIZES, barbCount, dashIntervals, dashPattern, edgeLineStyle, edgeMarks,
   letterLineStyle, linePattern, planeEdgeStyles, pointSymbol, screwBarbs, screwHand, screwTurn, shapePolygons,
   symbolGlyph, symbolGlyphSvg, symbolMeaning, symbolOutline,
 } from '../../docs/render/symmetrySymbols.js';
@@ -228,6 +228,12 @@ test('a line style per glide, read along the line and along the view, as Table 1
   // A general glide with both parts, no quarter-and-quarter: n's line, the
   // Tables' nearest for one glide with two parts.
   assert.deepEqual(style([[0, 0.5, 0.25]], B, C), { style: 'dash-dot', arrow: 0 });
+  // Told it is (or is not) a d - as the drawing does, from the letter - the
+  // arrows follow that, not the quarters: in a doubled cell an n's glide is
+  // a quarter of each cell vector, and a d's an eighth.
+  assert.deepEqual(edgeLineStyle([[0, 0.25, 0.25]], B, C, false), { style: 'dash-dot', arrow: 0 });
+  assert.deepEqual(edgeLineStyle([[0, 0.125, -0.125]], B, C, true), { style: 'dash-dot', arrow: -1 });
+  assert.deepEqual(edgeLineStyle([[0, 0, 0.125]], B, C, true), { style: 'dotted', arrow: 0 }, 'no part along the line, no arrow');
 });
 
 test('each edge of an outline is styled for the plane seen edge-on along it', () => {
@@ -289,9 +295,27 @@ test('the line styles and their marks', () => {
   assert.equal(marked.strokes.length + marked.arrows.length, plain.strokes.length);
   const dashes = plain.strokes.filter(([a, b]) => b - a > 0.3);
   const mid = dashes[Math.floor(dashes.length / 2)];
-  assert.ok(marked.arrows.some(([a, b]) => a === mid[0] && b === mid[1]), 'the middle dash is an arrow');
-  assert.equal(marked.arrows.length, dashes.filter((_, i) => (i - Math.floor(dashes.length / 2)) % 3 === 0).length);
+  assert.ok(dashes.length % 2 === 1 && marked.arrows.some(([a, b]) => a === mid[0] && b === mid[1]),
+    'the middle dash is an arrow');
+  assert.equal(marked.arrows.length, 3, 'every third dash out from it: 9 dashes, arrows on the 2nd, 5th and 8th');
   assert.deepEqual(edgeMarks(2, 'solid', 0.5), { strokes: [[0, 2]], arrows: [] });
+  // A line reads the same from either end - it starts and ends with a dash -
+  // so a plane's opposite edges, falling on one line seen edge-on, put their
+  // marks on each other's and not in each other's gaps; d's arrows too.
+  const key = (marks) => marks.map(([a, b]) => `${a.toFixed(9)}:${b.toFixed(9)}`).join(' ');
+  const flip = (marks, length) => marks.map(([a, b]) => [length - b, length - a]).reverse();
+  for (const style of ['dashed', 'dotted', 'dash-dot', 'dash-dot-dot']) {
+    for (const length of [0.3, 1, 2.6, 5.43, 7.1, 10]) {
+      const marks = dashIntervals(length, linePattern(style, 0.5));
+      assert.equal(key(flip(marks, length)), key(marks), `${style}, ${length}: the same from either end`);
+      assert.ok(marks[0][2] === 0 && marks[marks.length - 1][2] === 0, `${style}, ${length}: a dash at each end`);
+      assert.ok(marks.every(([a, b]) => a >= -1e-12 && b <= length + 1e-12 && b > a), `${style}, ${length}: on the line`);
+      for (const n of [10, 11]) {
+        const arrows = edgeMarks(length * n / 5, style, 0.5, 1).arrows;
+        assert.equal(key(flip(arrows, length * n / 5)), key(arrows), `${style}: arrows the same from either end`);
+      }
+    }
+  }
 });
 
 test('the key\'s plane tiles show the scene\'s edges, and the rule says how to read them', () => {

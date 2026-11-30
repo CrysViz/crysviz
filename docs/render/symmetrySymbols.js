@@ -323,18 +323,21 @@ export function dashPattern(letterOrStyle, dash) {
  * Where the marks of `pattern` ([dash, gap, dash, gap, ...], repeated) fall
  * along a line of `length`, centred on it: [[from, to, k], ...], k the mark's
  * index in the pattern (0 the dash, 2 and 4 the dots of a dash-dot line).
+ * Whole repeats and one more dash, so the line starts and ends with a dash
+ * and reads the same from either end: a plane's opposite edges, seen
+ * edge-on, fall on one line and their marks on each other, not in each
+ * other's gaps.
  */
 export function dashIntervals(length, pattern) {
   if (!(length > 1e-9)) return [];
   const period = pattern.reduce((a, b) => a + b, 0);
-  const lastGap = pattern[pattern.length - 1];
-  const count = Math.max(1, Math.floor((length + lastGap) / period));
-  let at = (length - (count * period - lastGap)) / 2;
+  const count = Math.max(0, Math.floor((length - pattern[0]) / period));
+  let at = (length - (count * period + pattern[0])) / 2;
+  if (at < 0) return [[0, length, 0]];
   const out = [];
-  for (let i = 0; i < count; i += 1) {
-    for (let k = 0; k < pattern.length; k += 2) {
-      const end = Math.min(length, at + pattern[k]);
-      if (at >= 0 && end > at) out.push([at, end, k]);
+  for (let i = 0; i <= count; i += 1) {
+    for (let k = 0; k < (i < count ? pattern.length : 1); k += 2) {
+      out.push([at, at + pattern[k], k]);
       at += pattern[k] + pattern[k + 1];
     }
   }
@@ -345,16 +348,18 @@ export function dashIntervals(length, pattern) {
  * The marks of one outline edge of `length` in `style`: `strokes` [[from,
  * to]] to draw as line, and for a d (`arrow` +1 towards the edge's end, -1
  * towards its start) `arrows` [[from, to]], dashes drawn as arrowheads
- * pointing that way instead - every third dash, the middle one among them,
- * as the Tables' "–·–·◄·–" puts one now and then along the line.
+ * pointing that way instead - every third dash counted out from the middle
+ * one (the middle two of an even count), as the Tables' "–·–·◄·–" puts one
+ * now and then along the line; the same dashes from either end.
  */
 export function edgeMarks(length, style, dash, arrow = 0) {
   const pattern = linePattern(style, dash);
   if (!pattern) return { strokes: length > 1e-9 ? [[0, length]] : [], arrows: [] };
   const marks = dashIntervals(length, pattern);
   const dashes = marks.filter((m) => m[2] === 0);
-  const mid = Math.floor(dashes.length / 2);
-  const isArrow = new Set(arrow ? dashes.filter((_, i) => (i - mid) % 3 === 0) : []);
+  const n = dashes.length;
+  const middle = Math.floor((n - 1) / 2);
+  const isArrow = new Set(arrow ? dashes.filter((_, i) => (middle - Math.min(i, n - 1 - i)) % 3 === 0) : []);
   return {
     strokes: marks.filter((m) => !isArrow.has(m)).map(([from, to]) => [from, to]),
     arrows: [...isArrow].map(([from, to]) => [from, to]),
@@ -395,18 +400,21 @@ function fold(x) {
  * glide e - split into their parts along the line and along the view, in
  * lattice periods (both directions in the plane, as lattice vectors in the
  * same basis as the glides). Only along the line: dashed; only along the
- * view: dotted; both, a quarter each: d's dash-dot with arrows, `arrow` +1
- * pointing along `along` (-1 against it) - the way whose part along the view,
- * counted up `across` in its positive sense, is positive (a d glide is half a
- * centring vector, so g and -g are the same glide); both otherwise: dash-dot,
- * as for n (also a general glide g, the Tables' nearest line for one glide
- * with two parts); two glides: dash-dot-dot; none: solid.
+ * view: dotted; both: dash-dot, as for n (and for a general glide g, the
+ * Tables' nearest line for one glide with two parts), with arrows for d,
+ * `arrow` +1 pointing along `along` (-1 against it) - the way whose part
+ * along the view, counted up `across` in its positive sense, is positive (a
+ * d glide is half a centring vector, so g and -g are the same glide); two
+ * glides: dash-dot-dot; none: solid.
  * @param {number[][]} glides
  * @param {number[]} along
  * @param {number[]} across
+ * @param {boolean | null} [diamond] whether the plane is a d; by default, a
+ *   glide of a quarter period each way is (in a supercell, say, that test
+ *   would take an n for a d, so the drawing passes the letter)
  * @returns {{style: string, arrow: number}}
  */
-export function edgeLineStyle(glides, along, across) {
+export function edgeLineStyle(glides, along, across, diamond = null) {
   const real = glides.filter((g) => g.some((x) => Math.abs(x) > 1e-6));
   if (!real.length) return { style: 'solid', arrow: 0 };
   if (real.length > 1) return { style: 'dash-dot-dot', arrow: 0 };
@@ -427,8 +435,8 @@ export function edgeLineStyle(glides, along, across) {
   if (zero(alpha) && zero(beta)) return { style: 'solid', arrow: 0 };
   if (zero(beta)) return { style: 'dashed', arrow: 0 };
   if (zero(alpha)) return { style: 'dotted', arrow: 0 };
-  if (quarter(alpha) && quarter(beta)) return { style: 'dash-dot', arrow: Math.sign(alpha * beta) };
-  return { style: 'dash-dot', arrow: 0 };
+  const isDiamond = diamond ?? (quarter(alpha) && quarter(beta));
+  return { style: 'dash-dot', arrow: isDiamond ? Math.sign(alpha * beta) : 0 };
 }
 
 /**
@@ -440,9 +448,10 @@ export function edgeLineStyle(glides, along, across) {
  * @param {number[][]} polygon the outline's vertices, fractional, in order
  * @param {number[][]} glides the plane's glide vectors, fractional (none or a zero one for a mirror)
  * @param {number[][]} [lattice] row-major cell vectors, to judge right angles (fractional axes if left out)
+ * @param {boolean | null} [diamond] whether the plane is a d (edgeLineStyle)
  * @returns {Array<{style: string, arrow: number}>} per edge k, from vertex k to k+1
  */
-export function planeEdgeStyles(polygon, glides, lattice = null) {
+export function planeEdgeStyles(polygon, glides, lattice = null, diamond = null) {
   const n = polygon.length;
   const dirs = polygon.map((p, k) => latticeDirection(polygon[(k + 1) % n].map((x, i) => x - p[i])));
   const cart = (v) => (lattice ? [0, 1, 2].map((j) => v.reduce((s, x, i) => s + x * lattice[i][j], 0)) : v);
@@ -459,7 +468,7 @@ export function planeEdgeStyles(polygon, glides, lattice = null) {
       const cos = Math.abs(dot(u, units[k]));
       if (cos < best) { best = cos; across = dirs[j]; }
     });
-    return across ? edgeLineStyle(glides, along, across) : { style: 'dash-dot', arrow: 0 };
+    return across ? edgeLineStyle(glides, along, across, diamond) : { style: 'dash-dot', arrow: 0 };
   });
 }
 
@@ -753,7 +762,7 @@ export const GLYPH_HALF = 1.75;
 // A plane's glyph: a square of plane face on, sized to the axis symbols.
 const TILE_HALF = 1.3;
 const TILE_LINE = 0.17;
-const TILE_DASH = 0.5;
+const TILE_DASH = 0.45;
 const TILE_LETTER = 1.15;
 const TILE_FACE_ALPHA = 0.28;
 /** Half the base of a d's arrowhead on the tile. */

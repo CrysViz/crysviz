@@ -562,7 +562,10 @@ function buildPlane(shape, element, lattice, size) {
   // dotted, dash-dot (with arrowheads for d) or dash-dot-dot for a glide.
   const edges = shape.layer('solid', tint);
   const glides = element.kind === 'mirror' ? [] : (element.glides ?? (element.glide ? [element.glide] : []));
-  const styles = planeEdgeStyles(element.polygon, glides, lattice);
+  // d by its letter, not by its glide's quarters: in a supercell an n's
+  // glide is a quarter of the drawn cell's vectors too.
+  const diamond = element.symbol === 'd' || element.conventionalSymbol === 'd';
+  const styles = planeEdgeStyles(element.polygon, glides, lattice, diamond);
   const normal = polygonNormal(corners);
   for (let k = 0; k < corners.length; k += 1) {
     const a = corners[k];
