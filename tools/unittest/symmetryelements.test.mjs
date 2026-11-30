@@ -86,6 +86,29 @@ const Im3m = group('x+1/2,y+1/2,z+1/2', '-y,x,z', 'z,x,y', '-x,-y,-z');
 const I41amd = group('x+1/2,y+1/2,z+1/2', '-x+1/2,-y,z+1/2', '-y+1/4,x+3/4,z+1/4', '-x+1/2,y,-z+1/2', '-x,-y,-z');
 const Fd3m = group('x,y+1/2,z+1/2', 'x+1/2,y,z+1/2', '-x+3/4,-y+1/4,z+1/2', '-x+1/4,y+1/2,-z+3/4',
   'z,x,y', 'y+3/4,x+1/4,-z+1/2', '-x,-y,-z');
+const Ia3d = group('x+1/2,y+1/2,z+1/2', 'z,x,y', '-x+1/2,-y,z+1/2', '-x,y+1/2,-z+1/2', 'y+3/4,x+1/4,-z+1/4',
+  '-x,-y,-z');
+const P4bm = group('-y,x,z', 'x+1/2,-y+1/2,z');
+const P6mm = group('x-y,x,z', '-y,-x,z');
+const Pn3n = group('z,x,y', '-y+1/2,x,z', '-x+1/2,-y+1/2,z', '-x,-y,-z'); // origin choice 2
+const I4mcm = group('x+1/2,y+1/2,z+1/2', '-y,x,z', '-x,y,-z+1/2', '-x,-y,-z');
+
+/** The same group with its origin moved: x' = x + s, so (W, w) -> (W, w + s - W s). */
+function shiftOrigin(ops, s) {
+  return ops.map(({ rotation: W, translation: w }) => ({
+    rotation: W,
+    translation: w.map((t, i) => wrap(t + s[i] - (W[3 * i] * s[0] + W[3 * i + 1] * s[1] + W[3 * i + 2] * s[2]))),
+  }));
+}
+
+/** Distinct elements of the group (lattice classes) per symbol, e.g. {"m": 6, "2_1": 12}. */
+function classesBySymbol(ops) {
+  const out = {};
+  for (const c of groupByLatticeTranslation(symmetryElementsInCell(ops))) {
+    out[c.representative.symbol] = (out[c.representative.symbol] ?? 0) + 1;
+  }
+  return Object.fromEntries(Object.entries(out).sort());
+}
 
 const near = (a, b, tol = 1e-5) => Math.abs(a - b) < tol;
 const nearVec = (a, b, tol = 1e-5) => a.every((v, i) => near(v, b[i], tol));
@@ -349,10 +372,93 @@ test('screw handedness and the double glide e', () => {
   assert.deepEqual(e.map((el) => `${el.symbol} ${el.locus}`).sort(), ['e z=¼', 'e z=¾']);
 });
 
+// --- -1 at a -3 whose axis only grazes the cell ------------------------------
+
+test('every inversion centre of Ia-3d and Fd-3m is a -3: no stray -1, wherever the origin is', () => {
+  // The -3 points of garnet's and diamond's groups lie on cell corners and
+  // faces, where some -3 axes leave the cell at once. Those -3s are not drawn,
+  // but the -1 there is still theirs.
+  const generic = [0.137, 0.291, 0.413];
+  const fd1 = shiftOrigin(Fd3m, [-1 / 8, -1 / 8, -1 / 8]); // origin choice 1: -43m at the origin
+  for (const [name, ops] of [['Ia-3d', Ia3d], ['Fd-3m o2', Fd3m], ['Fd-3m o1', fd1]]) {
+    const els = symmetryElementsInCell(ops);
+    assert.equal(of(els, (e) => e.symbol === '-1').length, 0, `${name}: no -1`);
+    assert.deepEqual(classesBySymbol(ops), classesBySymbol(shiftOrigin(ops, generic)), `${name}: origin shift`);
+  }
+  const ia = symmetryElementsInCell(Ia3d);
+  assert.equal(groupByLatticeTranslation(ia).length, 148);
+  // (0,0,1): the -3 along [111] there runs straight out of the cell. Its
+  // centre is still drawn, as a copy of the -3 at the origin.
+  const corner = of(ia, (e) => e.point.join() === '0,0,1' && e.family === 'inversion');
+  assert.equal(corner.length, 1);
+  assert.ok(corner[0].symbol === '-3' && corner[0].centre && corner[0].centreOnly && corner[0].segment === null,
+    JSON.stringify(corner[0]));
+  assert.ok(corner[0].operations.includes('-x,-y,-z+2'), corner[0].operations.join(' '));
+  const origin = of(ia, (e) => e.symbol === '-3' && e.point.join() === '0,0,0');
+  assert.equal(origin.length, 1);
+  assert.equal(origin[0].classKey, corner[0].classKey, 'one class: the list counts it with the -3 at the origin');
+  assert.ok(!origin[0].centreOnly && origin[0].segment);
+  assert.equal(groupByLatticeTranslation(symmetryElementsInCell(Fd3m)).length, 260);
+});
+
+test('origin shifts never change what the group has, for every setting in the symmetry data', () => {
+  const data = JSON.parse(readFileSync(new URL('../../docs/data/symmetry_basics.json', import.meta.url), 'utf8'));
+  const generic = [0.137, 0.291, 0.413];
+  let checked = 0;
+  for (const sg of data.spacegroups) {
+    const ops = sg.symops_xyz.map(parseXyz);
+    const name = `${sg.it_number} ${sg.hm_short} ${sg.it_coordinate_system_code}`;
+    assert.deepEqual(classesBySymbol(ops), classesBySymbol(shiftOrigin(ops, generic)), name);
+    // A -1 never sits where a -3 does: it is folded into it.
+    const els = symmetryElementsInCell(ops);
+    const key = (p) => p.map((v) => Math.round(wrap(v + 1e-7) * 1e4) % 1e4).join();
+    const bar3 = new Set(of(els, (e) => e.symbol === '-3').map((e) => key(e.point)));
+    assert.equal(of(els, (e) => e.symbol === '-1' && bar3.has(key(e.point))).length, 0, name);
+    checked += 1;
+  }
+  assert.ok(checked > 500, `${checked} settings`);
+});
+
+// --- glide letters on the diagonal planes ------------------------------------
+
+test('diagonal planes: (a+b)/2 is g, n only for (a+b+c)/2; axial planes unchanged', () => {
+  const letters = (ops, pred) => groupByLatticeTranslation(of(symmetryElementsInCell(ops),
+    (e) => e.family === 'planes' && pred(e))).map((c) => `${c.representative.symbol} ${c.representative.locus}`).sort();
+  const diagonal = (e) => e.plane.h.filter((c) => c !== 0).length > 1;
+  // P4bm: b ⊥ <100>, m ⊥ <110> - and between the diagonal mirrors the
+  // tables' g(½,½,0) on x,x,z.
+  assert.deepEqual(letters(P4bm, diagonal), ['g x+y=1', 'g x-y=0', 'm x+y=½', 'm x-y=-½']);
+  assert.deepEqual(letters(P4bm, (e) => !diagonal(e)), ['a y=¼', 'a y=¾', 'b x=¼', 'b x=¾']);
+  const gxx = of(symmetryElementsInCell(P4bm), (e) => e.symbol === 'g' && e.locus === 'x-y=0')[0];
+  assert.ok(nearVec(gxx.glide.map(Math.abs), [0.5, 0.5, 0]), String(gxx.glide));
+  // P6mm: mirrors and the glides between them; nothing in either family is n.
+  const p6 = classesBySymbol(P6mm);
+  assert.ok(!('n' in p6), JSON.stringify(p6));
+  assert.deepEqual(letters(P6mm, (e) => ['1,-1,0', '1,1,0'].includes(e.plane.h.join()) && e.symbol !== 'm'),
+    ['g x+y=½', 'g x-y=-½']);
+  assert.deepEqual(letters(P6mm, (e) => e.plane.h.filter((c) => c !== 0).length === 1 && e.symbol !== 'm'),
+    ['a y=½', 'b x=½']);
+  // Pm-3m: m and the six g between the diagonal mirrors - no n at all.
+  const pm = symmetryElementsInCell(Pm3m);
+  assert.equal(of(pm, (e) => e.symbol === 'n').length, 0);
+  assert.equal(of(pm, (e) => e.symbol === 'g').length, 12);
+  assert.ok(of(pm, (e) => e.symbol === 'g').every((e) => diagonal(e)
+    && e.glide.filter((v) => near(Math.abs(v), 0.5)).length === 2));
+  // Pn-3n: the n ⊥ <110> of its symbol is (a+b+c)/2-type, and stays n.
+  const pnn = of(symmetryElementsInCell(Pn3n), (e) => e.symbol === 'n' && diagonal(e));
+  assert.ok(pnn.length > 0);
+  assert.ok(pnn.every((e) => e.glide.every((v) => near(Math.abs(v), 0.5))), pnn.map((e) => e.glide).join(' | '));
+  // Axial planes keep their n: Pnma's x = ¼ (above) and Pn-3n's.
+  assert.ok(of(symmetryElementsInCell(Pn3n), (e) => e.symbol === 'n' && !diagonal(e)).length > 0);
+  // I4/mcm: on x,x,z the I centring turns c/2 into (a+b)/2 as well - both
+  // glides on one plane, the double glide plane e; m between them.
+  assert.deepEqual(letters(I4mcm, diagonal), ['e x+y=1', 'e x-y=0', 'm x+y=½', 'm x-y=-½']);
+});
+
 // --- invariants over every group above ------------------------------------
 
 test('every element is fixed by the operations it carries, and lies in the cell', () => {
-  for (const ops of [P21c, Pnma, Pm3m, R3m, P63mmc, Cmce, Im3m, I41amd, Fd3m]) {
+  for (const ops of [P21c, Pnma, Pm3m, R3m, P63mmc, Cmce, Im3m, I41amd, Fd3m, Ia3d, P4bm, P6mm, Pn3n, I4mcm]) {
     const els = symmetryElementsInCell(ops);
     const ids = new Set(els.map((e) => e.id));
     assert.equal(ids.size, els.length, 'no duplicate loci');

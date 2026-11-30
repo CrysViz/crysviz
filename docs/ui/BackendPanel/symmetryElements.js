@@ -62,6 +62,8 @@
  *   "2₁ ∥ [001] at x=¼, y=0"
  * @property {boolean} centre     a -3 whose point is also the inversion centre
  *   there (always, for -3): the -1 is folded into it rather than listed apart
+ * @property {boolean} centreOnly a -3 whose axis only grazes the cell at its
+ *   point: just the centre is drawn there (its segment is null)
  * @property {string[]} operations the operations the element carries, in xyz
  *   form with their translation reduced along the element
  */
@@ -638,7 +640,22 @@ function planeLattice(h, centrings, cache) {
 
 const RANK = { m: 0, axial: 1, n: 2, d: 3, g: 4 };
 
-function glideClass(g) {
+/**
+ * The letter of one glide vector g, read in the cell's own basis the way the
+ * tables define the letters (ITA Table 2.1.2.1):
+ *
+ *   a, b, c  half a single cell vector, whatever the plane's orientation
+ *   n        a plane normal to a cell axis: half the sum of the two in-plane
+ *            cell vectors, (a+b)/2 for z = const. A diagonal plane (x,x,z):
+ *            only (a+b+c)/2-type, half of all three.
+ *   d        the same with quarters: (a+b)/4-type, (a+b+c)/4-type
+ *   g        anything else - (a+b)/2 in x,x,z (P4bm), the glides an R or F
+ *            centring makes on the diagonal planes
+ *
+ * `axial` says the plane is normal to a cell axis (h has one non-zero
+ * component); the diagonal planes need all three components for n and d.
+ */
+function glideClass(g, axial) {
   const mags = g.map(Math.abs);
   const nonzero = mags.map((m, i) => (m > 1e-5 ? i : -1)).filter((i) => i >= 0);
   if (!nonzero.length) return { kind: 'm', letter: 'm' };
@@ -646,11 +663,18 @@ function glideClass(g) {
   if (nonzero.length === 1 && is(mags[nonzero[0]], 0.5)) {
     return { kind: 'axial', letter: GLIDE_AXIAL[nonzero[0]] };
   }
-  if (nonzero.length >= 2 && nonzero.every((i) => is(mags[i], 0.5))) return { kind: 'n', letter: 'n' };
-  if (nonzero.length >= 2 && nonzero.every((i) => is(mags[i], 0.25) || is(mags[i], 0.75))) {
+  const enough = axial ? nonzero.length >= 2 : nonzero.length === 3;
+  if (enough && nonzero.every((i) => is(mags[i], 0.5))) return { kind: 'n', letter: 'n' };
+  if (enough && nonzero.every((i) => is(mags[i], 0.25) || is(mags[i], 0.75))) {
     return { kind: 'd', letter: 'd' };
   }
   return { kind: 'g', letter: 'g' };
+}
+
+/** Exactly two components of magnitude 1/2: (a+b)/2-type. */
+function halfOfTwo(g) {
+  const mags = g.map(Math.abs).filter((m) => m > 1e-5);
+  return mags.length === 2 && mags.every((m) => Math.abs(m - 0.5) < 1e-4);
 }
 
 /**
@@ -659,12 +683,14 @@ function glideClass(g) {
  *
  * The letter belongs to the glide vector modulo lattice vectors IN THE PLANE,
  * centrings included, so every representative is tried and the most specific
- * name wins: m, then a/b/c, then n, then d, then the general g. A glide that is
- * both a/2 and b/2 (they differ by an in-plane centring vector, as in Cmce) is
- * the double glide plane e.
+ * name wins: m, then a/b/c, then n, then d, then the general g. A plane that
+ * carries two glides at once - they differ by an in-plane centring vector - is
+ * the double glide plane e: a/2 and b/2 on z = const (Cmce), and on a
+ * diagonal plane of an I cell c/2 together with (a+b)/2 (Im-3m, I4/mmm).
  */
 function classifyGlide(g, h, centrings, cache) {
   const { basis, inPlane } = planeLattice(h, centrings, cache);
+  const axial = h.filter((c) => c !== 0).length === 1;
   /** @type {number[][]} */
   const starts = [];
   for (const c of inPlane) {
@@ -681,14 +707,16 @@ function classifyGlide(g, h, centrings, cache) {
   }
   let best = null;
   const axialLetters = new Set();
+  let diagonalHalf = false;
   for (const start of starts) {
     for (let i = -1; i <= 1; i += 1) {
       for (let j = -1; j <= 1; j += 1) {
         const v = basis
           ? add3(start, add3(scale3(basis[0], i), scale3(basis[1], j)))
           : start;
-        const cls = glideClass(v);
+        const cls = glideClass(v, axial);
         if (cls.kind === 'axial') axialLetters.add(cls.letter);
+        if (!axial && halfOfTwo(v)) diagonalHalf = true;
         const rank = RANK[cls.kind];
         const size = dot3(v, v);
         if (!best || rank < best.rank || (rank === best.rank && size < best.size - 1e-9)) {
@@ -697,7 +725,7 @@ function classifyGlide(g, h, centrings, cache) {
       }
     }
   }
-  if (best.letter !== 'm' && best.rank === RANK.axial && axialLetters.size >= 2) {
+  if (best.letter !== 'm' && best.rank === RANK.axial && (axialLetters.size >= 2 || diagonalHalf)) {
     return { letter: 'e', vector: best.vector };
   }
   return { letter: best.letter, vector: best.vector };
@@ -847,6 +875,13 @@ function translationsReachingCell(info, w0) {
  * point, so the -1 folds into the -3 element(s) through it: they carry its
  * operation, and the renderer draws the centre with them. Several -3 can share
  * a centre (four body diagonals at a cubic corner); each carries it.
+ *
+ * Where every -3 through the point only grazes the cell (collectPoint drops
+ * those: garnet's Ia-3d and diamond's Fd-3m at (0,0,1)), the -1 still becomes
+ * a copy of the -3 - same class, so the list counts it with the -3 it is a
+ * lattice translate of - drawn as the centre alone, without the axis that
+ * leaves the cell there. Either way the result does not depend on where the
+ * origin puts the points relative to the cell faces.
  */
 function mergeCentresIntoBar3(found) {
   for (const element of found.values()) {
@@ -860,6 +895,55 @@ function mergeCentresIntoBar3(found) {
   for (const element of [...found.values()]) {
     if (element.type === -3 && element.centre) found.delete(`I|${element.pointKey}`);
   }
+  /** @type {Map<string, any> | undefined} */
+  const grazing = found[GRAZING];
+  if (!grazing) return;
+  // One -3 per point: the first direction in a fixed order, so the -1 joins
+  // the same class however the operations were listed.
+  const entries = [...grazing.values()].sort((a, b) => a.direction.join(',').localeCompare(b.direction.join(',')));
+  for (const entry of entries) {
+    const centreId = `I|${entry.pointKey}`;
+    const centre = found.get(centreId);
+    if (!centre) continue;
+    found.delete(centreId);
+    const id = `R|${entry.direction.join(',')}|${entry.pointKey}`;
+    found.set(id, {
+      ...centre,
+      id,
+      kind: 'rotoinversion',
+      type: -3,
+      rank: 3,
+      order: 3,
+      direction: entry.direction,
+      classKey: entry.classKey,
+      ops: new Set([...centre.ops, ...entry.ops]),
+      centre: true,
+      centreOnly: true,
+    });
+  }
+}
+
+// Grazing -3s, by exact point: not elements of this cell, but the -1 at that
+// point belongs to them. Kept on the side of `found` under a key no element
+// uses.
+const GRAZING = Symbol('grazing -3');
+
+function rememberGrazingBar3(found, info, point, pointKey) {
+  if (!found[GRAZING]) found[GRAZING] = new Map();
+  const byDirection = found[GRAZING];
+  const key = `${pointKey}|${info.direction.join(',')}`;
+  let entry = byDirection.get(key);
+  if (!entry) {
+    entry = {
+      pointKey,
+      point,
+      direction: info.direction,
+      classKey: `R|${info.direction.join(',')}|${point.map((c) => keyNum(mod1(c))).join(',')}`,
+      ops: new Set(),
+    };
+    byDirection.set(key, entry);
+  }
+  entry.ops.add(operationToXyz(info.W, apply3(info.IminusW, point)));
 }
 
 function collectPoint(found, info, rawPoint) {
@@ -870,8 +954,14 @@ function collectPoint(found, info, rawPoint) {
   // cell at that point (a -3 at a corner along a diagonal that leaves at once)
   // belongs to the neighbouring cell's picture, and drawing it would stack
   // four -3 symbols on every corner of a cubic cell.
-  if (!isInversion && !clipLine(point, info.direction)) return;
   const pointKey = point.map(keyNum).join(',');
+  if (!isInversion && !clipLine(point, info.direction)) {
+    // Its -1 is still there and still in the cell, and it is still this -3's
+    // centre: mergeCentresIntoBar3 needs to know, or the cell would show a
+    // stray "-1" that a shifted origin (moving the point inside) does not.
+    if (info.type === -3) rememberGrazingBar3(found, info, point, pointKey);
+    return;
+  }
   const id = isInversion ? `I|${pointKey}` : `R|${info.direction.join(',')}|${pointKey}`;
   // Before -n replaces a lower rotoinversion on the same point (6/m carries
   // both -6 and -3 there), keep the higher one.
@@ -1000,6 +1090,7 @@ function finishElement(raw) {
     text: '',
     operations: [...raw.ops].sort(),
     centre: !!raw.centre,
+    centreOnly: !!raw.centreOnly,
   };
   if (raw.family === 'planes') {
     element.symbol = raw.letter;
