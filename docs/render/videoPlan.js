@@ -270,10 +270,13 @@ export function cropToCanvasRect(crop, canvasWidth, canvasHeight) {
   };
 }
 
-// A recording is assembled in memory (the muxers' ArrayBufferTarget, the
-// MP4 index written in front) until it is saved, so a free recording stops
-// itself at this much encoded video, or this long, whichever comes first.
-export const MAX_RECORDING_BYTES = 500e6;
+// A recording is assembled in memory until it is saved, so a free recording
+// stops itself at this much encoded video, or this long, whichever comes
+// first. The cap counts encoded bytes, but the peak is 2–3 times that: with
+// the MP4 index written in front (fastStart 'in-memory') the muxer keeps
+// every chunk until it finalizes, then writes them into a growing
+// ArrayBuffer, and the Blob that is downloaded is one more copy.
+export const MAX_RECORDING_BYTES = 250e6;
 export const MAX_RECORDING_SECONDS = 30 * 60;
 
 /** Seconds a free recording may run at `bitrate` before MAX_RECORDING_BYTES

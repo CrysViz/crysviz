@@ -245,6 +245,19 @@
   font-size: var(--fs-md);
   font-variant-numeric: tabular-nums;
   backdrop-filter: blur(10px);
+  /* Draggable off whatever it covers (pointer events, ui/ShowroomPanel.js). */
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+
+/* Once dragged, left/top are its own corner. */
+.showroom-rec-indicator.showroom-rec-moved {
+  transform: none;
+}
+
+.showroom-rec-indicator.showroom-rec-dragging {
+  cursor: grabbing;
 }
 
 .showroom-rec-dot {
@@ -262,6 +275,12 @@
   color: var(--fg-1);
   font-size: var(--fs-md);
   cursor: pointer;
+}
+
+/* "● REC" next to the folded window's title: in the title's own colour (the
+   shared status green is too faint on a green title bar). */
+.cv-panel.showroom-window-recording .cv-panel-status {
+  color: inherit;
 }
 
 /* While the region is framed for a recording, the window steps aside so

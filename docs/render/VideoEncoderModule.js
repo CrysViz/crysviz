@@ -29,7 +29,11 @@ import { chooseVideoFormat, pickBitrate, avcCodecCandidates, vp9CodecString, MED
  *   the encoder catches up; real-time sinks never wait and return false when
  *   the frame was dropped because the encoder is behind (the previous frame
  *   then simply stays on screen longer).
- * @property {() => Promise<Blob>} finish flush and package the file
+ * @property {(opts?: {salvage?: boolean}) => Promise<Blob>} finish flush and
+ *   package the file. salvage: an earlier encoder failure does not stop it —
+ *   the frames encoded before it are packaged (throws only when there are
+ *   none, or the container cannot be finished). The encoder is closed
+ *   whatever happens.
  * @property {() => void} cancel drop everything
  * @property {() => {bytes: number, dropped: number}} stats encoded bytes so
  *   far, and frames a real-time sink dropped because the encoder was behind
@@ -141,12 +145,16 @@ async function createWebCodecsSink({ format, width, height, fps, realtime, bitra
   let failure = null;
   let bytes = 0;
   let dropped = 0;
+  let muxed = 0; // chunks the muxer took: what a salvaged file holds
   const encoder = new VideoEncoder({
     output: (chunk, meta) => {
       bytes += chunk.byteLength;
-      try { muxer.addVideoChunk(chunk, meta); } catch (e) { failure = /** @type {Error} */ (e); }
+      try {
+        muxer.addVideoChunk(chunk, meta);
+        muxed++;
+      } catch (e) { failure ??= /** @type {Error} */ (e); }
     },
-    error: (e) => { failure = e; },
+    error: (e) => { failure ??= e; },
   });
   encoder.configure(encoderConfig({ codec: format.codecString, width, height, bitrate, fps, realtime }));
 
@@ -161,7 +169,12 @@ async function createWebCodecsSink({ format, width, height, fps, realtime, bitra
   let closed = false;
 
   const throwIfFailed = () => {
-    if (failure) throw new Error(`Video encoding failed: ${failure.message || failure}`);
+    if (failure) throw new Error(`Video encoding failed: ${failure.message || failure}`, { cause: failure });
+  };
+  const closeEncoder = () => {
+    if (closed) return;
+    closed = true;
+    try { encoder.close(); } catch { /* already closed (an encoder error closes it) */ }
   };
 
   async function waitForQueue() {
@@ -193,27 +206,34 @@ async function createWebCodecsSink({ format, width, height, fps, realtime, bitra
         // real-time drop skipped the slot's exact first index.
         const key = lastIndex < 0 || Math.floor(index / keyEvery) !== Math.floor(lastIndex / keyEvery);
         encoder.encode(frame, { keyFrame: key });
+      } catch (e) {
+        failure ??= /** @type {Error} */ (e);
+        throwIfFailed();
       } finally {
         frame.close();
       }
       lastIndex = index;
       return true;
     },
-    async finish() {
-      throwIfFailed();
-      if (lastIndex < 0) throw new Error('Nothing was recorded.');
-      await encoder.flush();
-      throwIfFailed();
-      encoder.close();
-      closed = true;
-      muxer.finalize();
-      return new Blob([output()], { type: format.mimeType });
+    async finish({ salvage = false } = {}) {
+      try {
+        if (!salvage) throwIfFailed();
+        if (lastIndex < 0) throw new Error('Nothing was recorded.');
+        // A failed encoder is closed and cannot flush; what it handed over
+        // before is in the muxer already.
+        if (encoder.state === 'configured') {
+          try { await encoder.flush(); } catch (e) { failure ??= e; }
+        }
+        if (!salvage) throwIfFailed();
+        closeEncoder(); // no chunk may reach the muxer once it is finalized
+        if (muxed === 0) throw new Error('No frame was encoded.', failure ? { cause: failure } : undefined);
+        muxer.finalize();
+        return new Blob([output()], { type: format.mimeType });
+      } finally {
+        closeEncoder();
+      }
     },
-    cancel() {
-      if (closed) return;
-      closed = true;
-      try { encoder.close(); } catch { /* already closed */ }
-    },
+    cancel: closeEncoder,
     stats: () => ({ bytes, dropped }),
   };
 }
@@ -232,12 +252,26 @@ async function createRecorderSink({ format, width, height, fps, realtime, bitrat
   // the stream carries exactly the frames handed in.
   const stream = canvas.captureStream(0);
   const track = /** @type {CanvasCaptureMediaStreamTrack} */ (stream.getVideoTracks()[0]);
+  // Chromium and Safari put requestFrame() on the track; Firefox has it on
+  // the stream (CanvasCaptureMediaStream) instead.
+  const anyStream = /** @type {any} */ (stream);
+  const requestFrame = typeof track?.requestFrame === 'function' ? () => track.requestFrame()
+    : typeof anyStream.requestFrame === 'function' ? () => anyStream.requestFrame()
+      : () => { throw new Error('This browser cannot feed frames to its video recorder.'); };
   const recorder = new MediaRecorder(stream, { mimeType: format.mimeType, videoBitsPerSecond: bitrate });
   /** @type {Blob[]} */
   const chunks = [];
   let bytes = 0;
+  /** @type {Error | null} */
+  let failure = null;
   recorder.ondataavailable = (e) => {
     if (e.data && e.data.size) { chunks.push(e.data); bytes += e.data.size; }
+  };
+  recorder.onerror = (e) => {
+    failure ??= /** @type {any} */ (e).error || new Error('the video recorder stopped');
+  };
+  const throwIfFailed = () => {
+    if (failure) throw new Error(`Video encoding failed: ${failure.message || failure}`, { cause: failure });
   };
   // A timeslice hands data over as it is produced instead of holding the
   // whole recording inside the recorder until stop().
@@ -249,40 +283,60 @@ async function createRecorderSink({ format, width, height, fps, realtime, bitrat
   const frameMs = 1000 / fps;
   let lastIndex = -1;
   let closed = false;
+  const cancel = () => {
+    if (closed) return;
+    closed = true;
+    try { recorder.stop(); } catch { /* already stopped */ }
+    track.stop();
+  };
 
   return {
     format, bitrate,
     async addFrame(source, index) {
+      throwIfFailed();
       if (closed) throw abortError();
       if (index <= lastIndex) return false;
-      ctx.drawImage(source, 0, 0, width, height);
-      if (realtime) {
-        track.requestFrame();
-      } else {
-        recorder.resume();
-        track.requestFrame();
-        await sleep(frameMs * Math.max(1, index - lastIndex));
-        recorder.pause();
+      try {
+        ctx.drawImage(source, 0, 0, width, height);
+        if (realtime) {
+          requestFrame();
+        } else {
+          recorder.resume();
+          requestFrame();
+          await sleep(frameMs * Math.max(1, index - lastIndex));
+          recorder.pause();
+        }
+      } catch (e) {
+        failure ??= /** @type {Error} */ (e);
+        throwIfFailed();
       }
       lastIndex = index;
       return true;
     },
-    async finish() {
-      if (lastIndex < 0) throw new Error('Nothing was recorded.');
+    async finish({ salvage = false } = {}) {
+      if ((failure && !salvage) || lastIndex < 0) {
+        cancel();
+        throwIfFailed();
+        throw new Error('Nothing was recorded.');
+      }
       closed = true;
-      const stopped = new Promise((resolve) => { recorder.onstop = resolve; });
-      if (recorder.state === 'paused') recorder.resume();
-      recorder.stop();
-      await stopped;
-      track.stop();
+      try {
+        // A recorder that hit an error has stopped by itself (and handed its
+        // data over already).
+        if (recorder.state !== 'inactive') {
+          const stopped = new Promise((resolve) => { recorder.onstop = resolve; });
+          if (recorder.state === 'paused') recorder.resume();
+          recorder.stop();
+          await stopped;
+        }
+      } finally {
+        track.stop();
+      }
+      if (!salvage) throwIfFailed();
+      if (bytes === 0) throw new Error('No frame was encoded.', failure ? { cause: failure } : undefined);
       return new Blob(chunks, { type: format.mimeType.split(';')[0] });
     },
-    cancel() {
-      if (closed) return;
-      closed = true;
-      try { recorder.stop(); } catch { /* already stopped */ }
-      track.stop();
-    },
+    cancel,
     stats: () => ({ bytes, dropped: 0 }),
   };
 }

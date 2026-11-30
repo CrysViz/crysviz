@@ -29,7 +29,7 @@ import { crysVizFontsLoaded } from '../utils/index.js';
 import { GIZMO_ORTHO_HALF_HEIGHT } from '../ui/GizmoLayout.js';
 import { SvgPainter, escapeXml, num } from './exportPainters.js';
 import {
-  renderStructureForExport, computeExportViewMapping, isPngCaptureInProgress,
+  renderStructureForExport, computeExportViewMapping, isPngCaptureInProgress, assertImageCaptureAllowed,
   drawMeasurementLabels, drawAxesLegend, drawFloatingColorBars, drawCompositionLegend,
   gizmoOutputRect, axesLegendOutputRect, colorToCss, ndcToOutput,
 } from './ImageExportModule.js';
@@ -228,6 +228,7 @@ function drawBackgroundLayer(painter, width, height, bgCss, transparent) {
  * @returns {Promise<Blob>}
  */
 export async function captureSceneToSvg(opts) {
+  assertImageCaptureAllowed(); // not while a video recording owns the view
   // Another view (opts.source, e.g. the Selection Inspector) has no vector
   // decoder: only the main view's atoms/bonds meshes are turned into shapes.
   if (opts.source && !opts.source.isMain && opts.structure === 'vector') {

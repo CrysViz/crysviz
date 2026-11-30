@@ -361,8 +361,14 @@ body.panel-hidden #axesLegend {
   white-space: nowrap;
 }
 
-.download-menu button:hover {
+.download-menu button:hover:not(:disabled) {
   background: var(--hover-color);
+}
+
+/* Image… while the Showroom records a video (its title says why). */
+.download-menu button:disabled {
+  opacity: 0.5;
+  cursor: default;
 }
 
 /* Paste-text modal dialog */

@@ -1,6 +1,6 @@
 # Showroom
 
-Videos of the structure for talks and slides. Open it from **Files ▸ Download ▸ Video…** (or search for *video*). Two modes share the frame rate, size and area settings.
+Videos of the structure for talks and slides. Open it from **Files ▸ Download ▸ Video…** (or search for *video*). Two modes share the frame rate and area settings; each keeps its own size.
 
 ## Showroom 360°
 
@@ -16,18 +16,21 @@ With ray or path tracing on, every frame is traced to full quality, which can ta
 
 ## Free recording
 
-Like a screen recording of the 3D view: **● Start recording**, then work as usual — rotate, zoom, play a trajectory, switch settings. A small **REC** pill shows the time; **■ Stop** (or **Esc**) ends the recording and downloads `<structure>_recording.mp4`. Closing this window or loading a new structure also stops it and saves what was recorded.
+Like a screen recording of the 3D view: **● Start recording**, then work as usual — rotate, zoom, play a trajectory, switch settings. This window folds up to its title bar so it does not cover the view, and a small **REC** pill shows the time; drag the pill elsewhere if it is in the way. **■ Stop** (or **Esc**, when no dialog, menu or search is open and you are not typing in a field) ends the recording and downloads `<structure>_recording.mp4`. Closing this window or loading a new structure also stops it and saves what was recorded.
 
-The video shows the view as drawn on screen. **As on screen** records it pixel for pixel; larger sizes are upscaled (the window says so).
+The video shows the view as drawn on screen, so the size starts at **As on screen**, which records it pixel for pixel; larger sizes are upscaled (the window says so). Each mode remembers its own size.
 
-- The video is kept in memory until it is saved, so a recording stops by itself at 500 MB of video (the window shows roughly how many minutes that is at the chosen size; a mostly still view lasts much longer) or after 30 minutes, and saves.
+- The video is kept in memory until it is saved, so a recording stops by itself at 250 MB of video (the window shows roughly how many minutes that is at the chosen size; a mostly still view lasts much longer) or after 30 minutes, and saves.
 - Resizing the view (the browser window, the side panel) also stops and saves the recording: the area would no longer show the same part of the scene.
 - If the computer cannot encode as fast as it draws, frames are dropped (the previous frame stays on screen a little longer); the status line says how many. A smaller size or frame rate helps.
+- If the video encoder fails, the recording stops at once and saves what was recorded until then; the window says what went wrong (or that nothing could be saved).
+
+While a video is being recorded, **Download ▸ Image…** is unavailable: an image export would resize or take over the view being recorded.
 
 ## Shared settings
 
 - **Frame rate**: 24, 30 or 60 fps.
-- **Size**: **720p**, **1080p** and **4K** set the short side (1920×1080 for a 16:9 area, 1080×1080 for a square one); **As on screen** uses the area's own pixels. Very large sizes are limited to what the graphics card and the video encoder accept.
+- **Size**: **720p**, **1080p** and **4K** set the short side (1920×1080 for a 16:9 area, 1080×1080 for a square one); **As on screen** uses the area's own pixels. Very large sizes are limited to what the graphics card and the video encoder accept. Showroom 360° starts at 1080p, the free recording at As on screen.
 - **Area**: the **Whole view**, or a **Region** framed with the same crop tool as the image export, which opens when you press Record or Start. Its shape starts at 16:9, 4:3 or 1:1 (**Lock aspect** keeps it) or free; the last region is remembered until the tab is closed.
 - **Structure only** leaves out the axes gizmo, colour bars and composition legend, which are otherwise in the video where they sit on screen.
 - What is drawn in the 3D scene is in the video, atom labels, charges and measurements included. Labels that are page elements laid over the view — the Bond Length histogram's **Show distances** labels — are not, as in image exports; nor are windows, menus or the recording pill.

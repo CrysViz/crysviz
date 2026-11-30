@@ -132,6 +132,7 @@ export { registerPipeline, listPipelines, getActivePipeline, setActivePipeline, 
 export {
   startTurntablePreview, stopTurntablePreview, isTurntablePreviewActive, recordTurntable,
   startFreeRecording, tracerSamplesPerFrame, viewRegionPixels, showroomFrameSize, turnCenterOnScreen,
+  IMAGE_EXPORT_BLOCKED_REASON,
 } from './ShowroomModule.js';
 export { probeVideoFormat, recordFrames, createVideoSink } from './VideoEncoderModule.js';
 export {

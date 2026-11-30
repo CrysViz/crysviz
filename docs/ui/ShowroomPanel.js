@@ -1,13 +1,17 @@
 // The Showroom window: videos of the structure for presentations.
 //
-// Two modes share the frame rate, size, area and overlay settings:
+// Two modes share the frame rate, area and overlay settings (each keeps its own size):
 // - Showroom 360°: the structure turns once around a chosen axis at a chosen
 //   speed. Preview plays it live in the viewport; Record renders every frame
 //   offline at the chosen resolution (render/ShowroomModule.js recordTurntable)
 //   into a clip that loops seamlessly.
 // - Free recording: like a screen recording of the 3D view — Start, work
 //   with the structure as usual, Stop (the floating indicator, Esc, or the
-//   window) and the clip downloads.
+//   window) and the clip downloads. While it runs the window folds up to its
+//   title bar, as a screen recorder hides its toolbar, and the indicator can
+//   be dragged off whatever it covers.
+// While a recording runs, Download ▸ Image… is off: an image export resizes
+// the renderer (or takes it from a turntable frame).
 // The area is the whole view or a region framed with the image export's crop
 // overlay (ui/CropOverlay.js) right before recording, remembered for the
 // browser session like the image export's region.
@@ -25,7 +29,7 @@ import { onActiveStructureChange, getContainerCount } from '../state/structures.
 import {
   startTurntablePreview, recordTurntable, startFreeRecording, probeVideoFormat,
   tracerSamplesPerFrame, viewRegionPixels, showroomFrameSize, isTracerPipelineActive,
-  computeContentScreenBox, turnCenterOnScreen,
+  computeContentScreenBox, turnCenterOnScreen, IMAGE_EXPORT_BLOCKED_REASON,
   TURN_SECONDS_MIN, TURN_SECONDS_MAX, TURN_SECONDS_DEFAULT, FRAME_RATES, DEFAULT_FPS, RESOLUTIONS,
   DEFAULT_RESOLUTION, clampTurnSeconds, cleanFps, degreesPerSecond, turnFrameCount, pickBitrate,
   formatElapsed, videoFileName, recordingLimitSeconds, estimateBytes, MAX_RECORDING_BYTES,
@@ -41,7 +45,9 @@ import {
  * @property {'ccw'|'cw'} direction
  * @property {number} seconds per full turn
  * @property {number} fps
- * @property {string} resolution a RESOLUTIONS id
+ * @property {string} resolution the turntable's size, a RESOLUTIONS id
+ * @property {string} freeResolution the free recording's size: it samples
+ *   the live view, so a preset above the view's own pixels only upscales
  * @property {string} area an AREAS id
  * @property {boolean} structureOnly
  */
@@ -75,6 +81,7 @@ const DEFAULTS = {
   seconds: TURN_SECONDS_DEFAULT,
   fps: DEFAULT_FPS,
   resolution: DEFAULT_RESOLUTION,
+  freeResolution: 'screen',
   area: 'view',
   structureOnly: false,
 };
@@ -93,6 +100,7 @@ function loadSettings() {
     seconds: clampTurnSeconds(p.seconds ?? DEFAULTS.seconds),
     fps: cleanFps(p.fps),
     resolution: pick(p.resolution, RESOLUTIONS.map((r) => r.id), DEFAULTS.resolution),
+    freeResolution: pick(p.freeResolution, RESOLUTIONS.map((r) => r.id), DEFAULTS.freeResolution),
     area: pick(p.area, AREAS.map(([id]) => id), DEFAULTS.area),
     structureOnly: !!p.structureOnly,
   };
@@ -102,6 +110,11 @@ let settings = loadSettings();
 
 function saveSettings() {
   setPanelPref('showroom', { ...settings });
+}
+
+/** The Size of the current mode (each mode keeps its own). */
+function modeResolution() {
+  return settings.mode === 'free' ? settings.freeResolution : settings.resolution;
 }
 
 // ---- the region, remembered for the browser session ---------------------------
@@ -348,7 +361,7 @@ export function buildShowroomPanel(body) {
   els.slider.value = String(settings.seconds);
   els.seconds.value = String(settings.seconds);
   els.fps.value = String(settings.fps);
-  els.resolution.value = settings.resolution;
+  els.resolution.value = modeResolution();
   els.area.value = settings.area;
   els.structureOnly.checked = settings.structureOnly;
 
@@ -360,7 +373,8 @@ export function buildShowroomPanel(body) {
     settings.axis = /** @type {TurnAxis} */ (els.axis.value);
     settings.direction = els.direction.value === 'cw' ? 'cw' : 'ccw';
     settings.fps = cleanFps(Number(els.fps.value));
-    settings.resolution = els.resolution.value;
+    if (settings.mode === 'free') settings.freeResolution = els.resolution.value;
+    else settings.resolution = els.resolution.value;
     settings.area = els.area.value;
     settings.structureOnly = els.structureOnly.checked;
     saveSettings();
@@ -406,11 +420,36 @@ function setMode(mode) {
   if (mode !== 'turntable') stopPreview();
   settings.mode = mode;
   saveSettings();
+  if (els) els.resolution.value = modeResolution();
   refresh();
+}
+
+// ---- Download ▸ Image… while recording -------------------------------------------
+
+let imageEntryLocked = false;
+let imageEntryTitle = '';
+
+/** Download ▸ Image… is off while a recording runs, saying why (the render
+ *  layer also refuses captures from elsewhere — the API's save_image —
+ *  meanwhile: render/ImageExportModule.js blockImageCaptures). */
+function syncImageExportEntry() {
+  const lock = !!job;
+  if (lock === imageEntryLocked) return;
+  const btn = /** @type {HTMLButtonElement | null} */ (document.getElementById('saveImageButton'));
+  if (!btn) return;
+  imageEntryLocked = lock;
+  if (lock) {
+    imageEntryTitle = btn.title;
+    btn.title = IMAGE_EXPORT_BLOCKED_REASON;
+  } else {
+    btn.title = imageEntryTitle;
+  }
+  btn.disabled = lock;
 }
 
 /** Bring every control and text in line with the settings and state. */
 function refresh() {
+  syncImageExportEntry();
   if (!els) return;
   const turntable = settings.mode === 'turntable';
   const busy = !!job || starting;
@@ -438,7 +477,7 @@ function refresh() {
   els.progress.hidden = job?.kind !== 'turntable';
 
   const { crop, aspect } = plannedArea();
-  const size = showroomFrameSize({ resolution: settings.resolution, crop, aspect });
+  const size = showroomFrameSize({ resolution: modeResolution(), crop, aspect });
   const fps = settings.fps;
   const frames = turnFrameCount(fps, settings.seconds);
   const parts = [`${size.width}×${size.height}`, `${fps} fps`];
@@ -698,7 +737,44 @@ const AUTO_STOP_REASONS = {
   size: `it reached the ${Math.round(MAX_RECORDING_BYTES / 1e6)} MB limit`,
   duration: 'it reached the time limit',
   resized: 'the view was resized',
+  error: 'the video encoder failed',
 };
+
+/** The innermost message of an error and its causes ("Video encoding
+ *  failed: X" → "X"). @param {any} e */
+function rootMessage(e) {
+  let err = e;
+  while (err?.cause) err = err.cause;
+  return String(err?.message || err || 'unknown error');
+}
+
+// Esc stops a free recording — unless it is meant for something else: a
+// field being typed in, or a dialog, palette, menu or overlay that is open
+// (each closes on Esc by itself). Checked before any of them sees the key.
+const ESC_OWNERS = [
+  '[aria-modal="true"]', '[role="dialog"]:not([aria-modal="false"])', '[role="alertdialog"]', 'dialog[open]',
+  '[role="menu"]', '.cv-panel-menu', '.download-menu', '.cv-colorbar-menu-open',
+  '.cv-crop-overlay', '#aboutOverlay', '.split-item.expanded', '.trajPlot.expanded', 'canvas.cv-focus-pick',
+].join(', ');
+// Inputs that take no typing (a checkbox ticked, a slider dragged mid-recording).
+const NON_TEXT_INPUTS = new Set(['checkbox', 'radio', 'button', 'submit', 'reset', 'color', 'file', 'image', 'range']);
+
+/** @param {Element | null} el */
+function isTypingTarget(el) {
+  if (!el || !(el instanceof HTMLElement)) return false;
+  if (el.isContentEditable || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT') return true;
+  return el.tagName === 'INPUT' && !NON_TEXT_INPUTS.has(/** @type {HTMLInputElement} */ (el).type);
+}
+
+/** Whether an Esc belongs to something other than the recording. @param {KeyboardEvent} e */
+function escapeIsForSomethingElse(e) {
+  if (e.defaultPrevented || e.isComposing) return true;
+  if (isTypingTarget(/** @type {Element} */ (e.target)) || isTypingTarget(document.activeElement)) return true;
+  for (const el of document.querySelectorAll(ESC_OWNERS)) {
+    if (el.getClientRects().length && !el.closest('[hidden]')) return true;
+  }
+  return false;
+}
 
 async function beginFreeRecording() {
   if (job || starting) return;
@@ -712,13 +788,13 @@ async function beginFreeRecording() {
   try {
     area = await chooseArea('● Start');
     if (!area) return;
-    const size = showroomFrameSize({ resolution: settings.resolution, crop: area.crop, aspect: area.aspect });
+    const size = showroomFrameSize({ resolution: settings.freeResolution, crop: area.crop, aspect: area.aspect });
     const fps = settings.fps;
     format = await probeVideoFormat({ width: size.width, height: size.height, fps, realtime: true });
     if (!format) { setStatus('This browser cannot record video.'); return; }
     rec = await startFreeRecording({
       crop: area.crop, width: size.width, height: size.height, fps, structureOnly: settings.structureOnly, format,
-      onAutoStop: (reason) => { void stopFreeRecording(`Recording stopped: ${AUTO_STOP_REASONS[reason]}.`); },
+      onAutoStop: (reason, error) => { void stopFreeRecording({ reason, error }); },
     });
   } catch (e) {
     console.error('[showroom] could not start recording', e);
@@ -729,39 +805,80 @@ async function beginFreeRecording() {
     if (!rec) refresh();
   }
   const indicator = showIndicator(area.crop, rec);
+  // Checked first (window, capture phase), before an open menu or dialog
+  // closes itself on the same key and no longer looks open.
   const onKey = (e) => {
-    if (e.key === 'Escape') void stopFreeRecording();
+    if (e.key !== 'Escape' || escapeIsForSomethingElse(e)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    void stopFreeRecording();
   };
-  document.addEventListener('keydown', onKey, true);
+  window.addEventListener('keydown', onKey, true);
+  const restoreWindow = foldWindowWhileRecording();
   job = {
     kind: 'free', rec, format, containers: getContainerCount(), stopping: false,
     cleanup: () => {
-      document.removeEventListener('keydown', onKey, true);
+      window.removeEventListener('keydown', onKey, true);
       indicator.remove();
+      restoreWindow();
     },
   };
   refresh();
 }
 
+/** Fold the floating window up to its title bar while recording (it would
+ *  cover part of the view being recorded), showing "● REC" there; returns
+ *  what puts it back. A docked window sits beside the view and stays — folding
+ *  it could resize the view, which ends the recording. */
+function foldWindowWhileRecording() {
+  const panel = getPanel(SHOWROOM_PANEL_ID);
+  if (!panel) return () => {};
+  panel.setStatus('● REC');
+  panel.el.classList.add('showroom-window-recording');
+  const fold = !panel.docked && !panel.closed && panel.isExpanded();
+  if (fold) panel.collapse();
+  return () => {
+    panel.setStatus(null);
+    panel.el.classList.remove('showroom-window-recording');
+    // Unless it was closed (which ended the recording) or opened meanwhile.
+    if (fold && !panel.closed && !panel.isExpanded()) panel.expand();
+  };
+}
+
 /** Stop the free recording and download what it holds.
- *  @param {string} [why] leads the status line when it stopped by itself */
-async function stopFreeRecording(why = '') {
+ *  @param {{reason?: 'size'|'duration'|'resized'|'error', error?: Error}} [auto] why it
+ *    stopped by itself (leads the status line) */
+async function stopFreeRecording({ reason, error } = {}) {
   const j = job;
   if (!j || j.kind !== 'free' || j.stopping) return;
   j.stopping = true;
   j.cleanup();
-  setStatus('Finishing the video…');
+  const failed = reason === 'error';
+  const why = reason ? `Recording stopped: ${AUTO_STOP_REASONS[reason]}${failed ? ` (${rootMessage(error)})` : ''}.` : '';
+  setStatus(failed ? `${why} Saving what was recorded before…` : 'Finishing the video…');
   try {
-    const { blob, durationMs, dropped } = await j.rec.stop();
+    const result = await j.rec.stop();
+    const { blob, durationMs, dropped } = result;
     const name = videoFileName(currentBaseName(), 'recording', j.format.extension);
     downloadBlob(name, blob);
+    if (result.error) {
+      // The encoder failed (also possible on the closing frame, after Stop).
+      console.warn('[showroom] the video encoder failed; saved what was encoded before', result.error);
+      const lead = failed ? why : `Recording stopped: ${AUTO_STOP_REASONS.error} (${rootMessage(result.error)}).`;
+      setStatus(`${lead} Saved what was recorded before it: ${name} (${formatElapsed(durationMs)}, ${formatSize(blob.size)}).`);
+      return;
+    }
     // Frames the encoder could not keep up with: the frame before each stays
     // on screen longer, which is worth knowing before a talk.
     const drops = dropped > 0 ? `; ${dropped} frame${dropped === 1 ? '' : 's'} dropped — the encoder fell behind, try a smaller size or frame rate` : '';
     setStatus(`${why ? `${why} ` : ''}Saved ${name} (${formatElapsed(durationMs)}, ${formatSize(blob.size)}${drops}).`);
   } catch (e) {
     console.error('[showroom] recording failed', e);
-    setStatus(`Recording failed: ${e?.message || e}`);
+    if (failed || e?.name === 'VideoEncoderFailure') {
+      setStatus(`Recording stopped: ${AUTO_STOP_REASONS.error} (${rootMessage(error ?? e)}). Nothing could be saved.`);
+    } else {
+      setStatus(`Recording failed: ${e?.message || e}`);
+    }
   } finally {
     job = null;
     refresh();
@@ -772,7 +889,8 @@ async function stopFreeRecording(why = '') {
  * The floating "● REC 0:12 ■ Stop" pill plus a dashed outline of the
  * recorded area. DOM over the canvas, so neither is ever in the video (the
  * recording copies the WebGL canvas). The pill sits just above the area, or
- * below it, or inside along the top when the area fills the view.
+ * below it, or inside along the top when the area fills the view — and can
+ * be dragged anywhere else.
  * @param {Crop | null} crop
  * @param {{elapsedMs: () => number}} rec
  */
@@ -796,9 +914,41 @@ function showIndicator(crop, rec) {
   stop.title = 'Stop and download (Esc)';
   stop.addEventListener('click', () => { void stopFreeRecording(); });
   pill.append(dot, label, time, stop);
+  pill.title = 'Drag to move';
   // The whole-view outline would only trace the view's own edge.
   if (crop) document.body.appendChild(frame);
   document.body.appendChild(pill);
+
+  // Dragged off what it covers, the pill stays where it was put.
+  /** @type {{left: number, top: number} | null} */
+  let moved = null;
+  pill.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0 || /** @type {Element} */ (e.target).closest('button')) return;
+    e.preventDefault();
+    const r = pill.getBoundingClientRect();
+    const grabX = e.clientX - r.left;
+    const grabY = e.clientY - r.top;
+    pill.setPointerCapture(e.pointerId);
+    pill.classList.add('showroom-rec-dragging');
+    const onMove = (ev) => {
+      moved = {
+        left: Math.min(Math.max(ev.clientX - grabX, 0), window.innerWidth - r.width),
+        top: Math.min(Math.max(ev.clientY - grabY, 0), window.innerHeight - r.height),
+      };
+      pill.classList.add('showroom-rec-moved');
+      pill.style.left = `${moved.left}px`;
+      pill.style.top = `${moved.top}px`;
+    };
+    const onUp = () => {
+      pill.classList.remove('showroom-rec-dragging');
+      pill.removeEventListener('pointermove', onMove);
+      pill.removeEventListener('pointerup', onUp);
+      pill.removeEventListener('pointercancel', onUp);
+    };
+    pill.addEventListener('pointermove', onMove);
+    pill.addEventListener('pointerup', onUp);
+    pill.addEventListener('pointercancel', onUp);
+  });
 
   const PILL_ROOM = 44;
   const place = () => {
@@ -812,6 +962,7 @@ function showIndicator(crop, rec) {
     frame.style.top = `${top}px`;
     frame.style.width = `${right - left}px`;
     frame.style.height = `${bottom - top}px`;
+    if (moved) return;
     const above = top - v.top >= PILL_ROOM;
     const below = v.bottom - bottom >= PILL_ROOM;
     pill.style.left = `${(left + right) / 2}px`;

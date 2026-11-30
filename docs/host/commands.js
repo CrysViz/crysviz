@@ -293,7 +293,7 @@ export const ERROR_KINDS = Object.freeze({
   NOTHING_TO_ORDER: 'outcome', CONTROL_DISABLED: 'outcome', CONTROL_UNAVAILABLE: 'outcome',
   NO_ACTIVE_STRUCTURE: 'outcome', NO_LATTICE: 'outcome', DISORDERED: 'outcome', NO_PHONONS: 'outcome',
   NO_EIGENVECTORS: 'outcome', NO_FIELD: 'outcome', TOO_LARGE: 'outcome', LOAD_CANCELLED: 'outcome',
-  NO_MODE: 'outcome', PNG_CAPTURE_IN_PROGRESS: 'outcome', POTENTIAL_TOO_MANY_ATOMS: 'outcome', POTENTIAL_UNAVAILABLE: 'outcome',
+  NO_MODE: 'outcome', PNG_CAPTURE_IN_PROGRESS: 'outcome', VIDEO_RECORDING_IN_PROGRESS: 'outcome', POTENTIAL_TOO_MANY_ATOMS: 'outcome', POTENTIAL_UNAVAILABLE: 'outcome',
   SYMMETRY_UNAVAILABLE: 'outcome', NOTHING_TO_REVERT: 'outcome', NO_EOS_FIT: 'outcome', MEMORY_LIMIT: 'outcome',
   // errors: a wrong call
   INVALID_ARGS: 'error', INVALID_ELEMENT: 'error', INVALID_REQUEST: 'error', UNKNOWN_COMMAND: 'error',

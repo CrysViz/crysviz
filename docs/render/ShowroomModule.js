@@ -18,14 +18,14 @@
 //   while the user works.
 
 import * as THREE from '../external/three/three.module.js';
-import { app } from '../state/store.js';
+import { app, general } from '../state/store.js';
 import { latticeDirs } from './LatticeModule.js';
 import {
   requestRender, renderFrameNow, onFrameRendered, syncKeyLightToCamera, syncCameraDependentState,
 } from './AnimateModule.js';
 import {
   renderStructureForExport, drawExportOverlays, gizmoOutputRect, axesLegendOutputRect,
-  drawAxesLegend, drawFloatingColorBars, drawCompositionLegend, colorToCss,
+  drawAxesLegend, drawFloatingColorBars, drawCompositionLegend, colorToCss, blockImageCaptures,
 } from './ImageExportModule.js';
 import { CanvasPainter } from './exportPainters.js';
 import { recordFrames, createVideoSink } from './VideoEncoderModule.js';
@@ -40,6 +40,11 @@ import {
 
 const DEG = Math.PI / 180;
 const FULL_VIEW = { x0: 0, y0: 0, x1: 1, y1: 1 };
+
+/** Why image exports are refused while a recording runs (ImageExportModule
+ *  blockImageCaptures; the Download ▸ Image… entry says it too). */
+export const IMAGE_EXPORT_BLOCKED_REASON = 'Not while the Showroom is recording a video: '
+  + 'an image export would resize or take over the view being recorded.';
 
 /**
  * Everything that makes up the view, captured so it can be put back exactly.
@@ -139,8 +144,9 @@ export function applyTurnPose(snap, axis, deg) {
 }
 
 /** Whether the camera is still where applyTurnPose last put it — anything
- *  else (a drag, a zoom, a toolbar view button, a recentre, a camera switch,
- *  a new structure's framing) means someone else has taken the view over.
+ *  else (a drag, a zoom, a keyboard pan, a toolbar view button, a recentre, a
+ *  camera switch, a new structure's framing) means someone else has taken
+ *  the view over.
  *  @param {CameraSnapshot} snap @param {{position: THREE.Vector3, quaternion: THREE.Quaternion}} last */
 function cameraStillOurs(snap, last) {
   const cam = app.camera;
@@ -149,15 +155,22 @@ function cameraStillOurs(snap, last) {
   if (cam.position.distanceTo(last.position) > 1e-6 * scale) return false;
   if (1 - Math.abs(cam.quaternion.dot(last.quaternion)) > 1e-9) return false;
   if (cam.zoom !== snap.zoom) return false;
+  // The pan is a screen-space offset the turn never changes.
+  if (app.cameraPan.x !== snap.panX || app.cameraPan.y !== snap.panY) return false;
   return app.controls.target.distanceTo(snap.target) <= 1e-6 * scale;
 }
 
 // Auto-rotation (Visual ▸ Camera) turns the camera every frame by itself;
-// it is paused while the turntable owns the view and resumed afterwards.
+// it is paused while the turntable owns the view and resumed afterwards —
+// only if it was on, and only if it still is: turned off in the meantime it
+// stays off (turned on afresh, it already has its own new spin).
 function suspendAutoRotation() {
   const saved = app.angularVelocity;
+  if (saved == null) return () => {};
   app.angularVelocity = null;
-  return () => { if (app.angularVelocity == null) app.angularVelocity = saved; };
+  return () => {
+    if (app.angularVelocity == null && general.autoRandomEnabled) app.angularVelocity = saved;
+  };
 }
 
 // TrackballControls keeps coasting after a fling; that residual would turn
@@ -301,6 +314,8 @@ export async function recordTurntable({ axis, sign, secondsPerTurn, fps, width, 
   // the accumulation of the frame being traced).
   const controlsWereEnabled = app.controls.enabled;
   app.controls.enabled = false;
+  // An image export would take the renderer from the frame being drawn.
+  const releaseImageCaptures = blockImageCaptures(IMAGE_EXPORT_BLOCKED_REASON);
   try {
     const result = await recordFrames({
       frameCount: frames, fps, width, height, format, signal,
@@ -330,6 +345,7 @@ export async function recordTurntable({ axis, sign, secondsPerTurn, fps, width, 
     });
     return { ...result, frames };
   } finally {
+    releaseImageCaptures();
     app.controls.enabled = controlsWereEnabled;
     restoreCamera(snap);
     resumeAutoRotation();
@@ -341,26 +357,39 @@ export async function recordTurntable({ axis, sign, secondsPerTurn, fps, width, 
 /**
  * @typedef {object} FreeRecording
  * @property {() => Promise<{blob: Blob, format: VideoFormatPlan, frames: number,
- *   dropped: number, durationMs: number}>} stop end the recording and package
- *   the file (dropped: frames the encoder could not keep up with)
+ *   dropped: number, durationMs: number, error: Error | null}>} stop end the
+ *   recording and package the file (dropped: frames the encoder could not
+ *   keep up with). After an encoder failure (error) the file holds what was
+ *   encoded before it; when not even that can be saved, stop() throws an
+ *   error named 'VideoEncoderFailure' whose cause is the failure.
  * @property {() => void} cancel discard it
  * @property {() => number} elapsedMs
  */
 
+// How long a frame slot waits for the render it asked for (the copy of the
+// view a slot takes is made right after a render) before it takes the last
+// copy as it is — renders can be held (holdRendering) or throttled.
+const MAX_SLOT_WAIT_MS = 120;
+
 /**
  * Record the live view, as drawn, at a constant frame rate until stop(): the
  * user works normally in the meantime (drag, zoom, play a trajectory, toggle
- * things). The view only renders when something changes, so each frame slot
- * takes the latest finished render — copied right after it was drawn
- * (onFrameRendered), while the canvas still holds it — and an unchanged view
- * repeats its last frame. Frames are encoded as they come; only encoded data
- * is kept, and that is assembled in memory, so the recording asks to be
- * stopped (onAutoStop) at MAX_RECORDING_BYTES or MAX_RECORDING_SECONDS — and
- * when the view is resized, which would change what the region shows (the
- * frames recorded until then are kept; nothing from the new size is).
+ * things). The view only renders when something changes, and its canvas only
+ * holds a frame in the task that drew it, so a frame slot takes a copy made
+ * right after a render (onFrameRendered). Copying is a full-canvas readback,
+ * so it is made only for renders that a slot will take: the first render once
+ * a slot is due. A render while no slot is due is only noted; the next slot
+ * then asks for one more render and takes that. An unchanged view repeats
+ * its last frame. Frames are encoded as they come; only encoded data is
+ * kept, and that is assembled in memory, so the recording asks to be stopped
+ * (onAutoStop) at MAX_RECORDING_BYTES or MAX_RECORDING_SECONDS — when the
+ * view is resized, which would change what the region shows (the frames
+ * recorded until then are kept; nothing from the new size is) — and at the
+ * first encoder failure ('error', with the error), when stop() saves what was
+ * encoded before it.
  * @param {{crop?: Crop | null, width: number, height: number, fps: number,
  *   structureOnly?: boolean, format: VideoFormatPlan,
- *   onAutoStop?: (reason: 'size'|'duration'|'resized') => void}} opts
+ *   onAutoStop?: (reason: 'size'|'duration'|'resized'|'error', error?: Error) => void}} opts
  * @returns {Promise<FreeRecording>}
  */
 export async function startFreeRecording({ crop = null, width, height, fps, structureOnly = false, format, onAutoStop }) {
@@ -369,8 +398,9 @@ export async function startFreeRecording({ crop = null, width, height, fps, stru
   const sink = await createVideoSink({ format, width, height, fps, realtime: true });
   const viewEl = /** @type {HTMLElement} */ (document.getElementById('view'));
 
-  // The latest render, scaled to the output: structure plus axes gizmo (both
-  // WebGL canvases, so they must be copied in the same task they were drawn).
+  // The latest copied render, scaled to the output: structure plus axes
+  // gizmo (both WebGL canvases, so they must be copied in the same task they
+  // were drawn).
   const still = document.createElement('canvas');
   still.width = width;
   still.height = height;
@@ -384,10 +414,17 @@ export async function startFreeRecording({ crop = null, width, height, fps, stru
   const fctx = /** @type {CanvasRenderingContext2D} */ (frame.getContext('2d', { alpha: false }));
   fctx.imageSmoothingQuality = 'high';
   let haveStill = false;
+  // A render happened after the still was copied (the still is behind).
+  let stale = false;
 
   const glAtStart = app.renderer?.domElement;
   const startSize = { width: glAtStart?.width ?? 0, height: glAtStart?.height ?? 0 };
   const resized = (gl) => gl.width !== startSize.width || gl.height !== startSize.height;
+
+  let t0 = 0;
+  let nextSlot = 0;
+  /** The frame slot (1/fps wide) a time falls in. @param {number} t */
+  const slotAt = (t) => Math.floor(((t - t0) * fps) / 1000);
 
   function copyLiveView() {
     const gl = app.renderer?.domElement;
@@ -401,6 +438,13 @@ export async function startFreeRecording({ crop = null, width, height, fps, stru
       if (out) sctx.drawImage(app.gizmoRenderer.domElement, out.x, out.y, out.width, out.height);
     }
     haveStill = true;
+    stale = false;
+  }
+
+  // Right after each render: copy it when a slot will take it, else note it.
+  function onRendered() {
+    if (!haveStill || slotAt(performance.now()) >= nextSlot) copyLiveView();
+    else stale = true;
   }
 
   function composeFrame() {
@@ -414,23 +458,34 @@ export async function startFreeRecording({ crop = null, width, height, fps, stru
     drawCompositionLegend(painter, width, height, region, viewRect);
   }
 
-  const unsubscribe = onFrameRendered(copyLiveView);
+  const unsubscribe = onFrameRendered(onRendered);
   renderFrameNow(); // the first frame exists before the clock starts
-  const t0 = performance.now();
-  let nextSlot = 0;
+  t0 = performance.now();
   let encoded = 0;
   let raf = 0;
   let active = true;
-  /** @type {Error | null} */
+  /** @type {Error | null} the first encoder failure */
   let failure = null;
+  let failedAt = 0;
   let autoStopped = false;
+  /** @type {number | null} when the slot now due asked for a render */
+  let waitingSince = null;
 
-  /** @param {'size'|'duration'|'resized'} reason */
+  /** @param {'size'|'duration'|'resized'|'error'} reason */
   function autoStop(reason) {
     if (autoStopped) return;
     autoStopped = true;
     cancelAnimationFrame(raf);
-    onAutoStop?.(reason);
+    onAutoStop?.(reason, reason === 'error' ? failure : undefined);
+  }
+
+  /** The first encoder failure ends the recording: nothing after it could
+   *  be encoded. @param {unknown} e */
+  function fail(e) {
+    if (failure) return;
+    failure = e instanceof Error ? e : new Error(String(e));
+    failedAt = performance.now();
+    autoStop('error');
   }
 
   function sample(now) {
@@ -439,41 +494,79 @@ export async function startFreeRecording({ crop = null, width, height, fps, stru
     if (gl && resized(gl)) { autoStop('resized'); return; }
     if (sink.stats().bytes >= MAX_RECORDING_BYTES) { autoStop('size'); return; }
     if (now - t0 >= MAX_RECORDING_SECONDS * 1000) { autoStop('duration'); return; }
-    const due = Math.floor(((now - t0) * fps) / 1000);
-    if (due >= nextSlot && haveStill) {
+    if (slotAt(now) >= nextSlot && haveStill) {
+      if (stale) {
+        // The view changed after the last copy, while no slot was due: one
+        // more render (asked for once) is copied, being due, and taken.
+        if (waitingSince == null) {
+          waitingSince = now;
+          requestRender();
+        }
+        if (now - waitingSince < MAX_SLOT_WAIT_MS) {
+          raf = requestAnimationFrame(sample);
+          return;
+        }
+      }
+      waitingSince = null;
+      const due = slotAt(now);
       composeFrame();
       // Slots skipped while the page was busy are not filled in: the frame
       // before simply stays on screen until this one (timestamps carry it).
-      sink.addFrame(frame, due).then((ok) => { if (ok) encoded++; }, (e) => { failure = e; });
+      sink.addFrame(frame, due).then((ok) => { if (ok) encoded++; }, fail);
       nextSlot = due + 1;
     }
     raf = requestAnimationFrame(sample);
   }
+
+  // An image export would resize the renderer under the recording.
+  const releaseImageCaptures = blockImageCaptures(IMAGE_EXPORT_BLOCKED_REASON);
   raf = requestAnimationFrame(sample);
 
   function end() {
     active = false;
     cancelAnimationFrame(raf);
     unsubscribe();
+    releaseImageCaptures();
   }
 
   return {
     elapsedMs: () => performance.now() - t0,
     async stop() {
       if (!active) throw new Error('This recording has already ended.');
-      const durationMs = performance.now() - t0;
+      const durationMs = (failure ? failedAt : performance.now()) - t0;
       end();
-      if (failure) { sink.cancel(); throw failure; }
-      // Close the clip at the moment of Stop: the slot covering it gets the
-      // last view, unless an encoded frame already covers it (the clip then
-      // ends one frame after that one, at most 1/fps past Stop).
-      const endSlot = Math.max(nextSlot === 0 ? 0 : -1, Math.ceil((durationMs * fps) / 1000) - 1);
-      if (haveStill && endSlot >= nextSlot) {
-        composeFrame();
-        if (await sink.addFrame(frame, endSlot)) encoded++;
+      try {
+        // Close the clip at the moment of Stop: the slot covering it gets the
+        // last view, unless an encoded frame already covers it (the clip then
+        // ends one frame after that one, at most 1/fps past Stop).
+        const endSlot = Math.max(nextSlot === 0 ? 0 : -1, Math.ceil((durationMs * fps) / 1000) - 1);
+        if (!failure && haveStill && endSlot >= nextSlot) {
+          if (stale) {
+            renderFrameNow();
+            copyLiveView();
+          }
+          composeFrame();
+          try {
+            if (await sink.addFrame(frame, endSlot)) encoded++;
+          } catch (e) {
+            failure = e instanceof Error ? e : new Error(String(e));
+          }
+        }
+        // After a failure, what was encoded before it is still a video.
+        let blob;
+        try {
+          blob = await sink.finish({ salvage: !!failure });
+        } catch (e) {
+          if (!failure) throw e;
+          console.warn('[showroom] nothing to save after the encoder failed', e);
+          const err = new Error(`${failure.message} Nothing could be saved.`, { cause: failure });
+          err.name = 'VideoEncoderFailure';
+          throw err;
+        }
+        return { blob, format: sink.format, frames: encoded, dropped: sink.stats().dropped, durationMs, error: failure };
+      } finally {
+        sink.cancel(); // a no-op after finish(); closes the encoder if it threw first
       }
-      const blob = await sink.finish();
-      return { blob, format: sink.format, frames: encoded, dropped: sink.stats().dropped, durationMs };
     },
     cancel() {
       if (!active) return;

@@ -143,6 +143,10 @@ test('indicator time and file names', () => {
 
 test('free recording memory limit: bytes at the target rate, capped in time', () => {
   assert.equal(estimateBytes(8e6, 10), 10e6);
+  // Peak memory is 2–3× the encoded bytes (muxer chunks, growing buffer,
+  // final Blob): the cap keeps that well under a gigabyte.
+  assert.equal(MAX_RECORDING_BYTES, 250e6);
+  assert.equal(MAX_RECORDING_SECONDS, 30 * 60);
   assert.equal(recordingLimitSeconds(12e6), (MAX_RECORDING_BYTES * 8) / 12e6);
   assert.equal(recordingLimitSeconds(1e3), MAX_RECORDING_SECONDS, 'tiny rates hit the time cap');
   assert.ok(recordingLimitSeconds(80e6) < recordingLimitSeconds(12e6));

@@ -6,7 +6,12 @@
 // afterwards; Cancel stops a recording without a download; the generic
 // recorder falls back to WebM (VP9) without H.264 and to MediaRecorder
 // without WebCodecs; a free recording (Start, a scripted camera drag, Stop
-// or Esc) downloads a valid clip of about the recorded length. Containers are
+// or Esc) downloads a valid clip of about the recorded length. While it runs
+// the window folds up, the REC pill can be dragged, Download ▸ Image… (and
+// an API capture) is refused, and Esc only stops it when no field, dialog,
+// palette or menu wants the key; an encoder failure stops it at once and
+// saves what was encoded (or says nothing could be). A keyboard pan ends the
+// preview, and auto-rotation turned off during one stays off. Containers are
 // checked by signature ('ftyp' box / EBML header) and, where ffprobe exists,
 // by frame count and duration.
 'use strict';
@@ -118,6 +123,18 @@ async function downloadOf(page, action, timeout = 120000) {
   await H.waitFor(page, () => !document.getElementById('showroomInfo').textContent.startsWith('…'), { timeout: 10000, interval: 200 });
   const info = await page.evaluate(() => document.getElementById('showroomInfo').textContent);
   H.check('the window names the format it will produce', /MP4 \(H\.264\)|WebM/.test(info), info);
+  // Each mode has its own Size: the free recording samples the live view, so
+  // it starts at "As on screen"; the 360° turn at 1080p.
+  const sizes = await page.evaluate(() => {
+    const res = () => document.getElementById('showroomResolution').value;
+    const turn0 = res();
+    document.getElementById('showroomModeFree').click();
+    const free0 = res();
+    document.getElementById('showroomModeTurntable').click();
+    return { turn0, free0, turn1: res() };
+  });
+  H.check('Size per mode: 360° 1080p, free recording "As on screen"',
+    sizes.turn0 === '1080p' && sizes.free0 === 'screen' && sizes.turn1 === '1080p', JSON.stringify(sizes));
   await page.screenshot({ path: path.join(ARTIFACTS, 'showroom-window.png') });
 
   // --- Preview: turns about the screen vertical, Stop restores exactly ----
@@ -169,6 +186,58 @@ async function downloadOf(page, action, timeout = 120000) {
   H.check('a drag on the canvas stops the preview',
     (await page.textContent('#showroomPreviewBtn')).includes('Preview') && !(await page.textContent('#showroomPreviewBtn')).includes('Stop'));
   await page.waitForTimeout(600); // let the drag's damping settle
+
+  // --- a keyboard pan (app.cameraPan) takes the view over too, and is kept ----
+  await settledCamera(page);
+  await page.click('#showroomPreviewBtn');
+  await page.waitForTimeout(300);
+  // What a pan does (ui/GestureArbiter.js applyPanDelta): the camera moves in
+  // its own plane and app.cameraPan keeps the offset.
+  const panBy = (d) => page.evaluate(async (dx) => {
+    const { app } = await import('./state/store.js');
+    const THREE = await import('./external/three/three.module.js');
+    app.camera.updateMatrixWorld(true);
+    const right = new THREE.Vector3().setFromMatrixColumn(app.camera.matrixWorld, 0);
+    app.cameraPan.x += dx;
+    app.camera.position.addScaledVector(right, dx);
+    app.camera.updateMatrixWorld(true);
+    return app.cameraPan.x;
+  }, d);
+  const panTo = await panBy(0.5);
+  await page.waitForTimeout(300);
+  const panned = await page.evaluate(async () => {
+    const { app } = await import('./state/store.js');
+    return { pan: app.cameraPan.x, btn: document.getElementById('showroomPreviewBtn').textContent };
+  });
+  H.check('a pan during the preview ends it and is kept', !/Stop/.test(panned.btn) && panned.pan === panTo, JSON.stringify(panned));
+  await panBy(-0.5);
+  await settledCamera(page);
+
+  // --- auto-rotation: resumed after the preview, unless turned off meanwhile ---
+  const autoRot = await page.evaluate(async () => {
+    const { app, general } = await import('./state/store.js');
+    const THREE = await import('./external/three/three.module.js');
+    const btn = document.getElementById('showroomPreviewBtn');
+    const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+    const turnOn = () => { general.autoRandomEnabled = true; app.angularVelocity = new THREE.Vector3(0, 0.2, 0); };
+    const turnOff = () => { general.autoRandomEnabled = false; app.angularVelocity = null; }; // the toggle's own off
+    turnOn();
+    btn.click();
+    await wait(200);
+    const pausedDuring = app.angularVelocity == null;
+    btn.click(); // Stop preview
+    const resumed = app.angularVelocity != null;
+    btn.click();
+    await wait(200);
+    turnOff();
+    btn.click();
+    const stayedOff = app.angularVelocity == null;
+    turnOff();
+    return { pausedDuring, resumed, stayedOff };
+  });
+  H.check('auto-rotation pauses for the preview and resumes after it', autoRot.pausedDuring && autoRot.resumed, JSON.stringify(autoRot));
+  H.check('auto-rotation turned off during the preview stays off', autoRot.stayedOff, JSON.stringify(autoRot));
+  await page.waitForTimeout(300);
 
   // --- Record through the region selector ----------------------------------
   // A small remembered region (the crop overlay starts there) and "As on
@@ -247,11 +316,13 @@ async function downloadOf(page, action, timeout = 120000) {
   await page.click('.cv-crop-confirm');
   await page.waitForSelector('.showroom-progress:not([hidden])', { timeout: 10000 });
   await H.waitFor(page, () => /Frame [1-9]/.test(document.getElementById('showroomProgressText').textContent), { timeout: 30000, interval: 100 });
+  H.check('Download ▸ Image… is off during a 360° recording', await page.evaluate(() => document.getElementById('saveImageButton').disabled));
   await page.click('#showroomCancelBtn');
   const cancelled = await H.waitFor(page, () => /cancelled/i.test(document.getElementById('showroomStatus').textContent), { timeout: 30000, interval: 200 });
   await page.waitForTimeout(500);
   page.off('download', onDownload);
   H.check('Cancel stops the recording without a download', !!cancelled && !cancelDownload);
+  H.check('Download ▸ Image… is back after it', await page.evaluate(() => !document.getElementById('saveImageButton').disabled));
   const afterCancel = await cameraState(page);
   H.check('camera restored after Cancel', maxDiff(afterCancel, beforeCancel) < 1e-9, `diff ${maxDiff(afterCancel, beforeCancel).toExponential(2)}`);
   H.check('controls usable again after Cancel', await page.evaluate(async () => (await import('./state/store.js')).app.controls.enabled === true));
@@ -367,13 +438,147 @@ async function downloadOf(page, action, timeout = 120000) {
       `${JSON.stringify(freeMeta)} wall ${freeMs} ms`);
   }
 
-  // --- Esc stops (and saves) too ----------------------------------------------------
+  // --- while recording: window folded, pill draggable, image export refused ---------
   await H.setSelect(page, 'showroomArea', 'view');
+  // A text field, and a note of every Escape that reaches the page's own
+  // (document) handlers.
+  await page.evaluate(() => {
+    window.__escSeen = 0;
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape') window.__escSeen += 1; });
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.id = 'showroomTestField';
+    input.style.cssText = 'position: fixed; left: 8px; bottom: 8px; z-index: 5000;';
+    document.body.appendChild(input);
+  });
+  const panelState = () => page.evaluate(async () => {
+    const { getPanel } = await import('./ui/panels/PanelManager.js');
+    const p = getPanel('showroom');
+    const img = document.getElementById('saveImageButton');
+    return {
+      collapsed: p.collapsed, status: p.statusEl && !p.statusEl.hidden ? p.statusEl.textContent : '',
+      imageDisabled: img.disabled, imageTitle: img.title,
+    };
+  });
   await page.click('#showroomStartBtn');
   await page.waitForSelector('#showroomRecIndicator', { timeout: 10000 });
-  await page.waitForTimeout(700);
+  const during = await panelState();
+  H.check('the window folds up to its title bar while recording, showing REC', during.collapsed && /REC/.test(during.status), JSON.stringify(during));
+  H.check('Download ▸ Image… is off while recording, saying why', during.imageDisabled && /recording/i.test(during.imageTitle), during.imageTitle);
+  const apiCapture = await page.evaluate(async () => {
+    const { captureSceneToPng, captureSceneToSvg } = await import('./render/index.js');
+    const codes = [];
+    for (const capture of [captureSceneToPng, captureSceneToSvg]) {
+      try { await capture({ width: 64, height: 64 }); codes.push('captured'); } catch (e) { codes.push(e.code || e.message); }
+    }
+    return codes;
+  });
+  H.check('an image capture from elsewhere (the API) is refused while recording',
+    apiCapture.every((c) => c === 'VIDEO_RECORDING_IN_PROGRESS'), apiCapture.join(', '));
+  await page.screenshot({ path: path.join(ARTIFACTS, 'showroom-recording.png') });
+
+  const pillBox = () => page.evaluate(() => {
+    const r = document.getElementById('showroomRecIndicator').getBoundingClientRect();
+    return { x: r.left, y: r.top, h: r.height };
+  });
+  const p0 = await pillBox();
+  await page.mouse.move(p0.x + 14, p0.y + p0.h / 2); // on the dot, not the Stop button
+  await page.mouse.down();
+  await page.mouse.move(p0.x + 14 - 180, p0.y + p0.h / 2 + 140, { steps: 6 });
+  await page.mouse.up();
+  await page.waitForTimeout(600); // past the indicator's placement tick
+  const p1 = await pillBox();
+  H.check('the REC pill can be dragged elsewhere, and stays there',
+    Math.abs(p1.x - (p0.x - 180)) < 2 && Math.abs(p1.y - (p0.y + 140)) < 2 && !!(await page.$('#showroomRecIndicator')),
+    `${JSON.stringify(p0)} → ${JSON.stringify(p1)}`);
+
+  // --- Esc: only when nothing else wants it -------------------------------------------
+  await page.focus('#showroomTestField');
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(300);
+  H.check('Esc while typing in a field does not stop the recording', !!(await page.$('#showroomRecIndicator')));
+  await page.evaluate(() => document.getElementById('showroomTestField').blur());
+  await page.evaluate(async () => {
+    const { confirmDialog } = await import('./ui/ConfirmModal.js');
+    window.__confirmed = confirmDialog('A question', { title: 'Test dialog' });
+  });
+  await page.waitForSelector('#confirmModal:not([hidden])', { timeout: 5000 });
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(300);
+  const afterDialogEsc = await page.evaluate(() => ({
+    dialogClosed: document.getElementById('confirmModal').hidden, recording: !!document.getElementById('showroomRecIndicator'),
+  }));
+  H.check('Esc with a dialog open closes the dialog, not the recording', afterDialogEsc.dialogClosed && afterDialogEsc.recording, JSON.stringify(afterDialogEsc));
+  await page.evaluate(async () => (await import('./ui/FeatureSearch.js')).openFeatureSearch());
+  await page.waitForSelector('#featureSearchOverlay:not([hidden])', { timeout: 5000 });
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(300);
+  const afterPaletteEsc = await page.evaluate(() => ({
+    paletteClosed: document.getElementById('featureSearchOverlay').hidden, recording: !!document.getElementById('showroomRecIndicator'),
+  }));
+  H.check('Esc in the search palette closes it, not the recording', afterPaletteEsc.paletteClosed && afterPaletteEsc.recording, JSON.stringify(afterPaletteEsc));
+  // A window's ≡ menu: it closes itself on Esc in the capture phase, so the
+  // recording must look before it does.
+  await page.click('#cvPanelBody-showroom >> xpath=.. >> .cv-panel-menu-btn');
+  await page.waitForSelector('.cv-panel-menu', { timeout: 5000 });
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(300);
+  const afterMenuEsc = await page.evaluate(() => ({
+    menuClosed: !document.querySelector('.cv-panel-menu'), recording: !!document.getElementById('showroomRecIndicator'),
+  }));
+  H.check('Esc with a window menu open closes the menu, not the recording', afterMenuEsc.menuClosed && afterMenuEsc.recording, JSON.stringify(afterMenuEsc));
+
+  await page.evaluate(() => { if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur(); });
+  const escSeenBefore = await page.evaluate(() => window.__escSeen);
   const esc = await downloadOf(page, () => page.keyboard.press('Escape'));
-  H.check('Esc stops the free recording and downloads it', esc.size > 1000 && ['mp4', 'webm'].includes(signature(esc.file)), `${esc.name} ${esc.size} B`);
+  H.check('Esc with nothing open stops the free recording and downloads it', esc.size > 1000 && ['mp4', 'webm'].includes(signature(esc.file)), `${esc.name} ${esc.size} B`);
+  H.check('the Esc that stops it goes no further', await page.evaluate(() => window.__escSeen) === escSeenBefore);
+  await page.waitForTimeout(200);
+  const afterStop = await panelState();
+  H.check('the window unfolds after the recording', !afterStop.collapsed && !afterStop.status, JSON.stringify(afterStop));
+  H.check('Download ▸ Image… is back after the recording', !afterStop.imageDisabled && !/recording/i.test(afterStop.imageTitle), JSON.stringify(afterStop));
+
+  // --- an encoder failure mid free-recording: stops at once, saves what came before ---
+  const injectEncodeFailure = (atCall) => page.evaluate((n) => {
+    const original = VideoEncoder.prototype.encode;
+    let calls = 0;
+    VideoEncoder.prototype.encode = function failingEncode(...args) {
+      calls += 1;
+      if (calls === n) {
+        VideoEncoder.prototype.encode = original;
+        throw new Error('injected encoder failure');
+      }
+      return original.apply(this, args);
+    };
+  }, atCall);
+  await injectEncodeFailure(12);
+  const tFail = Date.now();
+  const salvaged = await downloadOf(page, () => page.click('#showroomStartBtn'), 30000);
+  const failMs = Date.now() - tFail;
+  await page.waitForTimeout(200);
+  const failStatus = await page.textContent('#showroomStatus');
+  H.check('an encoder failure stops the free recording by itself, and says why',
+    /encoder failed \(injected encoder failure\)/.test(failStatus) && /Saved/.test(failStatus) && failMs < 15000, `${failStatus} (${failMs} ms)`);
+  H.check('what was encoded before the failure is a real clip', salvaged.size > 500 && ['mp4', 'webm'].includes(signature(salvaged.file)),
+    `${salvaged.name} ${salvaged.size} B`);
+  const salvagedMeta = probe(salvaged.file);
+  if (salvagedMeta) H.check('the saved clip holds the frames before the failure', salvagedMeta.frames >= 5 && salvagedMeta.frames <= 11, JSON.stringify(salvagedMeta));
+  const afterFail = await panelState();
+  H.check('after the failure: pill gone, window unfolded, Image… back, Start ready',
+    !(await page.$('#showroomRecIndicator')) && !afterFail.collapsed && !afterFail.imageDisabled
+    && /Start/.test(await page.textContent('#showroomStartBtn')), JSON.stringify(afterFail));
+
+  await injectEncodeFailure(1);
+  let failDownload = false;
+  const onFailDownload = () => { failDownload = true; };
+  page.on('download', onFailDownload);
+  await page.click('#showroomStartBtn');
+  const nothing = await H.waitFor(page, () => /Nothing could be saved/.test(document.getElementById('showroomStatus').textContent), { timeout: 15000, interval: 100 });
+  await page.waitForTimeout(500);
+  page.off('download', onFailDownload);
+  H.check('a failure before any frame: stopped, nothing downloaded, and the window says so',
+    !!nothing && !failDownload && !(await page.$('#showroomRecIndicator')), await page.textContent('#showroomStatus'));
+  for (let i = errors.length - 1; i >= 0; i--) if (/injected encoder failure|recording failed/.test(errors[i])) errors.splice(i, 1);
 
   H.check('no page errors', errors.length === 0, errors.slice(0, 3).join(' | '));
   await H.finish(browser);

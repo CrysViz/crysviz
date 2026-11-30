@@ -935,6 +935,40 @@ export function isPngCaptureInProgress() {
   return captureInProgress;
 }
 
+// A Showroom video recording (render/ShowroomModule.js) owns the view while
+// it runs: an image capture would resize the renderer under a free recording
+// (which then ends as "resized") or take the renderer from a turntable frame.
+// Image captures — the Download ▸ Image… dialog and the API's save_image —
+// are refused meanwhile, with this reason. The turntable's own frames go
+// through renderStructureForExport, which this does not block.
+/** @type {string | null} */
+let captureBlockedReason = null;
+
+/**
+ * Refuse image captures until the returned function is called.
+ * @param {string} reason what is shown to whoever asks for one
+ * @returns {() => void} release
+ */
+export function blockImageCaptures(reason) {
+  const token = String(reason);
+  captureBlockedReason = token;
+  return () => { if (captureBlockedReason === token) captureBlockedReason = null; };
+}
+
+/** Why image captures are refused right now, or null when they are not. */
+export function imageCaptureBlockedReason() {
+  return captureBlockedReason;
+}
+
+/** Throws (code VIDEO_RECORDING_IN_PROGRESS) while captures are blocked. */
+export function assertImageCaptureAllowed() {
+  if (!captureBlockedReason) return;
+  /** @type {any} */
+  const error = new Error(captureBlockedReason);
+  error.code = 'VIDEO_RECORDING_IN_PROGRESS';
+  throw error;
+}
+
 /**
  * Capture the current scene to a high-resolution PNG Blob.
  *
@@ -968,6 +1002,7 @@ export function isPngCaptureInProgress() {
  * @returns {Promise<Blob>}
  */
 export async function captureSceneToPng(opts) {
+  assertImageCaptureAllowed();
   const src = sourceOf(opts);
   const margin = Math.max(0, Math.round(opts.margin || 0));
   const perspectiveTracer = !!src.pipeline?.isConverged
