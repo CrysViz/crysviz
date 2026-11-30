@@ -636,6 +636,22 @@ button.sym-el-part:focus-visible {
   text-align: left;
 }
 
+/* A conventional cell of the group drawn in as it is: the way to the
+   symmetrised standard cell, laid out as above without the warning rule. */
+.sym-el-standard {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--sp-2);
+  width: 100%;
+  margin: 0 0 var(--sp-2);
+}
+
+.sym-el-standard-note {
+  margin: 0;
+  text-align: left;
+}
+
 /* A part of the symbol this cell holds only in part. */
 .sym-el-part.is-partial {
   border-style: dashed;

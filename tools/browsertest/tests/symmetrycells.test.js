@@ -10,8 +10,10 @@
 // elsewhere is the conventional cell with its origin elsewhere, not "not in
 // the conventional setting"; a uniform hexagonal supercell is "2×2×3"; a
 // textbook Pban cell, which moyo hands back with a and b swapped, is a
-// conventional cell of its group, and its symbol reads 2/b along [100] and
-// 2/a along [010], in its own axes.
+// conventional cell of its group - drawn in straight away, without the
+// question, its symbol reading 2/b along [100] and 2/a along [010] in its own
+// axes, the card offering the symmetrised standard cell - while the
+// asymmetric unit, which needs that standard cell, still asks, and says so.
 'use strict';
 const H = require('../harness');
 
@@ -134,6 +136,30 @@ async function timedShow(page, buttonId, answer) {
   }, { buttonId, answer });
 }
 
+/**
+ * Click Show Symmetry Elements on a cell that should not be asked about:
+ * whether a question came up all the same, and whether the elements are drawn.
+ */
+async function showUnasked(page) {
+  return page.evaluate(async () => {
+    const render = await import('./render/index.js');
+    const open = () => {
+      const modal = document.getElementById('confirmModal');
+      return !!modal && !modal.hidden;
+    };
+    document.getElementById('symElShowBtn').click();
+    let asked = false;
+    for (let i = 0; i < 600 && !render.symmetryElementsModel(); i += 1) {
+      if (open()) {
+        asked = true;
+        break;
+      }
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    return { asked, drawn: !!render.symmetryElementsModel() };
+  });
+}
+
 /** The card: its text, the symbol's tiles with their directions. */
 async function card(page) {
   return page.evaluate(async () => {
@@ -223,19 +249,27 @@ async function hide(page) {
   // --- a textbook cell moyo hands back with a and b swapped -------------------
   await load(page, PBAN, 'Pban');
   await openSymmetry(page);
-  const pban = await timedShow(page, 'symElShowBtn', 'symCellHere');
+  const pban = await showUnasked(page);
+  await page.waitForTimeout(500);
   const pbanCard = await card(page);
-  H.check('Pban in its reference setting: a conventional cell of its group',
-    /This structure is a conventional cell of its group\./.test(pban.message), pban.message);
+  H.check('Pban in its reference setting: a conventional cell of its group, drawn in without a question',
+    !pban.asked && pban.drawn && pbanCard.cell?.description === 'a conventional cell of its group'
+      && pbanCard.cell?.conventionalOfGroup === true && /this cell \(a conventional cell of its group\)/.test(pbanCard.text),
+    JSON.stringify({ pban, cell: pbanCard.cell }));
   H.check('...its symbol in its own axes: 2/b [100], 2/a [010], 2/n [001]',
     pbanCard.hm === 'Pban' && pbanCard.parts.join(' | ') === '2/b [100] | 2/a [010] | 2/n [001]' && pbanCard.cell?.letters === 'own',
     JSON.stringify(pbanCard.parts));
+  H.check('...and the card offers the symmetrised standard cell',
+    /A conventional cell of the group, but not the symmetrised standard one: Make the conventional cell adds that as a new structure\./
+      .test(pbanCard.text) && await page.evaluate(() => !!document.querySelector('#symElResult .sym-el-standard [data-action="make-conventional"]')),
+    pbanCard.text.slice(0, 400));
   await hide(page);
   await load(page, PBAN, 'Pban_asu');
   await openSymmetry(page);
   const pbanAsu = await timedShow(page, 'showAsuBtn', null);
-  H.check('...and the asymmetric unit\'s question says the same',
-    /This structure is a conventional cell of its group\./.test(pbanAsu.message), pbanAsu.message);
+  H.check('...the asymmetric unit still asks, as it needs the standard cell, and says so without contradicting itself',
+    /^This structure is a conventional cell of its group\. The asymmetric unit is drawn in the symmetrised standard cell, which would be added to the Files list as a new structure\.$/
+      .test(pbanAsu.message), pbanAsu.message);
   await H.clickById(page, 'asuCellCancel');
 
   // --- an R group in rhombohedral axes: the Tables' letters there ------------

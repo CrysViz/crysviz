@@ -133,14 +133,18 @@ It lists only what is drawn, so a tick in the key, the view or a check changes i
 drawn it is gone. Drag it off the view to remove it (the option switches off with it).
 
 **Which cell.** The elements, like the asymmetric unit, are named in the **conventional cell**:
-that is the cell the tables' glide letters and axis directions refer to. If the structure on screen
-is not in it — a supercell, a primitive cell of a centred lattice, or the conventional cell with its
-axes in another order or its origin elsewhere — the window asks before doing anything, and says
-which of these it is (for example "a 2×2×1 supercell of the conventional cell"). A cell that already
-is a conventional cell of its group, with the same symbol in its own axes, is called one, even when
-the standard cell would have other axes (a and b swapped in Pban, another of the monoclinic cells
-that keep P2₁/c) or would be turned; its supercells are named by their multiples, "a 2×2×3
-supercell":
+that is the cell the tables' glide letters and axis directions refer to. A cell that already is a
+conventional cell of its group — the same symbol in its own axes, its elements where the tables put
+them — is drawn in straight away, as it is, even when moyo's symmetrised standard cell differs from
+it: relaxed atoms a little off their sites, the cell turned in space, a and b swapped (a textbook
+Pban), another of the monoclinic cells that keep P2₁/c, any P1 cell. The card says so, and offers
+**Make the conventional cell** for that standard cell as a new structure. If the structure on
+screen is any other cell — a supercell, a primitive cell of a centred lattice, a cell in
+rhombohedral axes, or the conventional cell with its axes in another order or its origin elsewhere —
+the window asks before doing anything, and says which of these it is (for example "a 2×2×1
+supercell of the conventional cell"; supercells of a conventional cell, or of a cell in
+rhombohedral axes, are named by their multiples, "a 2×2×3 supercell", "a 2×1×1 supercell of the
+rhombohedral cell"):
 
 - **Draw in this cell** (elements only) draws the group's elements in the cell on screen, with no
   new structure: a supercell gets every copy of each element in it. Positions and directions in the
@@ -163,11 +167,12 @@ supercell":
   conventional cell**, which draws them all.
 - **Make the conventional cell (new row)** symmetrises it — the same transformation as
   **Conv. Cell**, added as a new `sym_conv_` structure in the Files list — and draws on that. The
-  asymmetric unit is only defined in the conventional cell, so this is its only way.
+  asymmetric unit is only defined in moyo's symmetrised standard cell, so this is its only way: it
+  asks for every cell that is not that cell, a conventional cell of the group included.
 - **Cancel** draws nothing (the button stays **Show Symmetry Elements**).
 
 The answer is remembered for that structure for the session (Cancel is not); a structure that
-already is its conventional cell is never asked about. A cell given with left-handed axes is
+already is a conventional cell of its group is never asked about. A cell given with left-handed axes is
 named by the crystal's own group, as its elements are: a P3₁21 crystal stays P3₁21, not its
 mirror image P3₂21.
 

@@ -33,7 +33,9 @@ import {
   symmetryElementsInCell, rowMajorOperations, groupByLatticeTranslation, formatFraction, conventionalTransform,
   formatDirection, letterAxes,
 } from './symmetryElements.js';
-import { trueCellOperations, cellFrame, describeCell, rhombohedralDivisions } from './symmetryFrame.js';
+import {
+  trueCellOperations, cellFrame, describeCell, rhombohedralDivisions, isConventionalCellOfGroup,
+} from './symmetryFrame.js';
 import { symbolView, cartesianDirection, isAlongDirection, fullSymbol } from './symmetrySymbol.js';
 import { setViewDirection } from '../WindowAndSceneControls.js';
 import {
@@ -656,9 +658,15 @@ function askSymmetryElementsCell(description) {
 function askAsuCell(result, structure, tolerance) {
   const frame = conventionalFrameOf(result, structure, tolerance);
   const description = describeCell(frame, frame.operations);
+  // A conventional cell of the group is one, but not the standard cell the
+  // tabulated wedge is defined in (turned, axes swapped, atoms symmetrised).
+  const where = isConventionalCellOfGroup(frame)
+    ? 'The asymmetric unit is drawn in the symmetrised standard cell, which would be added to the Files list '
+      + 'as a new structure.'
+    : 'The asymmetric unit is only defined in the conventional cell, which would be added to the Files list '
+      + 'as a new structure.';
   return choiceDialog(
-    `This structure is ${description}. The asymmetric unit is only defined in the conventional cell, `
-      + 'which would be added to the Files list as a new structure.',
+    `This structure is ${description}. ${where}`,
     {
       title: 'Make the conventional cell?',
       choices: [
@@ -886,12 +894,18 @@ async function computeSymmetryElements(tolerance, setStatus, { families, previou
   let structure = selected;
   let operations = result.operations;
   let symmetrised = false;
-  /** @type {{description: string, conventional: number[] | null, setting: string | null, rhombohedral: boolean} | null} */
+  /** @type {{description: string, conventional: number[] | null, setting: string | null, rhombohedral: boolean,
+   *   conventionalOfGroup: boolean} | null} */
   let here = null;
   if (!isConventionalCellDisplayed(result, structure, tolerance)) {
     const frame = conventionalFrameOf(result, selected, tolerance);
     const description = describeCell(frame, frame.operations);
-    let choice = symElCellChoice.get(selected);
+    // A conventional cell of the group (relaxed atoms, turned in space, a and
+    // b swapped by a map of the group onto itself...): its own axes are the
+    // conventional ones, so it is drawn in as it is, without asking; the card
+    // still offers moyo's symmetrised cell (Make the conventional cell).
+    const conventionalOfGroup = isConventionalCellOfGroup(frame);
+    let choice = symElCellChoice.get(selected) ?? (conventionalOfGroup ? 'here' : undefined);
     if (!choice) {
       choice = await askSymmetryElementsCell(description);
       if (fileBrowser.selectedStructure !== selected) {
@@ -910,6 +924,7 @@ async function computeSymmetryElements(tolerance, setStatus, { families, previou
         conventional: frame.conventional,
         setting: frame.setting,
         rhombohedral: !!rhombohedralDivisions(frame.conventional, frame.operations),
+        conventionalOfGroup,
       };
     } else {
       newContainerFromSymmetrisation('conv', result.positions, result.lattice, result.elements);
@@ -964,15 +979,17 @@ async function computeSymmetryElements(tolerance, setStatus, { families, previou
       hm,
       number,
       tolerance,
-      // Drawn in a cell that is not the conventional one: what it is, which
-      // axes the glide letters are read in (rhombohedral: it is in
-      // rhombohedral axes, or a supercell of such a cell), and what of the
-      // group it cannot hold.
+      // Drawn in a cell that is not moyo's conventional one: what it is,
+      // which axes the glide letters are read in (rhombohedral: it is in
+      // rhombohedral axes, or a supercell of such a cell), whether it is a
+      // conventional cell of the group all the same (drawn without asking),
+      // and what of the group it cannot hold.
       cell: here ? {
         description: here.description,
         letters: lettersFrame(here.conventional, cellOperations),
         setting: here.setting,
         rhombohedral: here.rhombohedral,
+        conventionalOfGroup: here.conventionalOfGroup,
         partial: missingSymmetry(cellOperations, number, symbol),
       } : null,
     },
@@ -1652,9 +1669,18 @@ function syncSymmetryElementsCard() {
     ? `${partial.parts.map((part) => `the ${part.missing.map((sym) => escapeHtml(symbolMeaning(sym)?.label
       ?? subscriptScrews(sym))).join('/')} of ${escapeHtml(formatDirection(part.direction))}`).join(', ')} and other elements`
     : 'some of its elements';
+  // A conventional cell of the group, drawn in without asking: moyo's
+  // symmetrised standard cell is one click away.
+  const standard = info.cell?.conventionalOfGroup && !partial
+    ? `<div class="sym-el-standard">
+      <p class="sym-asu-note sym-el-standard-note">A conventional cell of the group, but not the symmetrised
+        standard one: Make the conventional cell adds that as a new structure.</p>
+      <button type="button" class="calcButton" data-action="make-conventional"
+        title="Add the symmetrised standard cell as a new structure and draw the elements in it">Make the conventional cell</button>
+    </div>` : '';
   const cellNote = info.cell
     ? `<p class="sym-asu-note sym-el-cell-note">Drawn in the cell on screen: directions and positions are
-      in its axes; ${letters}</p>${partial ? `<div class="sym-el-partial">
+      in its axes; ${letters}</p>${standard}${partial ? `<div class="sym-el-partial">
       <p class="sym-asu-note sym-el-partial-note">This cell has less symmetry than the crystal: only ${partial.have} of
         the ${partial.need} rotations of ${escapeHtml(subscriptScrews(info.hm))} fit its lattice, so ${lacking}
         cannot be drawn in it.</p>

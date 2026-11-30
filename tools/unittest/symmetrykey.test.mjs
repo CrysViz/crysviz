@@ -1,7 +1,8 @@
 // The Symmetry elements card's words about a cell: what the key says a and b
 // mean (render/symmetrySymbols.js, meaningContextOf) and what the cell is
 // (ui/BackendPanel/symmetryFrame.js, describeCell), for cells in
-// rhombohedral axes and their supercells.
+// rhombohedral axes and their supercells; which cells are drawn in without
+// the "which cell" question (isConventionalCellOfGroup).
 //
 // Structures are generated from the International Tables' reference settings
 // (symmetry_basics.json) with two general sites, recelled as a user could load
@@ -10,7 +11,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
-  trueCellOperations, cellFrame, describeCell, rhombohedralDivisions,
+  trueCellOperations, cellFrame, describeCell, rhombohedralDivisions, isConventionalCellOfGroup,
 } from '../../docs/ui/BackendPanel/symmetryFrame.js';
 import {
   rowMajorOperations, conventionalTransform, letterAxes, symmetryElementsInCell,
@@ -257,4 +258,48 @@ test('the key gives a and b their hexagonal meanings only when the letters are r
   assert.deepEqual(meaningContextOf({ number: 62, cell: null }), { hexagonal: false });
   assert.deepEqual(meaningContextOf(null), { hexagonal: false });
   assert.equal(symbolMeaning('b', meaningContextOf({ number: 167, cell: null })).short, 'glide plane, ½(a+2b)-type shift');
+});
+
+// --- which cells are drawn in without asking -------------------------------------
+
+test('a conventional cell of its group is drawn in without asking; every other cell is asked about', () => {
+  const unasked = (s) => {
+    const { frame, description } = frameOf(s);
+    return { unasked: isConventionalCellOfGroup(frame), description };
+  };
+  const yes = [
+    ['Pban, moyo swaps a and b', generated(50)],
+    ['P2_1/c, moyo takes another cell', generated(14)],
+    ['P1', generated(1)],
+    ['P-1', generated(2)],
+    ['Pnma, relaxed atoms', (() => {
+      const s = generated(62);
+      return { ...s, pos: s.pos.map((p, i) => p.map((v, k) => v + 1e-4 * Math.sin(3 * i + k))) };
+    })()],
+    ['P6_3/mmc turned in space', (() => {
+      const s = generated(194);
+      const c = Math.cos(0.7);
+      const n = Math.sin(0.7);
+      return { ...s, L: s.L.map(([x, y, z]) => [c * x - n * y, n * x + c * y, z]) };
+    })()],
+  ];
+  for (const [name, s] of yes) {
+    const seen = unasked(s);
+    assert.deepEqual(seen, { unasked: true, description: 'a conventional cell of its group' }, name);
+  }
+  const no = [
+    ['origin elsewhere', recell(generated(194), I, [0.1, 0.2, 0.3]), 'the conventional cell with its origin elsewhere'],
+    ['a supercell', recell(generated(62), D(2, 1, 1)), 'a 2×1×1 supercell of the conventional cell'],
+    ['a primitive cell', recell(generated(225), [0, 0.5, 0.5, 0.5, 0, 0.5, 0.5, 0.5, 0]), 'a primitive cell of the centred lattice'],
+    ['axes in another order', recell(generated(62), [0, 1, 0, 0, 0, 1, 1, 0, 0]),
+      'the conventional cell with its axes in another order or direction'],
+    ['rhombohedral axes', recell(generated(167), RHOMBOHEDRAL), 'in rhombohedral axes (the primitive cell of its R lattice)'],
+    ['another cell choice', recell(generated(14), [1, 0, 1, 0, 1, 0, 0, 0, 1]), 'not in the conventional setting'],
+  ];
+  for (const [name, s, description] of no) {
+    assert.deepEqual(unasked(s), { unasked: false, description }, name);
+  }
+  assert.equal(isConventionalCellOfGroup(null), false);
+  assert.equal(isConventionalCellOfGroup({ conventional: I, setting: 'same', divisions: null, origin: 'elsewhere' }), false);
+  assert.equal(isConventionalCellOfGroup({ conventional: D(2, 1, 1), setting: 'same', divisions: [2, 1, 1], origin: null }), false);
 });

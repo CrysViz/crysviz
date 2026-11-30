@@ -752,6 +752,23 @@ export function rhombohedralDivisions(P, operations) {
 }
 
 /**
+ * Whether the cell itself is a conventional cell of its group: the same
+ * setting in its own axes (cellFrame), not a supercell of one, with the
+ * group's elements where the standard cell has them (`origin` 'same'). Moyo's
+ * standard cell may still differ from it - turned, its axes swapped by a map
+ * of the group onto itself (Pban), its atoms symmetrised - which is why the
+ * cell on screen is not "displayed" as it (isConventionalCellDisplayed); the
+ * elements are drawn in it as it is, without asking (MoyoWASM.js).
+ * @param {CellFrame | null | undefined} frame cellFrame's
+ * @returns {boolean}
+ */
+export function isConventionalCellOfGroup(frame) {
+  const P = frame?.conventional;
+  if (!P || frame.setting !== 'same' || frame.origin !== 'same') return false;
+  return !(frame.divisions && Math.abs(det3(P)) > 1 + 1e-6);
+}
+
+/**
  * What the cell on screen is, next to its conventional cell, as a phrase that
  * follows "This structure is": "a 2×2×1 supercell of the conventional cell",
  * "a primitive cell of the centred lattice", ...
@@ -764,10 +781,9 @@ export function describeCell(frame, operations) {
   if (!P) return 'not in the conventional setting';
   const det = Math.abs(det3(P));
   if (frame.setting === 'same') {
+    if (isConventionalCellOfGroup(frame)) return 'a conventional cell of its group';
     if (frame.divisions && det > 1 + 1e-6) return `a ${frame.divisions.join('×')} supercell of the conventional cell`;
-    return frame.origin === 'same'
-      ? 'a conventional cell of its group'
-      : 'the conventional cell with its origin elsewhere';
+    return 'the conventional cell with its origin elsewhere';
   }
   // The International Tables' rhombohedral axes (a third of an R lattice's
   // hexagonal cell, the 3-fold along its [111]), or a supercell of that cell:

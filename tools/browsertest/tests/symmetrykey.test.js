@@ -16,6 +16,12 @@
 // (symmetryElementsVectorParts): the subscript's quads, projected, fitted to
 // the stroke font's (textQuads) as p = o + x r + y u - r must point right on
 // screen, u up, and the subscript sit right of and below the symbol's centre.
+//
+// A cell that already is a conventional cell of its group - relaxed atoms, or
+// turned in space - is drawn in straight away, no question; the card says it
+// is one and offers Make the conventional cell, which adds moyo's symmetrised
+// standard cell. The asymmetric unit, which needs that cell, still asks, in
+// words that do not contradict themselves; a supercell is still asked about.
 'use strict';
 const H = require('../harness');
 
@@ -64,6 +70,16 @@ const PNMA_LH = poscar('Pnma c -> -c', [[5.5, 0, 0], [0, 3.6, 0], [0, 0, -6.9]],
 const CSCL = poscar('CsCl', [[4.12, 0, 0], [0, 4.12, 0], [0, 0, 4.12]], ['Cs', 'Cl'], [['Cs', [0, 0, 0]], ['Cl', [0.5, 0.5, 0.5]]]);
 const CSCL_LH = poscar('CsCl c -> -c', [[4.12, 0, 0], [0, 4.12, 0], [0, 0, -4.12]], ['Cs', 'Cl'],
   [['Cs', [0, 0, 0]], ['Cl', [0.5, 0.5, 0.5]]]);
+
+// The same Pnma relaxed (atoms off their sites by ~1e-3 Å), turned in space, and 2×1×1.
+const PNMA_RELAXED = poscar('Pnma relaxed', [[5.5, 0, 0], [0, 3.6, 0], [0, 0, 6.9]], ['Mn', 'P'],
+  PNMA_SITES.map(([el, p], i) => [el, p.map((v, k) => v + 2e-4 * Math.sin(5 * i + 2 * k + 1))]));
+const PNMA_TURNED = (() => {
+  const [c, s] = [Math.cos(0.6), Math.sin(0.6)];
+  return poscar('Pnma turned', [[5.5 * c, 5.5 * s, 0], [-3.6 * s, 3.6 * c, 0], [0, 0, 6.9]], ['Mn', 'P'], PNMA_SITES);
+})();
+const PNMA_211 = poscar('Pnma 2x1x1', [[11, 0, 0], [0, 3.6, 0], [0, 0, 6.9]], ['Mn', 'P'],
+  PNMA_SITES.flatMap(([el, [x, y, z]]) => [[el, [x / 2, y, z]], [el, [(x + 1) / 2, y, z]]]));
 
 // Mg, P6_3/mmc, its conventional cell: b glides read in the orthohexagonal cell.
 const MG = poscar('Mg', hex(3.209, 5.211), ['Mg'], [['Mg', [1 / 3, 2 / 3, 0.25]], ['Mg', [2 / 3, 1 / 3, 0.75]]]);
@@ -299,6 +315,84 @@ function checkSubscripts(label, seen) {
     mg.b.key === 'glide plane, ½(a+2b)-type shift' && mg.b.legend === 'glide plane, ½(a+2b)-type shift',
     JSON.stringify(mg.b));
   await hide(page);
+
+  // --- D: a conventional cell of its group is drawn in without asking --------
+  for (const [label, text] of [['Pnma relaxed', PNMA_RELAXED], ['Pnma turned in space', PNMA_TURNED]]) {
+    await load(page, text, label.replace(/\W+/g, '_'));
+    await openSymmetry(page);
+    const asked = await showElements(page, 'symCellCancel');
+    const seen = await page.evaluate(async () => {
+      const render = await import('./render/index.js');
+      const { fileBrowser } = await import('./state/store.js');
+      const model = render.symmetryElementsModel();
+      return {
+        hm: model?.info?.hm ?? null,
+        cell: model?.info?.cell ?? null,
+        name: fileBrowser.fileData[fileBrowser.selectedRowIndex]?.name ?? null,
+        text: document.getElementById('symElResult')?.textContent.replace(/\s+/g, ' ').trim() ?? '',
+        button: !!document.querySelector('#symElResult .sym-el-standard [data-action="make-conventional"]'),
+      };
+    });
+    H.check(`${label}: a conventional cell of Pnma, drawn in as it is without the question`,
+      !asked && seen.hm === 'Pnma' && seen.cell?.conventionalOfGroup === true && seen.cell?.letters === 'own'
+        && !!seen.name && !/^sym_conv_/.test(seen.name), JSON.stringify({ asked, hm: seen.hm, cell: seen.cell, name: seen.name }));
+    H.check(`${label}: the card says so and offers the symmetrised standard cell`,
+      /this cell \(a conventional cell of its group\)/.test(seen.text)
+        && /A conventional cell of the group, but not the symmetrised standard one/.test(seen.text) && seen.button,
+      seen.text.slice(0, 400));
+    await hide(page);
+  }
+  // The card's button makes the standard cell: a new sym_conv_ row, drawn in.
+  await load(page, PNMA_RELAXED, 'Pnma_relaxed_make');
+  await openSymmetry(page);
+  await showElements(page, 'symCellCancel');
+  const rowsBefore = await page.evaluate(() => document.querySelectorAll('#objectTable tbody tr').length);
+  await page.evaluate(() => document.querySelector('#symElResult [data-action="make-conventional"]').click());
+  await page.waitForTimeout(2500);
+  const made = await page.evaluate(async () => {
+    const render = await import('./render/index.js');
+    const { fileBrowser } = await import('./state/store.js');
+    const model = render.symmetryElementsModel();
+    return { name: fileBrowser.fileData[fileBrowser.selectedRowIndex]?.name ?? null, cell: model?.info?.cell ?? null, hm: model?.info?.hm ?? null,
+      rows: document.querySelectorAll('#objectTable tbody tr').length };
+  });
+  H.check('Make the conventional cell in the card adds the symmetrised standard cell and draws in it',
+    /^sym_conv_/.test(made.name ?? '') && made.cell === null && made.hm === 'Pnma' && made.rows === rowsBefore + 1,
+    JSON.stringify({ made, rowsBefore }));
+  await hide(page);
+  // The asymmetric unit still asks (it needs the standard cell), without contradicting itself.
+  await load(page, PNMA_RELAXED, 'Pnma_relaxed_asu');
+  await openSymmetry(page);
+  await H.clickById(page, 'showAsuBtn');
+  let asu = null;
+  for (let i = 0; i < 40 && !asu; i += 1) {
+    await page.waitForTimeout(250);
+    asu = await page.evaluate(() => {
+      const modal = document.getElementById('confirmModal');
+      return modal && !modal.hidden ? document.getElementById('confirmModalMessage')?.textContent ?? '' : null;
+    });
+  }
+  H.check('the asymmetric unit asks for it, saying it is drawn in the symmetrised standard cell',
+    asu === 'This structure is a conventional cell of its group. The asymmetric unit is drawn in the symmetrised '
+      + 'standard cell, which would be added to the Files list as a new structure.', String(asu));
+  if (asu !== null) await H.clickById(page, 'asuCellCancel');
+  await page.waitForTimeout(300);
+  // Any other cell is still asked about.
+  await load(page, PNMA_211, 'Pnma_211');
+  await openSymmetry(page);
+  await H.clickById(page, 'symElShowBtn');
+  let question = null;
+  for (let i = 0; i < 40 && !question; i += 1) {
+    await page.waitForTimeout(250);
+    question = await page.evaluate(() => {
+      const modal = document.getElementById('confirmModal');
+      return modal && !modal.hidden ? document.getElementById('confirmModalMessage')?.textContent ?? '' : null;
+    });
+  }
+  H.check('a 2×1×1 supercell is still asked about', /^This structure is a 2×1×1 supercell of the conventional cell\./.test(question ?? ''),
+    String(question));
+  if (question !== null) await H.clickById(page, 'symCellCancel');
+  await page.waitForTimeout(300);
 
   // --- C: screw subscripts upright looking down the axis --------------------
   if (!(await H.webglAvailable(page))) {

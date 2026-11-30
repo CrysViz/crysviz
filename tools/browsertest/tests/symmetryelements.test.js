@@ -468,10 +468,21 @@ async function elementsFitAtoms(page) {
   const blank = await H.shotCanvas(page, 'symel_off');
 
   // --- YBCO (Pmmm): the switch, then planes only ---------------------------
+  // YBCO as loaded is a conventional cell of Pmmm (a and b the other way round
+  // from moyo's): drawn in as it is, without the question (toggle would answer
+  // it with Make the conventional cell); the card's own button symmetrises.
   await toggle(page, 'symElShowBtn');
+  const inPlace = await state(page);
+  H.check('YBCO, a conventional cell of Pmmm, is drawn in as it is, without asking, and the card offers the standard cell',
+    inPlace.hasModel && inPlace.hm === 'Pmmm' && !/^sym_conv_/.test(inPlace.structureName)
+      && /this cell \(a conventional cell of its group\)/.test(inPlace.text)
+      && /Make the conventional cell adds that as a new structure/.test(inPlace.text),
+    `${inPlace.structureName}: ${inPlace.text.slice(0, 300)}`);
+  await page.evaluate(() => document.querySelector('#symElResult [data-action="make-conventional"]').click());
+  await page.waitForTimeout(1500);
   const shown = await state(page);
   H.check('switching on runs moyo and holds Pmmm elements', shown.hasModel && shown.hm === 'Pmmm', shown.hm);
-  H.check('YBCO is symmetrised to the conventional cell first, and the status says so',
+  H.check('Make the conventional cell symmetrises YBCO to the standard cell, and the status says so',
     /^sym_conv_/.test(shown.structureName) && /symmetris/i.test(shown.status), `${shown.structureName} / ${shown.status}`);
   H.check('the one switch draws all three families: every family and every symbol ticked in the key',
     shown.show && shown.inScene && shown.families.planes && shown.families.axes && shown.families.inversion
