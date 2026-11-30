@@ -1202,10 +1202,18 @@ export function conventionalTransform(lattice, conventionalLattice, rotation, op
 
 /** A plane normal h of this cell as the conventional cell's primitive integer normal, or null. */
 function conventionalNormal(h, frame) {
-  // h . x = d with x = P^-1 (x_conv - p): the row vector h P^-1.
-  const raw = [0, 1, 2].map((j) => h[0] * frame.inverse[j] + h[1] * frame.inverse[3 + j] + h[2] * frame.inverse[6 + j]);
-  const scaled = raw.map((v) => v * 24);
-  if (!scaled.every((v) => nearlyInteger(v, 1e-3))) return null;
+  // h . x = d with x = P^-1 (x_conv - p): the row vector h P^-1, which is
+  // parallel to h adj(P). P's entries are twelfths (conventionalTransform),
+  // so 144 adj(P) is an integer matrix whatever P^-1's denominators are (the
+  // fifths of a 5×1×1 supercell's).
+  const P = frame.P;
+  const adjugate = [
+    P[4] * P[8] - P[5] * P[7], P[2] * P[7] - P[1] * P[8], P[1] * P[5] - P[2] * P[4],
+    P[5] * P[6] - P[3] * P[8], P[0] * P[8] - P[2] * P[6], P[2] * P[3] - P[0] * P[5],
+    P[3] * P[7] - P[4] * P[6], P[1] * P[6] - P[0] * P[7], P[0] * P[4] - P[1] * P[3],
+  ];
+  const scaled = [0, 1, 2].map((j) => 144 * (h[0] * adjugate[j] + h[1] * adjugate[3 + j] + h[2] * adjugate[6 + j]));
+  if (!scaled.every((v) => nearlyInteger(v, 1e-3)) || scaled.every((v) => Math.abs(v) < 0.5)) return null;
   return primitiveDirection(scaled);
 }
 
@@ -1213,17 +1221,29 @@ function conventionalNormal(h, frame) {
 // Axes: lattice period along a direction
 // ---------------------------------------------------------------------------
 
-/** Smallest f in (0, 1] with f u a lattice vector (centrings included). */
+/**
+ * Smallest f in (0, 1] with f u a lattice vector (centrings included). Every
+ * such f u is a centring c plus integers, so its largest component k fixes
+ * f = (c_k + n) / u_k: those candidates are all there is to try, whatever the
+ * cell (1/5 along the long axis of a 5×1×1 supercell). f is then given as the
+ * fraction it is (num/den), clear of the noise on the centrings.
+ */
 function axisPeriod(direction, centrings) {
+  const k = [0, 1, 2].reduce((m, i) => (Math.abs(direction[i]) > Math.abs(direction[m]) ? i : m), 0);
+  const uk = direction[k];
   let best = 1;
-  for (const den of [2, 3, 4, 6]) {
-    for (let num = 1; num < den; num += 1) {
-      const f = num / den;
-      if (f >= best) continue;
-      if (inLattice(scale3(direction, f), centrings)) best = f;
+  for (const c of centrings) {
+    for (let n = Math.ceil(Math.min(0, uk) - c[k]); n <= Math.floor(Math.max(0, uk) - c[k]); n += 1) {
+      const f = (c[k] + n) / uk;
+      if (f < 1e-6 || f >= best - 1e-6) continue;
+      if (direction.every((x, i) => nearlyInteger(f * x - c[i], 1e-5))) best = f;
     }
   }
-  return best;
+  if (best === 1) return 1;
+  for (let den = 2; ; den += 1) {
+    const num = Math.round(best * den);
+    if (Math.abs(num / den - best) < 1e-5) return num / den;
+  }
 }
 
 /** The coordinate a line is parametrised by: one where the direction is +/-1, so its lattice translates stay integral. */
