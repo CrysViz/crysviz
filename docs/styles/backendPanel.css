@@ -706,7 +706,7 @@ input.atomistic-input-sm:is([type="text"], [type="url"])::placeholder {
   cursor: pointer;
 }
 
-/* The link to backend/examples beside the ASE server controls (tokens as .sym-link). */
+/* The link to examples/mlip_servers beside the ASE server controls (tokens as .sym-link). */
 .atomistic-ase-examples {
   color: var(--accent-fg, var(--info-bright));
   font-size: var(--fs-base);
