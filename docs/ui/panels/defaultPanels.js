@@ -47,6 +47,7 @@ import { structureHasFractionalOccupancy } from '../DisorderWarningBanner.js';
 import { addFocusRegionsPanel, removeFocusRegionsPanel } from '../FocusRegionsPanel.js';
 import { isDebugMode } from '../../debug/debugMode.js';
 import { registerDebugPanel } from '../DebugPanel.js';
+import { buildShowroomPanel, onShowroomClosed, SHOWROOM_PANEL_ID } from '../ShowroomPanel.js';
 
 import { getFontScale, setFontScale, FONT_SCALE_MIN, FONT_SCALE_MAX } from '../FontScaleModule.js';
 import {
@@ -932,6 +933,23 @@ export function registerDefaultPanels() {
     buildContent(body) { addPhononPlotsPanel(body.id); },
     onDestroyContent() { removePhononPlotsPanel(); },
     defaults: { dock: 'right', closed: true, order: 95 },
+  });
+
+  // Showroom: presentation videos (360° turntable, free recording). A small
+  // floating window that starts closed; Download ▸ Video… and the search
+  // open it (ui/ShowroomPanel.js openShowroom).
+  registerPanel({
+    id: SHOWROOM_PANEL_ID,
+    title: 'Showroom',
+    keywords: ['video', 'movie', 'mp4', 'webm', 'rotate', 'turntable', 'spin', 'presentation', 'showroom',
+      'record', 'screen recording', 'animation'],
+    lifecycle: 'persistent',
+    closable: true,
+    closeMode: 'hide',
+    infoMd: './data/showroomInfo.md',
+    buildContent(body) { buildShowroomPanel(body); },
+    onClosed() { onShowroomClosed(); },
+    defaults: { dock: false, closed: true, collapsed: false, barCollapsed: false, anchor: { right: 20, top: 150 } },
   });
 
   registerPanel({

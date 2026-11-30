@@ -158,6 +158,9 @@ const panelPrefDefaults = {
   // structures in this browser and load them back at start-up
   // (ui/KeepStructures.js). Off until the user turns it on.
   keepStructures: false,
+  // Showroom window (ui/ShowroomPanel.js): mode, turn axis/direction/speed,
+  // frame rate, resolution, area — one object, validated field by field there.
+  showroom: {},
 };
 const panelPrefs = { ...panelPrefDefaults };
 

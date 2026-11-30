@@ -1,0 +1,282 @@
+/* Showroom window (ui/ShowroomPanel.js): presentation videos — the 360°
+   turntable and the free recording — plus the floating recording indicator
+   and the outline of the recorded area. Small on purpose: a floating window
+   that should not cover the structure it films. */
+
+.showroom-panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  width: 310px;
+  max-width: 100%;
+}
+
+/* The app-wide label rule (styles.css) is a section-title style: block,
+   large, spaced. Here labels are field captions. */
+.showroom-panel label {
+  margin: 0;
+  font-weight: var(--fw-normal);
+}
+
+/* Docked, follow the dock's width instead. */
+.cv-docked .showroom-panel {
+  width: auto;
+}
+
+.showroom-panel .showroom-modes {
+  margin: 0;
+}
+
+/* The settings live in a fieldset so a running recording can disable them
+   all at once; no fieldset chrome. */
+.showroom-settings {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+
+.showroom-turntable {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+}
+
+/* [hidden] alone loses to the display rules above. */
+.showroom-turntable[hidden],
+.showroom-progress[hidden],
+.showroom-note[hidden] {
+  display: none;
+}
+
+.showroom-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr);
+  gap: var(--sp-3);
+}
+
+.showroom-field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  min-width: 0;
+  color: var(--fg-85);
+  font-size: var(--fs-sm);
+}
+
+.showroom-field select {
+  width: 100%;
+  min-width: 0;
+  padding: var(--sp-1) var(--sp-2);
+}
+
+.showroom-speed {
+  display: grid;
+  gap: var(--sp-1);
+}
+
+.showroom-speed-heading {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  color: var(--fg-85);
+  font-size: var(--fs-sm);
+}
+
+.showroom-speed-heading label {
+  display: inline;
+  color: inherit;
+  font-size: inherit;
+}
+
+.showroom-speed-heading output {
+  color: var(--accent-fg);
+  font-variant-numeric: tabular-nums;
+}
+
+.showroom-speed-controls {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: var(--sp-2);
+}
+
+.showroom-speed-controls input[type="number"] {
+  width: 4.5em;
+  padding: var(--sp-1) var(--sp-2);
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius-sm);
+  background: var(--input-bg);
+  color: var(--fg-1);
+  font-size: var(--fs-sm);
+  text-align: right;
+  box-sizing: border-box;
+}
+
+.showroom-unit {
+  color: var(--fg-75);
+  font-size: var(--fs-xs);
+  white-space: nowrap;
+}
+
+.showroom-check {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  color: var(--fg-85);
+  font-size: var(--fs-sm);
+  cursor: pointer;
+}
+
+.showroom-info,
+.showroom-note,
+.showroom-status {
+  margin: 0;
+  line-height: var(--lh-normal);
+}
+
+.showroom-info {
+  color: var(--fg-85);
+  font-size: var(--fs-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+.showroom-note,
+.showroom-status {
+  color: var(--fg-75);
+  font-size: var(--fs-xs);
+}
+
+.showroom-status:empty {
+  display: none;
+}
+
+.showroom-actions {
+  display: flex;
+  gap: var(--sp-2);
+}
+
+.showroom-actions button {
+  flex: 1 1 0;
+  min-height: var(--control-h);
+  padding: var(--sp-2) var(--sp-3);
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius);
+  background: var(--wash-2);
+  color: var(--fg-1);
+  cursor: pointer;
+}
+
+.showroom-actions button:hover:not(:disabled) {
+  box-shadow: 0 0 4px 2px var(--highlight-color);
+}
+
+.showroom-actions button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+/* Record / Start: the toolbar-button fill, like the image dialog's Save. */
+.showroom-actions .showroom-primary {
+  border-color: transparent;
+  background: var(--bg-color);
+  font-weight: var(--fw-medium);
+}
+
+/* Preview playing / free recording running: the button now stops it. */
+.showroom-actions .showroom-active {
+  border-color: var(--highlight-color);
+}
+
+.showroom-actions .showroom-recording {
+  background: var(--danger-fill);
+}
+
+.showroom-progress {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: var(--sp-2);
+}
+
+.showroom-progress-track {
+  height: 6px;
+  border-radius: var(--radius-3);
+  background: var(--track-bg);
+  overflow: hidden;
+}
+
+.showroom-progress-fill {
+  width: 0;
+  height: 100%;
+  background: var(--highlight-color);
+}
+
+.showroom-progress-text {
+  color: var(--fg-75);
+  font-size: var(--fs-xs);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.showroom-progress button {
+  padding: var(--sp-1) var(--sp-3);
+}
+
+/* ---- free recording: indicator pill and area outline (both DOM over the
+   canvas, so never in the video) ---- */
+
+.showroom-rec-indicator {
+  position: fixed;
+  z-index: var(--z-menu);
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: var(--sp-1) var(--sp-1) var(--sp-1) var(--sp-3);
+  border: 1px solid var(--wash-4);
+  border-radius: var(--radius-24);
+  background: var(--menu-bg);
+  box-shadow: var(--shadow-lg);
+  color: var(--panel-fg);
+  font-size: var(--fs-md);
+  font-variant-numeric: tabular-nums;
+  backdrop-filter: blur(10px);
+}
+
+.showroom-rec-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--danger-fill);
+}
+
+.showroom-rec-indicator button {
+  padding: var(--sp-1) var(--sp-3);
+  border: none;
+  border-radius: var(--radius-24);
+  background: var(--danger-fill);
+  color: var(--fg-1);
+  font-size: var(--fs-md);
+  cursor: pointer;
+}
+
+/* While the region is framed for a recording, the window steps aside so
+   the whole view can be framed (the image export's dialog closes instead). */
+.cv-panel.showroom-framing {
+  visibility: hidden;
+}
+
+.showroom-rec-frame {
+  position: fixed;
+  z-index: var(--z-overlay-widget);
+  box-sizing: border-box;
+  /* Light dashes on a dark hairline, like the crop rectangle: visible on a
+     white scene and a black one alike. */
+  border: 1px dashed var(--fg-1);
+  box-shadow: 0 0 0 1px rgb(var(--shadow-rgb) / 0.5);
+  pointer-events: none;
+}

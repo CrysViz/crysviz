@@ -106,13 +106,13 @@ function gpuSync() {
   } catch { /* context lost or no default framebuffer bound — timing is CPU-only then */ }
 }
 
-export function renderFrameNow({ interactive = false } = {}) {
-  if (!app.renderer || !app.pipeline || !app.scene || !app.camera) return;
-  // One tick of the Debug panel's render counter per frame actually drawn
-  // (the on-demand loop skips idle ticks above, so this IS the render rate),
-  // plus the wall time this frame took (GPU-inclusive in benchmark mode).
-  traceCount('render');
-  const renderStart = performance.now();
+/**
+ * Bring everything that depends on the camera's pose up to date for it,
+ * without drawing: what renderFrameNow does before each frame, and what a
+ * renderer of a moved camera of its own (the Showroom turntable, through the
+ * image export) needs first.
+ */
+export function syncCameraDependentState() {
   // Charge badges are placed in screen space and culled against the current
   // camera, so they have to be updated before the scene is drawn. Cheap when
   // there are none, and the loop only runs on frames that actually render.
@@ -126,6 +126,16 @@ export function renderFrameNow({ interactive = false } = {}) {
   // Imposter atoms: refresh the near-sphere set for this camera (throttled
   // while the view moves — a deferred recompute asks for one more frame).
   if (syncAtomLod(app.camera)) requestRender();
+}
+
+export function renderFrameNow({ interactive = false } = {}) {
+  if (!app.renderer || !app.pipeline || !app.scene || !app.camera) return;
+  // One tick of the Debug panel's render counter per frame actually drawn
+  // (the on-demand loop skips idle ticks above, so this IS the render rate),
+  // plus the wall time this frame took (GPU-inclusive in benchmark mode).
+  traceCount('render');
+  const renderStart = performance.now();
+  syncCameraDependentState();
   app.pipeline.render({ renderer: app.renderer, scene: app.scene, camera: app.camera, interactive });
   renderScanlinePass(app.renderer);
   if (app.gizmoRenderer && app.gizmoScene && app.gizmoCamera) {
@@ -139,6 +149,36 @@ export function renderFrameNow({ interactive = false } = {}) {
   if (app.labelRenderer) app.labelRenderer.render(app.scene, app.camera);
   if (renderBenchmark) gpuSync();
   traceCount('renderMs', performance.now() - renderStart);
+  // Last, while the frame is still in the drawing buffer: the renderer keeps
+  // no copy (preserveDrawingBuffer off), so a reader in a later task would
+  // get a cleared canvas.
+  for (const fn of frameRenderedListeners) fn();
+}
+
+const frameRenderedListeners = new Set();
+
+/**
+ * Call `fn` right after every frame renderFrameNow draws, while the main and
+ * gizmo canvases still hold it — the Showroom window's free recording copies
+ * the view there (ui/ShowroomPanel.js).
+ * @param {() => void} fn
+ * @returns {() => void} unsubscribe
+ */
+export function onFrameRendered(fn) {
+  frameRenderedListeners.add(fn);
+  return () => { frameRenderedListeners.delete(fn); };
+}
+
+/** Put the camera-relative key light where it belongs for the camera's
+ *  current pose: upper front-right of the camera (scratch vector, no
+ *  per-frame allocation). The animate loop does this before each frame it
+ *  draws; anything that renders a moved camera itself (the Showroom
+ *  turntable) has to as well. */
+export function syncKeyLightToCamera() {
+  if (!app.keyLight || !app.camera) return;
+  app.keyLight.position.copy(app.camera.position).add(
+    _keyLightOffset.set(3, 4, 3).applyQuaternion(app.camera.quaternion)
+  );
 }
 
 let renderOnDemandWired = false;
@@ -389,10 +429,8 @@ export function animation_update(time = 0) {
   // fought the theme every frame the moment those types lined up again.
 
   // Update camera-relative lighting position: single key light from upper
-  // front-right relative to the camera (scratch vector, no per-frame allocation).
-  app.keyLight.position.copy(app.camera.position).add(
-    _keyLightOffset.set(3, 4, 3).applyQuaternion(app.camera.quaternion)
-  );
+  // front-right relative to the camera.
+  syncKeyLightToCamera();
 
   // Keep the ground disc's visibility in sync with a possibly-direct
   // general.rtGroundPlane write (O(1); onBeforeRender can't un-hide a hidden mesh).

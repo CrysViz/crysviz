@@ -100,3 +100,19 @@ Third-Party Libraries and Attribution:
    - Space-group settings, symmetry operations, Wyckoff positions and
      asymmetric units. The dataset carries its own license and provenance
      metadata; both live in docs/data/symmetry_basics.json.
+
+11. mp4-muxer
+   - Repository: https://github.com/Vanilagy/mp4-muxer
+   - License: MIT
+   - Copyright: Vanilagy
+   - See docs/external/mp4-muxer/LICENSE for the full license text.
+   - Version 5.2.2, ESM build vendored unmodified; packs the Showroom window's
+     H.264 video into an MP4 file.
+
+12. webm-muxer
+   - Repository: https://github.com/Vanilagy/webm-muxer
+   - License: MIT
+   - Copyright: Vanilagy
+   - See docs/external/webm-muxer/LICENSE for the full license text.
+   - Version 5.1.4, ESM build vendored unmodified; packs the Showroom window's
+     VP9/VP8 video into a WebM file when H.264 encoding is unavailable.

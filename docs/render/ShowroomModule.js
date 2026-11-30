@@ -1,0 +1,527 @@
+// The camera and capture side of the Showroom window (ui/ShowroomPanel.js):
+//
+// - the turntable: the camera orbits the structure 360° around a chosen
+//   axis. Every pose is computed from a SAVED start pose plus an absolute
+//   angle — never by adding small steps — so nothing drifts, the 360° pose is
+//   exactly the start pose, and the start view (position, orientation, up,
+//   zoom, target, pan) is put back exactly afterwards. The rotation is rigid
+//   about the controls target, like the View window's step arrows
+//   (render/cameraAngleControl.js applyRotationFromUI): the camera's offset
+//   from the target, its orientation and its up vector all get the same
+//   rotation, so the pan (a screen-space offset, app.cameraPan) and the zoom
+//   carry over unchanged.
+// - the live preview of that turn in the viewport, and the offline recording,
+//   which renders every frame through the PNG export's path
+//   (render/ImageExportModule.js renderStructureForExport) at the video's
+//   resolution, overlays (gizmo, colour bars, legend) included;
+// - the free recording, which samples the live view at a constant frame rate
+//   while the user works.
+
+import * as THREE from '../external/three/three.module.js';
+import { app } from '../state/store.js';
+import { latticeDirs } from './LatticeModule.js';
+import {
+  requestRender, renderFrameNow, onFrameRendered, syncKeyLightToCamera, syncCameraDependentState,
+} from './AnimateModule.js';
+import {
+  renderStructureForExport, drawExportOverlays, gizmoOutputRect, axesLegendOutputRect,
+  drawAxesLegend, drawFloatingColorBars, drawCompositionLegend, colorToCss,
+} from './ImageExportModule.js';
+import { CanvasPainter } from './exportPainters.js';
+import { recordFrames, createVideoSink } from './VideoEncoderModule.js';
+import {
+  turntableAngle, turnFrameCount, previewAngle, clampTurnSeconds, cropToCanvasRect, videoFrameSize, MAX_FRAME_DIM,
+  MAX_RECORDING_BYTES, MAX_RECORDING_SECONDS,
+} from './videoPlan.js';
+
+/** @typedef {import('./videoPlan.js').VideoFormatPlan} VideoFormatPlan */
+/** @typedef {'screen-v'|'screen-h'|'x'|'y'|'z'|'a'|'b'|'c'} TurnAxis */
+/** @typedef {{x0: number, y0: number, x1: number, y1: number}} Crop */
+
+const DEG = Math.PI / 180;
+const FULL_VIEW = { x0: 0, y0: 0, x1: 1, y1: 1 };
+
+/**
+ * Everything that makes up the view, captured so it can be put back exactly.
+ * @typedef {object} CameraSnapshot
+ * @property {any} camera the camera object itself (a camera-type switch replaces it)
+ * @property {THREE.Vector3} position
+ * @property {THREE.Quaternion} quaternion
+ * @property {THREE.Vector3} up
+ * @property {number} zoom
+ * @property {THREE.Vector3} target
+ * @property {number} panX
+ * @property {number} panY
+ * @property {THREE.Vector3} screenRight world direction of the screen's x axis
+ * @property {THREE.Vector3} screenUp world direction of the screen's y axis
+ */
+
+/** @returns {CameraSnapshot | null} */
+export function snapshotCamera() {
+  const cam = app.camera;
+  if (!cam || !app.controls) return null;
+  cam.updateMatrixWorld(true);
+  return {
+    camera: cam,
+    position: cam.position.clone(),
+    quaternion: cam.quaternion.clone(),
+    up: cam.up.clone(),
+    zoom: cam.zoom,
+    target: app.controls.target.clone(),
+    panX: app.cameraPan.x,
+    panY: app.cameraPan.y,
+    screenRight: new THREE.Vector3().setFromMatrixColumn(cam.matrixWorld, 0).normalize(),
+    screenUp: new THREE.Vector3().setFromMatrixColumn(cam.matrixWorld, 1).normalize(),
+  };
+}
+
+/** Put the view back exactly as snapshotted (a no-op when the camera has been
+ *  replaced since: a camera-type switch owns the new one's pose).
+ *  @param {CameraSnapshot} snap */
+export function restoreCamera(snap) {
+  const cam = snap?.camera;
+  if (!cam || cam !== app.camera) return;
+  cam.position.copy(snap.position);
+  cam.quaternion.copy(snap.quaternion);
+  cam.up.copy(snap.up);
+  if (cam.zoom !== snap.zoom) {
+    cam.zoom = snap.zoom;
+    cam.updateProjectionMatrix();
+  }
+  app.controls.target.copy(snap.target);
+  app.cameraPan.x = snap.panX;
+  app.cameraPan.y = snap.panY;
+  cam.updateMatrixWorld(true);
+  syncKeyLightToCamera();
+  requestRender();
+}
+
+/**
+ * The world direction of a turn axis. Screen axes are the start view's own
+ * (fixed for the whole turn); lattice axes follow the loaded structure.
+ * @param {TurnAxis} axis @param {CameraSnapshot} snap
+ * @returns {THREE.Vector3} unit vector
+ */
+export function turnAxisVector(axis, snap) {
+  if (axis === 'screen-h') return snap.screenRight.clone();
+  if (axis === 'x') return new THREE.Vector3(1, 0, 0);
+  if (axis === 'y') return new THREE.Vector3(0, 1, 0);
+  if (axis === 'z') return new THREE.Vector3(0, 0, 1);
+  if (axis === 'a' || axis === 'b' || axis === 'c') {
+    let d = null;
+    try { d = latticeDirs()?.[axis]; } catch { d = null; } // no structure
+    const v = Array.isArray(d) ? new THREE.Vector3(d[0], d[1], d[2]) : null;
+    if (v && v.lengthSq() > 0) return v.normalize();
+  }
+  return snap.screenUp.clone();
+}
+
+const _q = new THREE.Quaternion();
+
+/**
+ * Pose the camera at `deg` degrees into the turn. The STRUCTURE turns by +deg
+ * about the axis (right-hand rule: counter-clockwise seen from the axis tip,
+ * so for the screen's vertical axis, counter-clockwise seen from above — the
+ * front swings to the right); the camera therefore orbits by -deg.
+ * @param {CameraSnapshot} snap @param {THREE.Vector3} axis unit @param {number} deg
+ */
+export function applyTurnPose(snap, axis, deg) {
+  const cam = snap.camera;
+  _q.setFromAxisAngle(axis, -deg * DEG);
+  // Rigid about the target: offset (pan included — it is part of the
+  // offset, in the camera's own plane), orientation and up all turn together.
+  cam.position.copy(snap.position).sub(snap.target).applyQuaternion(_q).add(snap.target);
+  cam.quaternion.copy(_q).multiply(snap.quaternion);
+  cam.up.copy(snap.up).applyQuaternion(_q);
+  app.controls.target.copy(snap.target);
+  cam.updateMatrixWorld(true);
+  syncKeyLightToCamera();
+}
+
+/** Whether the camera is still where applyTurnPose last put it — anything
+ *  else (a drag, a zoom, a toolbar view button, a recentre, a camera switch,
+ *  a new structure's framing) means someone else has taken the view over.
+ *  @param {CameraSnapshot} snap @param {{position: THREE.Vector3, quaternion: THREE.Quaternion}} last */
+function cameraStillOurs(snap, last) {
+  const cam = app.camera;
+  if (cam !== snap.camera) return false;
+  const scale = Math.max(1e-3, snap.position.distanceTo(snap.target));
+  if (cam.position.distanceTo(last.position) > 1e-6 * scale) return false;
+  if (1 - Math.abs(cam.quaternion.dot(last.quaternion)) > 1e-9) return false;
+  if (cam.zoom !== snap.zoom) return false;
+  return app.controls.target.distanceTo(snap.target) <= 1e-6 * scale;
+}
+
+// Auto-rotation (Visual ▸ Camera) turns the camera every frame by itself;
+// it is paused while the turntable owns the view and resumed afterwards.
+function suspendAutoRotation() {
+  const saved = app.angularVelocity;
+  app.angularVelocity = null;
+  return () => { if (app.angularVelocity == null) app.angularVelocity = saved; };
+}
+
+// TrackballControls keeps coasting after a fling; that residual would turn
+// the camera under the preview (and read as the user taking over).
+function stopControlsMomentum() {
+  const c = app.controls;
+  if (!c || !c._moveCurr || !c._movePrev) return;
+  c._movePrev.copy(c._moveCurr);
+  c._zoomStart?.copy(c._zoomEnd);
+  c._panStart?.copy(c._panEnd);
+  c._lastAngle = 0;
+}
+
+// ---- live preview --------------------------------------------------------------
+
+/**
+ * @typedef {object} PreviewController
+ * @property {(opts: {axis?: TurnAxis, sign?: 1|-1, secondsPerTurn?: number}) => void} update
+ *   change speed/direction/axis while it plays (the angle carries on from
+ *   where it is; a new axis turns from the start view)
+ * @property {(opts?: {restore?: boolean}) => void} stop restore (default) puts
+ *   the start view back
+ * @property {() => boolean} isActive
+ */
+
+/** @type {PreviewController | null} */
+let activePreview = null;
+
+/**
+ * Play the turn in the viewport, looping, at the chosen speed — time-based
+ * (requestAnimationFrame + the clock), so it runs at the speed the video will
+ * have whatever the display's refresh rate. Stops by itself, WITHOUT
+ * restoring (the user has the view now), when the user grabs the view (a
+ * pointer press or wheel on the canvas) or the camera is moved by anything
+ * else.
+ * @param {{axis: TurnAxis, sign: 1|-1, secondsPerTurn: number,
+ *   onStop?: (reason: 'user'|'taken'|'stopped') => void}} opts
+ * @returns {PreviewController | null} null when there is no view yet
+ */
+export function startTurntablePreview({ axis, sign, secondsPerTurn, onStop }) {
+  activePreview?.stop();
+  const snap = snapshotCamera();
+  if (!snap) return null;
+  stopControlsMomentum();
+  const resumeAutoRotation = suspendAutoRotation();
+  let axisName = axis;
+  let axisVec = turnAxisVector(axis, snap);
+  let dir = sign;
+  let seconds = clampTurnSeconds(secondsPerTurn);
+  let t0 = performance.now();
+  let angle = 0;
+  let raf = 0;
+  let active = true;
+  const last = { position: snap.position.clone(), quaternion: snap.quaternion.clone() };
+
+  const canvas = app.renderer?.domElement;
+  const onGrab = () => finish(false, 'user');
+  canvas?.addEventListener('pointerdown', onGrab, { capture: true });
+  canvas?.addEventListener('wheel', onGrab, { capture: true, passive: true });
+
+  function finish(restore, reason) {
+    if (!active) return;
+    active = false;
+    cancelAnimationFrame(raf);
+    canvas?.removeEventListener('pointerdown', onGrab, { capture: true });
+    canvas?.removeEventListener('wheel', onGrab, { capture: true });
+    resumeAutoRotation();
+    if (restore) restoreCamera(snap);
+    if (activePreview === controller) activePreview = null;
+    onStop?.(reason);
+  }
+
+  function tick(now) {
+    if (!active) return;
+    if (!cameraStillOurs(snap, last)) { finish(false, 'taken'); return; }
+    angle = previewAngle(now - t0, seconds, dir);
+    applyTurnPose(snap, axisVec, angle);
+    last.position.copy(snap.camera.position);
+    last.quaternion.copy(snap.camera.quaternion);
+    requestRender();
+    raf = requestAnimationFrame(tick);
+  }
+
+  /** Restart the clock so the current angle is kept under the new speed or
+   *  direction (no jump when a slider moves mid-preview). */
+  function retime() {
+    const phase = (((dir * angle) % 360) + 360) % 360 / 360;
+    t0 = performance.now() - phase * seconds * 1000;
+  }
+
+  /** @type {PreviewController} */
+  const controller = {
+    update({ axis: a, sign: s, secondsPerTurn: sec } = {}) {
+      if (!active) return;
+      if (sec != null) seconds = clampTurnSeconds(sec);
+      if (s != null) dir = s;
+      if (a != null && a !== axisName) {
+        axisName = a;
+        axisVec = turnAxisVector(a, snap);
+      }
+      retime();
+    },
+    stop({ restore = true } = {}) { finish(restore, 'stopped'); },
+    isActive: () => active,
+  };
+  activePreview = controller;
+  raf = requestAnimationFrame(tick);
+  return controller;
+}
+
+/** Stop a running preview (start view restored). */
+export function stopTurntablePreview() {
+  activePreview?.stop();
+}
+
+// ---- offline turntable recording -------------------------------------------------
+
+/**
+ * Record one full turn as a video: frame i at i·360°/N (N = fps × seconds
+ * per turn; the 360° frame is left out so the clip loops seamlessly),
+ * rendered at width×height through the image export's renderer — the same
+ * crop semantics, overlays and background as a PNG of that region. The
+ * camera is restored exactly afterwards, also on cancel or error. With a
+ * ray/path tracer active, each frame is traced to convergence.
+ * @param {{axis: TurnAxis, sign: 1|-1, secondsPerTurn: number, fps: number,
+ *   width: number, height: number, crop?: Crop | null, structureOnly?: boolean,
+ *   format?: VideoFormatPlan | null, signal?: AbortSignal,
+ *   onProgress?: (p: {frame: number, frames: number, fraction: number}) => void}} opts
+ * @returns {Promise<{blob: Blob, format: VideoFormatPlan, frames: number}>}
+ */
+export async function recordTurntable({ axis, sign, secondsPerTurn, fps, width, height,
+  crop = null, structureOnly = false, format = null, signal, onProgress }) {
+  stopTurntablePreview();
+  const snap = snapshotCamera();
+  if (!snap) throw new Error('Scene is not ready.');
+  const frames = turnFrameCount(fps, secondsPerTurn);
+  const axisVec = turnAxisVector(axis, snap);
+  stopControlsMomentum();
+  const resumeAutoRotation = suspendAutoRotation();
+  // A drag mid-recording would fight the poses (and, with a tracer, restart
+  // the accumulation of the frame being traced).
+  const controlsWereEnabled = app.controls.enabled;
+  app.controls.enabled = false;
+  try {
+    const result = await recordFrames({
+      frameCount: frames, fps, width, height, format, signal,
+      onProgress: (done) => onProgress?.({ frame: done, frames, fraction: done / frames }),
+      renderFrame: async (i) => {
+        // One task per frame, so the window's progress bar and Cancel stay
+        // live; the view itself repaints the turn whenever the browser draws
+        // in between (the export requests a frame when it hands the renderer
+        // back).
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        applyTurnPose(snap, axisVec, turntableAngle(i, frames, sign));
+        // What the live loop updates for a new camera before drawing (labels,
+        // charge badges, imposter atoms, clip planes) — the export render
+        // does not.
+        syncCameraDependentState();
+        return renderStructureForExport({
+          width, height, crop: crop ?? FULL_VIEW, transparent: false, structureOnly, signal,
+          // Tracers: a frame is many samples; report the fraction within it.
+          onProgress: ({ current, target }) => {
+            if (target > 0) onProgress?.({ frame: i, frames, fraction: (i + Math.min(1, current / target)) / frames });
+          },
+        }, async (ex) => {
+          drawExportOverlays(new CanvasPainter(ex.ctx), ex, { structureOnly });
+          return ex.canvas;
+        });
+      },
+    });
+    return { ...result, frames };
+  } finally {
+    app.controls.enabled = controlsWereEnabled;
+    restoreCamera(snap);
+    resumeAutoRotation();
+  }
+}
+
+// ---- free recording ---------------------------------------------------------------
+
+/**
+ * @typedef {object} FreeRecording
+ * @property {() => Promise<{blob: Blob, format: VideoFormatPlan, frames: number,
+ *   dropped: number, durationMs: number}>} stop end the recording and package
+ *   the file (dropped: frames the encoder could not keep up with)
+ * @property {() => void} cancel discard it
+ * @property {() => number} elapsedMs
+ */
+
+/**
+ * Record the live view, as drawn, at a constant frame rate until stop(): the
+ * user works normally in the meantime (drag, zoom, play a trajectory, toggle
+ * things). The view only renders when something changes, so each frame slot
+ * takes the latest finished render — copied right after it was drawn
+ * (onFrameRendered), while the canvas still holds it — and an unchanged view
+ * repeats its last frame. Frames are encoded as they come; only encoded data
+ * is kept, and that is assembled in memory, so the recording asks to be
+ * stopped (onAutoStop) at MAX_RECORDING_BYTES or MAX_RECORDING_SECONDS — and
+ * when the view is resized, which would change what the region shows (the
+ * frames recorded until then are kept; nothing from the new size is).
+ * @param {{crop?: Crop | null, width: number, height: number, fps: number,
+ *   structureOnly?: boolean, format: VideoFormatPlan,
+ *   onAutoStop?: (reason: 'size'|'duration'|'resized') => void}} opts
+ * @returns {Promise<FreeRecording>}
+ */
+export async function startFreeRecording({ crop = null, width, height, fps, structureOnly = false, format, onAutoStop }) {
+  stopTurntablePreview();
+  const region = crop ?? FULL_VIEW;
+  const sink = await createVideoSink({ format, width, height, fps, realtime: true });
+  const viewEl = /** @type {HTMLElement} */ (document.getElementById('view'));
+
+  // The latest render, scaled to the output: structure plus axes gizmo (both
+  // WebGL canvases, so they must be copied in the same task they were drawn).
+  const still = document.createElement('canvas');
+  still.width = width;
+  still.height = height;
+  const sctx = /** @type {CanvasRenderingContext2D} */ (still.getContext('2d', { alpha: false }));
+  sctx.imageSmoothingQuality = 'high';
+  // What goes to the encoder: the still plus the DOM overlays (axes legend,
+  // floating colour bars, composition legend) drawn from their live state.
+  const frame = document.createElement('canvas');
+  frame.width = width;
+  frame.height = height;
+  const fctx = /** @type {CanvasRenderingContext2D} */ (frame.getContext('2d', { alpha: false }));
+  fctx.imageSmoothingQuality = 'high';
+  let haveStill = false;
+
+  const glAtStart = app.renderer?.domElement;
+  const startSize = { width: glAtStart?.width ?? 0, height: glAtStart?.height ?? 0 };
+  const resized = (gl) => gl.width !== startSize.width || gl.height !== startSize.height;
+
+  function copyLiveView() {
+    const gl = app.renderer?.domElement;
+    if (!gl || !gl.width || !gl.height || resized(gl)) return;
+    const r = cropToCanvasRect(region, gl.width, gl.height);
+    sctx.fillStyle = colorToCss(app.scene?.background);
+    sctx.fillRect(0, 0, width, height);
+    sctx.drawImage(gl, r.sx, r.sy, r.sw, r.sh, 0, 0, width, height);
+    if (!structureOnly && app.gizmoRenderer) {
+      const out = gizmoOutputRect(width, height, region, viewEl.getBoundingClientRect());
+      if (out) sctx.drawImage(app.gizmoRenderer.domElement, out.x, out.y, out.width, out.height);
+    }
+    haveStill = true;
+  }
+
+  function composeFrame() {
+    fctx.drawImage(still, 0, 0);
+    if (structureOnly) return;
+    const painter = new CanvasPainter(fctx);
+    const viewRect = viewEl.getBoundingClientRect();
+    const legend = axesLegendOutputRect(width, height, region, viewRect);
+    if (legend) drawAxesLegend(painter, legend);
+    drawFloatingColorBars(painter, width, height, region, viewRect);
+    drawCompositionLegend(painter, width, height, region, viewRect);
+  }
+
+  const unsubscribe = onFrameRendered(copyLiveView);
+  renderFrameNow(); // the first frame exists before the clock starts
+  const t0 = performance.now();
+  let nextSlot = 0;
+  let encoded = 0;
+  let raf = 0;
+  let active = true;
+  /** @type {Error | null} */
+  let failure = null;
+  let autoStopped = false;
+
+  /** @param {'size'|'duration'|'resized'} reason */
+  function autoStop(reason) {
+    if (autoStopped) return;
+    autoStopped = true;
+    cancelAnimationFrame(raf);
+    onAutoStop?.(reason);
+  }
+
+  function sample(now) {
+    if (!active || autoStopped) return;
+    const gl = app.renderer?.domElement;
+    if (gl && resized(gl)) { autoStop('resized'); return; }
+    if (sink.stats().bytes >= MAX_RECORDING_BYTES) { autoStop('size'); return; }
+    if (now - t0 >= MAX_RECORDING_SECONDS * 1000) { autoStop('duration'); return; }
+    const due = Math.floor(((now - t0) * fps) / 1000);
+    if (due >= nextSlot && haveStill) {
+      composeFrame();
+      // Slots skipped while the page was busy are not filled in: the frame
+      // before simply stays on screen until this one (timestamps carry it).
+      sink.addFrame(frame, due).then((ok) => { if (ok) encoded++; }, (e) => { failure = e; });
+      nextSlot = due + 1;
+    }
+    raf = requestAnimationFrame(sample);
+  }
+  raf = requestAnimationFrame(sample);
+
+  function end() {
+    active = false;
+    cancelAnimationFrame(raf);
+    unsubscribe();
+  }
+
+  return {
+    elapsedMs: () => performance.now() - t0,
+    async stop() {
+      if (!active) throw new Error('This recording has already ended.');
+      const durationMs = performance.now() - t0;
+      end();
+      if (failure) { sink.cancel(); throw failure; }
+      // Close the clip at the moment of Stop: the slot covering it gets the
+      // last view, unless an encoded frame already covers it (the clip then
+      // ends one frame after that one, at most 1/fps past Stop).
+      const endSlot = Math.max(nextSlot === 0 ? 0 : -1, Math.ceil((durationMs * fps) / 1000) - 1);
+      if (haveStill && endSlot >= nextSlot) {
+        composeFrame();
+        if (await sink.addFrame(frame, endSlot)) encoded++;
+      }
+      const blob = await sink.finish();
+      return { blob, format: sink.format, frames: encoded, dropped: sink.stats().dropped, durationMs };
+    },
+    cancel() {
+      if (!active) return;
+      end();
+      sink.cancel();
+    },
+  };
+}
+
+/** Where the turn's centre (the controls target, which every turn axis
+ *  passes through) is on screen, in #view CSS px; null without a view. */
+export function turnCenterOnScreen() {
+  const view = document.getElementById('view');
+  if (!app.camera || !app.controls || !view) return null;
+  app.camera.updateMatrixWorld(true);
+  const p = app.controls.target.clone().project(app.camera);
+  return { x: (p.x * 0.5 + 0.5) * view.clientWidth, y: (0.5 - p.y * 0.5) * view.clientHeight };
+}
+
+/** Whether the turntable (preview) currently drives the camera. */
+export function isTurntablePreviewActive() {
+  return !!activePreview?.isActive();
+}
+
+/** The live tracer pipeline traces every recorded frame to convergence; the
+ *  window warns with this many samples per frame. */
+export function tracerSamplesPerFrame() {
+  return app.pipeline?.isConverged ? (app.pipeline?._cfg?.targetSamples ?? 0) : 0;
+}
+
+/** Device-pixel size of a crop of the live view (what "As on screen" records). @param {Crop | null} crop */
+export function viewRegionPixels(crop) {
+  const gl = app.renderer?.domElement;
+  const c = crop ?? FULL_VIEW;
+  if (!gl) return { width: 0, height: 0 };
+  return { width: (c.x1 - c.x0) * gl.width, height: (c.y1 - c.y0) * gl.height };
+}
+
+/**
+ * The video frame size for a resolution choice and what is recorded (a crop
+ * of the view, or all of it, at `aspect`), within the GPU's texture limit as
+ * well as the encoder's (videoPlan.js videoFrameSize).
+ * @param {{resolution: string, crop: Crop | null, aspect: number}} opts
+ */
+export function showroomFrameSize({ resolution, crop, aspect }) {
+  const px = viewRegionPixels(crop);
+  return videoFrameSize({
+    resolution, aspect, screenWidth: px.width, screenHeight: px.height,
+    maxDim: app.renderer?.capabilities?.maxTextureSize || MAX_FRAME_DIM,
+  });
+}

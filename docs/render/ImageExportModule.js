@@ -1119,19 +1119,20 @@ export function computeExportViewMapping(opts) {
 /**
  * Render the structure into an output canvas at the requested size and hand it
  * to `consume`, which composites whatever overlays it wants on top and returns
- * the finished artifact (a PNG Blob, an SVG Blob, …).
+ * the finished artifact (a PNG Blob, an SVG Blob, a video frame's canvas …).
  *
  * `consume` deliberately runs INSIDE the try, before the finally restores the
  * live view: the overlays are drawn from live DOM/gizmo state, and a view
  * resized mid-encode must be restored at its size at true completion time
  * (pngexport.test.js pins this).
  *
+ * @template T
  * @param {object} opts same shape as captureSceneToPng's
  * @param {(ex: {canvas:HTMLCanvasElement, ctx:CanvasRenderingContext2D,
  *   map:object, crop:object, viewRect:DOMRect, width:number, height:number,
  *   transparent:boolean, bgCss:string, source:ExportSource, noteGizmoResized:()=>void})
- *   => Promise<Blob>} consume
- * @returns {Promise<Blob>}
+ *   => Promise<T>} consume
+ * @returns {Promise<T>}
  */
 export async function renderStructureForExport(opts, consume) {
   await crysVizFontsLoaded();

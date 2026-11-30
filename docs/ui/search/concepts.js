@@ -230,6 +230,11 @@ export const CONCEPTS = [
     'screenshot', 'snapshot', 'export image', 'save picture', 'save as image', 'render image', 'png', 'svg',
     'vector graphics', 'transparent png', 'figure', 'publication figure', 'journal figure', 'high resolution image', 'high dpi',
   ] },
+  { to: { panel: 'showroom' }, phrases: [
+    'export video', 'save video', 'record video', 'video export', 'screen recording', 'screen capture video',
+    'rotating structure', 'rotation movie', 'turntable animation', 'spinning crystal', 'presentation video',
+    'powerpoint video', 'keynote video', 'animated rotation',
+  ] },
   { to: { control: 'saveButton' }, phrases: ['export poscar', 'save poscar', 'write poscar', 'vasp format', 'vasp input', 'contcar'] },
   { to: { control: 'saveCifButton' }, phrases: ['export cif', 'save cif', 'write cif'] },
   { to: { control: 'saveCifSymButton' }, phrases: ['cif with symmetry', 'symmetrised cif'] },

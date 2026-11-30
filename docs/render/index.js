@@ -128,3 +128,14 @@ export { captureSceneToPng, computeContentScreenBox, isPngCaptureInProgress };
 export { captureSceneToSvg, estimateVectorPrimitiveCount, lastVectorExportInfo };
 
 export { registerPipeline, listPipelines, getActivePipeline, setActivePipeline, ensureActivePipeline, isTracerPipelineActive };
+
+export {
+  startTurntablePreview, stopTurntablePreview, isTurntablePreviewActive, recordTurntable,
+  startFreeRecording, tracerSamplesPerFrame, viewRegionPixels, showroomFrameSize, turnCenterOnScreen,
+} from './ShowroomModule.js';
+export { probeVideoFormat, recordFrames, createVideoSink } from './VideoEncoderModule.js';
+export {
+  TURN_SECONDS_MIN, TURN_SECONDS_MAX, TURN_SECONDS_DEFAULT, FRAME_RATES, DEFAULT_FPS, RESOLUTIONS,
+  DEFAULT_RESOLUTION, clampTurnSeconds, cleanFps, degreesPerSecond, turnFrameCount, pickBitrate,
+  formatElapsed, videoFileName, recordingLimitSeconds, estimateBytes, MAX_RECORDING_BYTES,
+} from './videoPlan.js';
