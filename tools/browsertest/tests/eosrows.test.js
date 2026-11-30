@@ -1,8 +1,11 @@
 // EOS window, a fit of loaded structures as rows come, go and change
 // (ui/EOSPanel.js follow; FileBrowswerPanel.js renameRow):
-//   - the followed trajectory deleted and the same file loaded again (same
-//     place, same numbers): the fit moves to the new row — ring, point
-//     clicks and Create EOS trajectory work on it
+//   - the followed trajectory deleted: its fit stays, the window saying its
+//     row is gone; the same file loaded again (same place, same numbers):
+//     the fit moves to the new row — ring, point clicks and Create EOS
+//     trajectory work on it
+//   - a followed trajectory with nothing to fit, deleted: the window no
+//     longer names it
 //   - a ticked row renamed: the point labels follow; a compared EOS row
 //     renamed: the Compare list, its table and the plot legend follow
 //   - Create EOS trajectory while following the selected trajectory: the
@@ -28,6 +31,10 @@ const VOL = [34, 36, 38, 40, 42, 44, 46];
   H.check('a fit of scan.OUTCAR (following the selected trajectory)', r.createDisabled === false, JSON.stringify({ s: r.status }));
   await h.deleteRow('scan.OUTCAR');
   await page.waitForTimeout(1000);
+  r = await h.read();
+  H.check('the followed trajectory deleted, no other selected: its fit stays, and the window says its row is gone',
+    r.evShown && /^scan\.OUTCAR was deleted: its fit stays until another trajectory is selected\.$/.test(r.info ?? ''),
+    JSON.stringify({ info: r.info, s: r.status, evShown: r.evShown }));
   await h.load([['scan.OUTCAR', L.trajectory(VOL)]]);
   await page.waitForTimeout(2500);
   r = await h.settled(() => true, 20000);
@@ -85,6 +92,23 @@ const VOL = [34, 36, 38, 40, 42, 44, 46];
     JSON.stringify(st.labels));
   H.check('a compared row renamed: the Compare list, its table and the legend follow',
     st.compare.includes('NEWSAVED') && st.table.includes('NEWSAVED') && st.legend.includes('NEWSAVED'), JSON.stringify({ compare: st.compare, table: st.table, legend: st.legend }));
+
+  // A followed trajectory with nothing to fit (no energies, no stresses),
+  // then deleted (a single structure left): nothing of it stays.
+  for (const name of await h.rowNames()) await h.deleteRow(name);
+  const frame = (a) => ['2', `Lattice="${a} 0 0 0 4 0 0 0 4" Properties=species:S:1:pos:R:3`, 'Na 0 0 0', 'Cl 2 0 0'].join('\n');
+  await h.load([['single.xyz', `${frame(4)}\n`], ['bare.xyz', `${[4, 4.1, 4.2, 4.3].map(frame).join('\n')}\n`]]);
+  await page.waitForTimeout(800);
+  await H.setSelect(page, 'eosStructSource', 'trajectory');
+  await H.clickById(page, 'eosStructFitBtn');
+  r = await h.settled((s) => /nothing to fit/.test(s.status ?? ''), 20000);
+  const before = { info: r.info, status: r.status };
+  await h.deleteRow('bare.xyz');
+  await page.waitForTimeout(1500);
+  r = await h.read();
+  H.check('a followed trajectory with nothing to fit, deleted: the window no longer names it',
+    /^bare\.xyz: /.test(before.info ?? '') && !/bare/.test(`${r.info} ${r.status}`) && /no longer loaded/.test(r.status ?? ''),
+    JSON.stringify({ before, after: { info: r.info, status: r.status } }));
 
   H.check('no page errors', errors.length === 0, errors.slice(0, 4).join(' | '));
   await H.finish(browser);

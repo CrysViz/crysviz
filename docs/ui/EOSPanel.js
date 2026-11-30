@@ -456,6 +456,9 @@ async function resetFit(container) {
   state.evResult = null;
   state.minEnergy = null;
   fitGeneration += 1; // a fit still running must not show up after the reset
+  // Nor its checks: the Checks list stayed, its last run's findings under
+  // "Fit cleared." (or "Checking the fit…" for good, reset mid-run).
+  clearChecks();
   // Frame-backed teardown: stop following, drop the frames and unhook the
   // plot clicks. The frames' rows (a computed scan's row is a loaded
   // trajectory like any other) stay — Reset clears the FIT, and a re-run
@@ -881,8 +884,18 @@ async function fitFromStructures({ explicit = false } = {}) {
   if (explicit) statusBeforeWarning = null; // the fit below writes its own status
   else showTooShortWarning(body, follow);
   if (!points) {
-    // The fitted trajectory's row was deleted and no other trajectory is
-    // selected: keep its fit until one is.
+    // The followed trajectory's row was deleted and no other trajectory is
+    // selected: keep its fit until one is, saying its row is gone (the line
+    // went on saying it followed it, its points clickable). With nothing
+    // fitted (no energies or stresses) nothing of it stays: the window named
+    // the deleted row, "nothing to fit", for good.
+    const name = follow.container?.fileName ?? 'The trajectory';
+    if (state.framePoints) {
+      setDataInfo(body, `${name} was deleted: its fit stays until another trajectory is selected.`);
+    } else {
+      setDataInfo(body, '');
+      setStatus(body, 'The trajectory is no longer loaded: select one in the Files window.');
+    }
     if (explicit) setStatus(body, 'The trajectory is no longer loaded: select one in the Files window.');
     return null;
   }
@@ -1184,7 +1197,14 @@ export async function runChecks({ jumps } = {}) {
       analyzeEOS(state.volumes, state.energies, state.pressures, { form, nAtoms: state.nAtoms, jumps: doJumps }),
       points ? structureChecksFor(points) : Promise.resolve(null),
     ]);
-    if (generation !== checkGeneration || fitGen !== fitGeneration) return;
+    if (generation !== checkGeneration) return;
+    if (fitGen !== fitGeneration) {
+      // Its fit was replaced or reset meanwhile, and no newer run started:
+      // take down "Checking the fit…" (the next fit's run brings its own).
+      state.checksRunning = false;
+      renderChecks();
+      return;
+    }
     state.checks = analysis ? { ...analysis, jumpsSkipped: !doJumps } : { error: 'The checks could not run (details in the browser console).' };
     state.structureChecks = structural;
   } catch (error) {

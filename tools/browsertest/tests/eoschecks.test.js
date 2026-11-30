@@ -260,6 +260,16 @@ const outcar = (V, cOverA, [E0, V0, K0, K0P]) => {
   H.check('Check for jumps runs them, and the status line drops the note', /No outliers, jumps or unusual parameters \(160 points\)/.test(ran.items[0]?.text ?? '')
     && !has(ran, /wait for a click/) && ran.status === 'Fit complete.', JSON.stringify([ran.status, ran.items]));
 
+  // ---- 6. Reset fit takes the checks down too ---------------------------------------
+  await H.clickById(page, 'eosResetFitBtn');
+  await page.waitForTimeout(1500);
+  const afterReset = await page.evaluate(() => ({
+    status: document.querySelector('#cvPanelBody-eos .eos-status')?.textContent ?? null,
+    checks: [...document.querySelectorAll('#cvPanelBody-eos .eos-checks li, #cvPanelBody-eos .eos-checks .eos-check')].map((e) => e.textContent),
+  }));
+  H.check('Reset fit: no Checks list is left (its findings stayed under "Fit cleared.")',
+    afterReset.status === 'Fit cleared.' && afterReset.checks.length === 0, JSON.stringify(afterReset));
+
   H.check('no page errors', errors.length === 0, errors[0] || '');
   await H.finish(browser);
 })().catch(H.crash);
