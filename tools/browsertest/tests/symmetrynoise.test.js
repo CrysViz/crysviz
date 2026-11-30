@@ -68,6 +68,9 @@ function poscar(title, conventional, ops, sites, { noise = 0, decimals = null, s
 
 const NOTE = 'Slightly off its exact symmetry (relaxed or rounded): the elements are drawn for the symmetrised structure, '
   + 'within the tolerance 0.01 Å.';
+// A conventional cell of its group says it once, with the cell: "Drawn in this
+// cell, a conventional cell of Pnma. It is slightly off ...".
+const isNote = (text) => text === NOTE || /^Drawn in this cell, a conventional cell of \S+\. It is slightly off its exact symmetry \(relaxed or rounded\), so the elements are those of the symmetrised structure \(tolerance 0\.01 Å\)\.$/.test(text ?? '');
 const PNMA_OPS = ['x,y,z', '-x+1/2,-y,z+1/2', '-x,y+1/2,-z', 'x+1/2,-y+1/2,-z+1/2', '-x,-y,-z', 'x+1/2,y,-z+1/2', 'x,-y+1/2,z',
   '-x+1/2,y+1/2,z+1/2'];
 const PNMA_CELL = [[5.1, 0, 0], [0, 6.3, 0], [0, 0, 7.2]];
@@ -167,7 +170,7 @@ async function hide(page) {
       // Pnma's and rutile's cells are along x, y, z with half-edges of four
       // decimals: rounding x and ½a - x alike keeps the structure exact.
       H.check(`${name}, ${what}: the note says it is drawn symmetrised when the atoms are off, and only then`,
-        options.noise ? got.note === NOTE && /^The symmetry operations miss the atoms by up to [\d.e-]+ Å; the operations were moved/.test(got.noteTitle ?? '')
+        options.noise ? isNote(got.note) && /^The symmetry operations miss the atoms by up to [\d.e-]+ Å; the operations were moved/.test(got.noteTitle ?? '')
           : got.note === null,
         JSON.stringify({ note: got.note, title: got.noteTitle }));
       await hide(page);
@@ -179,7 +182,7 @@ async function hide(page) {
   const odd = PNMA_CELL.map((r) => r.map((v) => v * 1.0123457));
   await load(page, poscar('Pnma odd cell, four decimals', odd, PNMA_OPS, PNMA_SITES, { decimals: 4 }), 'Pnma_odd_four_decimals');
   const rounded = await show(page);
-  H.check('Pnma rounded to four decimals in an odd cell: the note', rounded.note === NOTE && rounded.hm === 'Pnma',
+  H.check('Pnma rounded to four decimals in an odd cell: the note', isNote(rounded.note) && rounded.hm === 'Pnma',
     JSON.stringify({ hm: rounded.hm, note: rounded.note, title: rounded.noteTitle }));
   await hide(page);
 

@@ -260,7 +260,7 @@ async function hide(page) {
     pbanCard.hm === 'Pban' && pbanCard.parts.join(' | ') === '2/b [100] | 2/a [010] | 2/n [001]' && pbanCard.cell?.letters === 'own',
     JSON.stringify(pbanCard.parts));
   H.check('...and the card offers the symmetrised standard cell',
-    /A conventional cell of the group, but not the symmetrised standard one: Make the conventional cell adds that as a new structure\./
+    /Drawn in this cell, a conventional cell of Pban\. Make the conventional cell adds the symmetrised standard cell as a new structure\./
       .test(pbanCard.text) && await page.evaluate(() => !!document.querySelector('#symElResult .sym-el-standard [data-action="make-conventional"]')),
     pbanCard.text.slice(0, 400));
   await hide(page);

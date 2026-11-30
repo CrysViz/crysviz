@@ -358,7 +358,8 @@ function checkSubscripts(label, seen) {
         && !!seen.name && !/^sym_conv_/.test(seen.name), JSON.stringify({ asked, hm: seen.hm, cell: seen.cell, name: seen.name }));
     H.check(`${label}: the card says so and offers the symmetrised standard cell`,
       /this cell \(a conventional cell of its group\)/.test(seen.text)
-        && /A conventional cell of the group, but not the symmetrised standard one/.test(seen.text) && seen.button,
+        && /Drawn in this cell, a conventional cell of Pnma\./.test(seen.text)
+        && /Make the conventional cell adds the symmetrised standard cell as a new structure\./.test(seen.text) && seen.button,
       seen.text.slice(0, 400));
     await hide(page);
   }

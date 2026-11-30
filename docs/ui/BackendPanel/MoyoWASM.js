@@ -1702,18 +1702,13 @@ function syncSymmetryElementsCard() {
     ? `${partial.parts.map((part) => `the ${part.missing.map((sym) => escapeHtml(symbolMeaning(sym)?.label
       ?? subscriptScrews(sym))).join('/')} of ${escapeHtml(formatDirection(part.direction))}`).join(', ')} and other elements`
     : 'some of its elements';
-  // A conventional cell of the group, drawn in without asking: moyo's
-  // symmetrised standard cell is one click away.
-  const standard = info.cell?.conventionalOfGroup && !partial
-    ? `<div class="sym-el-standard">
-      <p class="sym-asu-note sym-el-standard-note">A conventional cell of the group, but not the symmetrised
-        standard one: Make the conventional cell adds that as a new structure.</p>
-      <button type="button" class="calcButton" data-action="make-conventional"
-        title="Add the symmetrised standard cell as a new structure and draw the elements in it">Make the conventional cell</button>
-    </div>` : '';
-  const cellNote = info.cell
+  // A conventional cell of the group, drawn in without asking: one note says
+  // so (and, below, whether it was symmetrised), and moyo's symmetrised
+  // standard cell is one click away.
+  const ofGroup = !!info.cell?.conventionalOfGroup && !partial;
+  const cellNote = info.cell && !ofGroup
     ? `<p class="sym-asu-note sym-el-cell-note">Drawn in the cell on screen: directions and positions are
-      in its axes; ${letters}</p>${standard}${partial ? `<div class="sym-el-partial">
+      in its axes; ${letters}</p>${partial ? `<div class="sym-el-partial">
       <p class="sym-asu-note sym-el-partial-note">This cell has less symmetry than the crystal: only ${partial.have} of
         the ${partial.need} rotations of ${escapeHtml(subscriptScrews(info.hm))} fit its lattice, so ${lacking}
         cannot be drawn in it.</p>
@@ -1730,11 +1725,22 @@ function syncSymmetryElementsCard() {
     off.translations > 1e-8 ? `the operations were moved by up to ${angstrom(off.translations)} to an exact group` : '',
     off.lattice > 1e-8 ? `the cell is up to ${angstrom(off.lattice)} off one its rotations keep exactly` : '',
   ].filter(Boolean).join('; ') : '';
-  const symmetrisedNote = off
-    ? `<p class="sym-asu-note sym-el-symmetrised-note"${offBy ? ` title="${escapeHtml(`${offBy[0].toUpperCase()}${offBy.slice(1)}.`)}"` : ''}>Slightly
+  const offTitle = offBy ? ` title="${escapeHtml(`${offBy[0].toUpperCase()}${offBy.slice(1)}.`)}"` : '';
+  const symmetrisedNote = off && !ofGroup
+    ? `<p class="sym-asu-note sym-el-symmetrised-note"${offTitle}>Slightly
       off its exact symmetry (relaxed or rounded): the elements are drawn for the symmetrised structure, within the
       tolerance ${info.tolerance} Å.</p>`
     : '';
+  const standardNote = ofGroup
+    ? `<div class="sym-el-standard">
+      <p class="sym-asu-note sym-el-standard-note${off ? ' sym-el-symmetrised-note' : ''}"${off ? offTitle : ''}>Drawn
+        in this cell, a conventional cell of ${escapeHtml(subscriptScrews(info.hm))}.${off ? ` It is slightly off its
+        exact symmetry (relaxed or rounded), so the elements are those of the symmetrised structure (tolerance
+        ${info.tolerance} Å).` : ''}</p>
+      <p class="sym-asu-note sym-el-standard-row"><button type="button" class="calcButton" data-action="make-conventional"
+        title="Add the symmetrised standard cell as a new structure and draw the elements in it">Make the conventional
+        cell</button> adds the symmetrised standard cell as a new structure.</p>
+    </div>` : '';
   if (!elements.length) {
     box.innerHTML = `<p class="sym-asu-note sym-el-none">${where}: nothing to draw — no symmetry
       element besides the identity and the lattice translations.</p>`;
@@ -1761,6 +1767,7 @@ function syncSymmetryElementsCard() {
     <p class="sym-asu-note sym-el-where">${where}.</p>
     ${symbolViewHtml(model, on, ticked)}
     ${symmetrisedNote}
+    ${standardNote}
     ${cellNote}
     ${symbolKeyHtml(model, on)}
     ${picksHtml(model, checked, ticked, pinnedKey)}`;
