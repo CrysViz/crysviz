@@ -1909,6 +1909,65 @@ function lineAnchor(direction, point) {
   return sub3(point, scale3(direction, point[i0] / direction[i0]));
 }
 
+/**
+ * How far symmetryElementsInCell moved what it was given (with `tolerance`)
+ * to draw the elements of an exact structure: a relaxed or rounded one, or a
+ * slightly strained cell the search read as the higher group, is drawn as
+ * the symmetrised structure.
+ * @typedef {object} Symmetrisation
+ * @property {number} translations Å, the most an operation's translation
+ *   was moved: rounded onto the cell's grid, the origin put on it where it
+ *   is rational (idealOperations); 0 for exact operations, and for ones
+ *   taken as they are
+ * @property {number} lattice Å, how far the cell is from one its rotations
+ *   map onto itself: the most a rotation changes the scalar product of two
+ *   cell edges, divided by their summed length (of an edge with itself: how
+ *   much its length changes)
+ * @property {boolean} symmetrised either is more than float rounding (1e-9
+ *   of the longest cell edge): the elements drawn are not quite the
+ *   structure's own
+ */
+
+/** Float rounding in a Symmetrisation, as a part of the longest cell edge. */
+const ROUNDING = 1e-9;
+
+/**
+ * Whether a structure that much off its symmetry (Å) is off it at all, not
+ * just by float rounding: more than 1e-9 of the cell's longest edge.
+ * @param {number} amount Å
+ * @param {number[][]} lattice rows a, b, c (Å)
+ * @returns {boolean}
+ */
+export function beyondRounding(amount, lattice) {
+  return amount > ROUNDING * Math.max(...lattice.map(norm3));
+}
+
+/**
+ * @param {Idealised | null} ideal
+ * @param {number[][]} rotations the distinct rotations drawn
+ * @param {number[][] | null} lattice
+ * @returns {Symmetrisation}
+ */
+function symmetrisationOf(ideal, rotations, lattice) {
+  if (!ideal || !lattice) return { translations: 0, lattice: 0, symmetrised: false };
+  const G = metricOf(lattice);
+  const lengths = lattice.map(norm3);
+  let strain = 0;
+  for (const W of rotations) {
+    const image = mul3([W[0], W[3], W[6], W[1], W[4], W[7], W[2], W[5], W[8]], mul3(G, W));
+    for (let i = 0; i < 3; i += 1) {
+      for (let j = 0; j < 3; j += 1) {
+        strain = Math.max(strain, Math.abs(image[3 * i + j] - G[3 * i + j]) / (lengths[i] + lengths[j]));
+      }
+    }
+  }
+  return {
+    translations: ideal.moved,
+    lattice: strain,
+    symmetrised: beyondRounding(ideal.moved, lattice) || beyondRounding(strain, lattice),
+  };
+}
+
 // ---------------------------------------------------------------------------
 // Enumeration
 // ---------------------------------------------------------------------------
@@ -1922,7 +1981,8 @@ function lineAnchor(direction, point) {
  *   centring translations included (moyo's operations for a conventional cell;
  *   for any other cell, its extra lattice translations too)
  * @param {{handedness?: number, conventional?: number[] | null, hexagonal?: boolean,
- *   cubic?: boolean, lattice?: number[][] | null, filtered?: boolean, tolerance?: number | null}} [options]
+ *   cubic?: boolean, lattice?: number[][] | null, filtered?: boolean, tolerance?: number | null,
+ *   symmetrisation?: Symmetrisation | null}} [options]
  *   handedness: the sign of the lattice's determinant. A left-handed basis
  *   mirrors the screw senses. conventional: for a cell that is not the
  *   conventional one, the row-major P with x_conv = P x. The glide letters of
@@ -1959,11 +2019,14 @@ function lineAnchor(direction, point) {
  *   purpose), what is on a face or an edge and what only touches the cell
  *   is decided with the tolerance too (Bounds). Without it the operations
  *   are taken as they are, and all of that decided to float rounding.
+ *   symmetrisation: an object the finder fills in with how far it moved
+ *   what it was given to draw it exactly (Symmetrisation), so the caller can
+ *   say the elements are the symmetrised structure's.
  * @returns {SymmetryElement[]}
  */
 export function symmetryElementsInCell(operations, {
   handedness = 1, conventional = null, hexagonal = undefined, cubic = undefined, lattice = null, filtered = false,
-  tolerance = null,
+  tolerance = null, symmetrisation = null,
 } = {}) {
   const kept = lattice && !filtered ? isometryOperations(operations, lattice) : operations;
   const ideal = lattice && tolerance ? idealise(kept, lattice, tolerance) : null;
@@ -1987,6 +2050,7 @@ export function symmetryElementsInCell(operations, {
   }
 
   const rotations = [...byRotation.values()].map(({ W }) => W);
+  if (symmetrisation) Object.assign(symmetrisation, symmetrisationOf(ideal, rotations, lattice));
   const letters = letterFrames(rotations, centrings, conventional, { hexagonal, cubic }, lattice ? metricOf(lattice) : null);
 
   /** @type {Map<string, any>} */

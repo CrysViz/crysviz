@@ -132,6 +132,22 @@ exports (as editable shapes and text in an SVG) and videos draw it where it sits
 It lists only what is drawn, so a tick in the key, the view or a check changes it, and with nothing
 drawn it is gone. Drag it off the view to remove it (the option switches off with it).
 
+**Relaxed and rounded structures.** A structure that has its symmetry only within the tolerance —
+relaxed atoms a little off their sites, coordinates given to four decimals, a cell slightly strained
+but read as the higher group — is drawn with the elements of its symmetrised structure: the exact
+group, seen from the structure's own origin, so every copy on a cell face is on both faces and no
+plane leaves a sliver along a cell edge. When the structure is off its symmetry by more than float
+rounding, the card says so: "Slightly off its exact symmetry (relaxed or rounded): the elements are
+drawn for the symmetrised structure, within the tolerance 0.01 Å" — hover it for how far: how much
+the symmetry operations miss the atoms, how far they were moved to make them an exact group, how far
+the cell is from one its rotations keep exactly. It does so in the conventional cell and with
+**Draw in this cell** alike; an exact structure gets no note, and neither does the symmetrised cell
+**Make the conventional cell** adds. An origin that really is elsewhere
+(the structure shifted on purpose) is kept, exact only in the directions where it is a simple
+fraction of the cell; there an element within the tolerance of a face or an edge is drawn on it,
+on every face it touches, and a plane thinner or an axis shorter than the tolerance inside the cell
+only grazes it and is not drawn.
+
 **Which cell.** The elements, like the asymmetric unit, are named in the **conventional cell**:
 that is the cell the tables' glide letters and axis directions refer to. A cell that already is a
 conventional cell of its group — the same symbol in its own axes, its elements where the tables put

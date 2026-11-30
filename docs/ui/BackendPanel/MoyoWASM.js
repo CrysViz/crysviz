@@ -31,10 +31,11 @@ import {
 } from '../../render/index.js';
 import {
   symmetryElementsInCell, rowMajorOperations, groupByLatticeTranslation, formatFraction, conventionalTransform,
-  formatDirection, letterAxes,
+  formatDirection, letterAxes, beyondRounding,
 } from './symmetryElements.js';
 import {
-  trueCellOperations, cellFrame, describeCell, rhombohedralDivisions, isConventionalCellOfGroup, alignedConventional,
+  trueCellOperations, trueCellDeviation, cellFrame, describeCell, rhombohedralDivisions, isConventionalCellOfGroup,
+  alignedConventional,
 } from './symmetryFrame.js';
 import { symbolView, cartesianDirection, isAlongDirection, fullSymbol } from './symmetrySymbol.js';
 import { setViewDirection } from '../WindowAndSceneControls.js';
@@ -971,6 +972,14 @@ async function computeSymmetryElements(tolerance, setStatus, { families, previou
   // crystal has: `filtered` keeps the element finder from testing them again
   // (and dropping some the card counts).
   const number0 = result.spg_number;
+  // How far the finder moved the operations (or found the cell off the
+  // rotations) to draw an exact structure, and how far the operations move
+  // the atoms (moyo's own are exact for a structure only a little off): the
+  // card says the elements are the symmetrised structure's when either is
+  // more than float rounding.
+  const atomsOff = trueCellDeviation(operations, structure, tolerance);
+  /** @type {import('./symmetryElements.js').Symmetrisation} */
+  const symmetrisation = { translations: 0, lattice: 0, symmetrised: false };
   const elements = symmetryElementsInCell(cellOperations, {
     handedness: Math.sign(det) || 1,
     conventional: here?.conventional ?? null,
@@ -981,6 +990,7 @@ async function computeSymmetryElements(tolerance, setStatus, { families, previou
     // A relaxed or rounded structure's operations are an exact group seen
     // from an origin off by up to the tolerance: drawn as the ideal one's.
     tolerance,
+    symmetrisation,
   });
   // Left-handed axes: moyo names the partner of an enantiomorphic group.
   const partner = det < 0 ? ENANTIOMORPH[result.spg_number] : undefined;
@@ -998,6 +1008,10 @@ async function computeSymmetryElements(tolerance, setStatus, { families, previou
       hm,
       number,
       tolerance,
+      // Off its exact symmetry (relaxed, rounded, a slightly strained cell):
+      // the elements are the symmetrised structure's, and how far it was off.
+      symmetrised: symmetrisation.symmetrised || beyondRounding(atomsOff, structure.lattice)
+        ? { translations: symmetrisation.translations, lattice: symmetrisation.lattice, atoms: atomsOff } : null,
       // Drawn in a cell that is not moyo's conventional one: what it is,
       // which axes the glide letters are read in (rhombohedral: it is in
       // rhombohedral axes, or a supercell of such a cell), whether it is a
@@ -1707,6 +1721,20 @@ function syncSymmetryElementsCard() {
         title="Add the conventional cell as a new structure and draw every element in it">Make the conventional cell</button>
     </div>` : ''}`
     : '';
+  // Off its exact symmetry: the elements are the symmetrised structure's
+  // (symmetryElementsInCell's Symmetrisation); how far, on hover.
+  const off = info.symmetrised;
+  const angstrom = (x) => `${Number(x.toPrecision(2))} Å`;
+  const offBy = off ? [
+    off.atoms > 1e-8 ? `the symmetry operations miss the atoms by up to ${angstrom(off.atoms)}` : '',
+    off.translations > 1e-8 ? `the operations were moved by up to ${angstrom(off.translations)} to an exact group` : '',
+    off.lattice > 1e-8 ? `the cell is up to ${angstrom(off.lattice)} off one its rotations keep exactly` : '',
+  ].filter(Boolean).join('; ') : '';
+  const symmetrisedNote = off
+    ? `<p class="sym-asu-note sym-el-symmetrised-note"${offBy ? ` title="${escapeHtml(`${offBy[0].toUpperCase()}${offBy.slice(1)}.`)}"` : ''}>Slightly
+      off its exact symmetry (relaxed or rounded): the elements are drawn for the symmetrised structure, within the
+      tolerance ${info.tolerance} Å.</p>`
+    : '';
   if (!elements.length) {
     box.innerHTML = `<p class="sym-asu-note sym-el-none">${where}: nothing to draw — no symmetry
       element besides the identity and the lattice translations.</p>`;
@@ -1732,6 +1760,7 @@ function syncSymmetryElementsCard() {
   box.innerHTML = `
     <p class="sym-asu-note sym-el-where">${where}.</p>
     ${symbolViewHtml(model, on, ticked)}
+    ${symmetrisedNote}
     ${cellNote}
     ${symbolKeyHtml(model, on)}
     ${picksHtml(model, checked, ticked, pinnedKey)}`;

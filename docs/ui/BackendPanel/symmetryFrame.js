@@ -250,6 +250,23 @@ function translationKey(t0, t1, t2) {
  * @returns {SeitzOperation[]} the kept ones, in their order
  */
 export function trueOperations(operations, structure, tolerance) {
+  return matchedOperations(operations, structure, tolerance).kept;
+}
+
+/**
+ * trueOperations, and how far the kept operations move the atoms: the most
+ * one of those matched on their own (every pure translation, at least one
+ * per rotation; the rest differ from them by a lattice translation) moves an
+ * atom from the nearest atom of its species, in Å. Float rounding for an
+ * exact structure; a relaxed or rounded one's noise - also where moyo hands
+ * back operations that are exact, as it does for a structure only a little
+ * off.
+ * @param {SeitzOperation[]} operations
+ * @param {any} structure
+ * @param {number} tolerance
+ * @returns {{kept: SeitzOperation[], deviation: number}}
+ */
+function matchedOperations(operations, structure, tolerance) {
   const L = structure.lattice;
   const G = [0, 1, 2].map((i) => [0, 1, 2].map((j) => L[i][0] * L[j][0] + L[i][1] * L[j][1] + L[i][2] * L[j][2]));
   const longest = Math.sqrt(Math.max(G[0][0], G[1][1], G[2][2]));
@@ -291,6 +308,7 @@ export function trueOperations(operations, structure, tolerance) {
   /** Per rotation, a few matched operations: {w, deviation}. */
   const matched = new Map();
   const keep = new Array(operations.length).fill(false);
+  let worst = 0;
   // Pure translations first: the others lean on them.
   const indices = operations.map((_, i) => i);
   const order = [
@@ -321,9 +339,13 @@ export function trueOperations(operations, structure, tolerance) {
         }
       }
     }
-    if (deviation === Infinity) deviation = matcher.deviation(W, w);
+    const own = deviation === Infinity;
+    if (own) deviation = matcher.deviation(W, w);
     if (!(deviation <= atomTol)) continue;
     keep[i] = true;
+    // How far off the structure is: from the operations matched on their own
+    // (every pure translation, one or more per rotation), not the bounds.
+    if (own) worst = Math.max(worst, deviation);
     if (isIdentity(W)) {
       const tkey = translationKey(w[0], w[1], w[2]);
       if (!translations.has(tkey) || translations.get(tkey).deviation > deviation) translations.set(tkey, { t: w, deviation });
@@ -333,7 +355,7 @@ export function trueOperations(operations, structure, tolerance) {
       matched.set(key, known);
     }
   }
-  return operations.filter((_, i) => keep[i]);
+  return { kept: operations.filter((_, i) => keep[i]), deviation: worst };
 }
 
 /**
@@ -345,7 +367,7 @@ function structureFingerprint(structure) {
   return `${(structure.lattice ?? []).flat().join(',')}|${atoms.join(';')}`;
 }
 
-/** @type {WeakMap<object, {raw: any, tolerance: number, fingerprint: string, kept: SeitzOperation[]}>} */
+/** @type {WeakMap<object, {raw: any, tolerance: number, fingerprint: string, kept: SeitzOperation[], deviation: number}>} */
 const trueOperationsCache = new WeakMap();
 
 /**
@@ -360,12 +382,32 @@ const trueOperationsCache = new WeakMap();
  * @returns {SeitzOperation[]} row-major; do not modify
  */
 export function trueCellOperations(raw, structure, tolerance) {
+  return trueCellMatch(raw, structure, tolerance).kept;
+}
+
+/**
+ * How far the structure is from its exact symmetry, as one moyo run's true
+ * operations see it (trueCellOperations): the most one of them moves an atom
+ * from the nearest atom of its species, in Å (matchedOperations). The card
+ * says the elements are the symmetrised structure's when this is more than
+ * float rounding, also where moyo's operations themselves are exact.
+ * @param {any[]} raw moyo's operations (column-major)
+ * @param {any} structure
+ * @param {number} tolerance moyo's, in Å
+ * @returns {number}
+ */
+export function trueCellDeviation(raw, structure, tolerance) {
+  return trueCellMatch(raw, structure, tolerance).deviation;
+}
+
+function trueCellMatch(raw, structure, tolerance) {
   const fingerprint = structureFingerprint(structure);
   const hit = trueOperationsCache.get(structure);
-  if (hit && hit.raw === raw && hit.tolerance === tolerance && hit.fingerprint === fingerprint) return hit.kept;
-  const kept = trueOperations(rowMajorOperations(raw ?? []), structure, tolerance);
-  trueOperationsCache.set(structure, { raw, tolerance, fingerprint, kept });
-  return kept;
+  if (hit && hit.raw === raw && hit.tolerance === tolerance && hit.fingerprint === fingerprint) return hit;
+  const { kept, deviation } = matchedOperations(rowMajorOperations(raw ?? []), structure, tolerance);
+  const entry = { raw, tolerance, fingerprint, kept, deviation };
+  trueOperationsCache.set(structure, entry);
+  return entry;
 }
 
 // --- groups up to an origin shift -------------------------------------------------

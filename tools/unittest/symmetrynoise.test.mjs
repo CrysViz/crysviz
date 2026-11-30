@@ -13,7 +13,9 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
   symmetryElementsInCell, groupByLatticeTranslation, formatFraction, idealOperations, rowMajorOperations, letterAxes,
+  beyondRounding,
 } from '../../docs/ui/BackendPanel/symmetryElements.js';
+import { trueCellOperations, trueCellDeviation } from '../../docs/ui/BackendPanel/symmetryFrame.js';
 
 const moyo = await import('../../docs/external/moyo-test/moyo_wasm.js');
 moyo.initSync({ module: readFileSync(new URL('../../docs/external/moyo-test/moyo_wasm_bg.wasm', import.meta.url)) });
@@ -296,6 +298,85 @@ test('moyo on relaxed and rounded structures: the exact structure\'s elements, e
       for (const e of els) for (const op of e.operations) assert.doesNotMatch(op, MALFORMED, `${number}, ${what}: ${e.text}: ${op}`);
     }
   }
+});
+
+// --- the finder says when it symmetrised (the card's note) ------------------------------
+
+/** symmetryElementsInCell's Symmetrisation for these operations. */
+function symmetrisationOf(ops, options) {
+  const report = { translations: -1, lattice: -1, symmetrised: null };
+  symmetryElementsInCell(ops, { ...options, symmetrisation: report });
+  return report;
+}
+
+test('symmetrisation: nothing for exact operations, in every setting and with an origin moved on purpose', () => {
+  for (const { setting, number, ops } of SETTINGS) {
+    const options = cardOptions(number, latticeFor(number, setting));
+    const report = symmetrisationOf(ops, options);
+    assert.equal(report.symmetrised, false, setting);
+    assert.ok(report.translations < 1e-12 && report.lattice < 1e-12, `${setting}: ${JSON.stringify(report)}`);
+    // An origin off the grid stays where it is: nothing was moved.
+    assert.equal(symmetrisationOf(moved(ops, [0.1, 0.2, 0.3]), options).symmetrised, false, `${setting} moved by tenths`);
+  }
+  // Without a tolerance nothing is made exact, so nothing is reported either.
+  const report = symmetrisationOf(moved(tableGroup(62), [1e-4, 0, 0]), { lattice: latticeFor(62) });
+  assert.deepEqual(report, { translations: 0, lattice: 0, symmetrised: false });
+});
+
+test('symmetrisation: an origin a little off, and how far the operations were moved', () => {
+  const lattice = latticeFor(62);
+  // 2e-4 of 5.1 Å along x: the inversion's translation moves by twice that.
+  const report = symmetrisationOf(moved(tableGroup(62), [2e-4, 0, 0]), cardOptions(62, lattice));
+  assert.equal(report.symmetrised, true);
+  assert.ok(Math.abs(report.translations - 2 * 2e-4 * 5.1) < 1e-9, JSON.stringify(report));
+  assert.ok(report.lattice < 1e-12, JSON.stringify(report));
+});
+
+test('symmetrisation: a slightly strained cell read as the higher group', () => {
+  // P4/mmm's rotations on a cell with b 0.002 Å longer than a: exact operations, but the 4-fold maps the
+  // cell onto one 0.002 Å off.
+  const ops = tableGroup(123);
+  const report = symmetrisationOf(ops, cardOptions(123, cell(3.905, 3.907, 3.905, 90, 90, 90)));
+  assert.equal(report.symmetrised, true);
+  assert.equal(report.translations, 0);
+  assert.ok(Math.abs(report.lattice - 0.002) < 1e-4, JSON.stringify(report));
+  assert.equal(symmetrisationOf(ops, cardOptions(123, cell(3.905, 3.905, 3.905, 90, 90, 90))).symmetrised, false);
+});
+
+test('the card\'s note through moyo: exact structures none, relaxed and rounded ones all', () => {
+  // As computeSymmetryElements decides it: the finder moved something, or
+  // moyo's operations miss the atoms by more than float rounding
+  // (trueCellDeviation) - moyo's own are exact for a relaxed structure whose
+  // origin is off the grid, where the finder keeps the origin and moves
+  // nothing.
+  const noteOf = (s, number) => {
+    const ds = moyo.analyze_cell(JSON.stringify({ positions: s.pos, lattice: { basis: s.L.flat() }, numbers: s.num }), 0.01, 'Standard');
+    assert.equal(ds.number, number);
+    const structure = { lattice: s.L, atoms: s.pos.map((position) => ({ position })), elements: s.num };
+    const report = symmetrisationOf(trueCellOperations(ds.operations, structure, 0.01), cardOptions(number, s.L));
+    const atoms = trueCellDeviation(ds.operations, structure, 0.01);
+    return { ...report, atoms, note: report.symmetrised || beyondRounding(atoms, s.L) };
+  };
+  // An odd cell, so that rounding its Cartesian coordinates breaks the
+  // symmetry (a 5.1 Å one's x and 2.55 - x round alike: still exact).
+  const odd = (s) => ({ ...s, L: s.L.map((row) => row.map((v) => v * 1.0123457)) });
+  const shifted = (s) => ({ ...s, pos: s.pos.map((p) => p.map((v, i) => v + [0.1, 0.2, 0.3][i])) });
+  let atomsOnly = 0;
+  for (const number of [62, 136, 141, 167, 194, 227]) {
+    for (const [what, s] of [['', generated(number)], [' moved by tenths', shifted(generated(number))]]) {
+      const exact = noteOf(s, number);
+      assert.equal(exact.note, false, `${number}${what} exact: ${JSON.stringify(exact)}`);
+      assert.ok(exact.atoms < 1e-12, `${number}${what} exact: ${JSON.stringify(exact)}`);
+      for (const [how, cellOf] of [['1e-3 Å noise', noisy(s, 1e-3, number)], ['four decimals', fourDecimals(odd(s))]]) {
+        const report = noteOf(cellOf, number);
+        assert.equal(report.note, true, `${number}${what}, ${how}: ${JSON.stringify(report)}`);
+        assert.ok(report.translations < 0.01 && report.lattice < 0.01 && report.atoms < 0.02,
+          `${number}${what}, ${how}: ${JSON.stringify(report)}`);
+        if (!report.symmetrised) atomsOnly += 1;
+      }
+    }
+  }
+  assert.ok(atomsOnly > 0, 'some only by the atoms');
 });
 
 // --- other cells of a hexagonal-family crystal ---------------------------------------
