@@ -33,7 +33,7 @@ import {
   symmetryElementsInCell, rowMajorOperations, groupByLatticeTranslation, formatFraction, conventionalTransform,
   formatDirection,
 } from './symmetryElements.js';
-import { symbolView, cartesianDirection, isAlongDirection } from './symmetrySymbol.js';
+import { symbolView, cartesianDirection, isAlongDirection, fullSymbol } from './symmetrySymbol.js';
 import { setViewDirection } from '../WindowAndSceneControls.js';
 import {
   symbolMeaning, symbolGlyphSvg, sortSymbols, subscriptScrews, SCREW_RULE, PLANE_RULE,
@@ -682,6 +682,61 @@ const SYM_EL_FAMILY_TITLES = {
 // group with fewer shows everything, screws included (Pnma has nothing else).
 const BUSY_FAMILY = 60;
 
+/**
+ * The order of a space group's point group, from its number (ITA): how many
+ * operations the group has per lattice point. A cell that holds fewer
+ * distinct rotations than this does not have the lattice symmetry the
+ * group needs, and the elements of the others cannot be drawn in it.
+ */
+function pointGroupOrder(number) {
+  const ranges = [[2, 1], [5, 2], [9, 2], [15, 4], [24, 4], [46, 4], [74, 8], [82, 4], [88, 8], [122, 8],
+    [142, 16], [146, 3], [148, 6], [161, 6], [167, 12], [174, 6], [176, 12], [190, 12], [194, 24],
+    [199, 12], [206, 24], [230, 48]];
+  if (number === 1) return 1;
+  for (const [last, order] of ranges) if (number <= last) return order;
+  return 0;
+}
+
+/**
+ * The enantiomorphic pairs (P3_1/P3_2, P4_122/P4_322, ...). A cell given with
+ * left-handed axes makes moyo report the partner of the crystal's group; the
+ * elements, worked out in Cartesian space (`handedness`), are the crystal's
+ * own, and so must the group named with them be.
+ */
+const ENANTIOMORPH = Object.fromEntries([[76, 78], [91, 95], [92, 96], [144, 145], [151, 153], [152, 154],
+  [169, 170], [171, 172], [178, 179], [180, 181], [212, 213]].flatMap(([p, q]) => [[p, q], [q, p]]));
+
+/**
+ * Which axes a cell drawn in ("Draw in this cell") reads its glide letters
+ * in: 'own' when it is the conventional cell in another setting (the
+ * transformation is unimodular: axes swapped or turned, another origin or
+ * cell choice), 'conventional' for a supercell or a primitive cell (letters
+ * of the conventional cell), 'cell' when the relation is unknown.
+ * @param {number[] | null} P x_conv = P x, row-major
+ */
+function lettersFrame(P) {
+  if (!P) return 'cell';
+  const det = P[0] * (P[4] * P[8] - P[5] * P[7]) - P[1] * (P[3] * P[8] - P[5] * P[6])
+    + P[2] * (P[3] * P[7] - P[4] * P[6]);
+  return Math.abs(Math.abs(det) - 1) < 1e-6 ? 'own' : 'conventional';
+}
+
+/**
+ * What of the group a cell cannot hold: fewer distinct rotations among its
+ * own operations than the point group has (a 2×1×1 supercell of a
+ * tetragonal cell keeps no 4-fold), with the parts of the symbol it lacks.
+ * Null when it holds them all.
+ */
+function missingSymmetry(operations, number, symbol) {
+  const need = pointGroupOrder(number);
+  const have = new Set(operations.map((op) => op.rotation.join(','))).size;
+  if (!need || have >= need) return null;
+  // The symbol's parts it lacks, each with its direction: the 4₂ of [001].
+  const parts = (symbol?.parts ?? []).filter((part) => part.missing.length && part.direction)
+    .map((part) => ({ missing: part.missing, direction: part.direction }));
+  return { have, need, parts };
+}
+
 /** The symbols Everything leaves out for these elements (see BUSY_FAMILY). */
 function busyCellSymbols(elements) {
   const hidden = new Set();
@@ -862,20 +917,29 @@ async function computeSymmetryElements(tolerance, setStatus, { families, previou
     handedness: Math.sign(det) || 1,
     conventional: here?.conventional ?? null,
   });
+  // Left-handed axes: moyo names the partner of an enantiomorphic group.
+  const partner = det < 0 ? ENANTIOMORPH[result.spg_number] : undefined;
+  const number = partner ?? result.spg_number;
+  const hm = partner ? String(fullSymbol(partner)).replace(/\s+/g, '') : String(result.spg_symbol).replace(/\s+/g, '');
+  const symbol = symbolView(elements, {
+    number, lattice: structure.lattice, conventional: here?.conventional ?? null,
+    short: hm, operations: cellOperations,
+  });
   const entry = {
     elements,
     // What the symbol names, and each part's direction, in the cell drawn in.
-    symbol: symbolView(elements, {
-      number: result.spg_number, lattice: structure.lattice, conventional: here?.conventional ?? null,
-      short: String(result.spg_symbol), operations: cellOperations,
-    }),
+    symbol,
     info: {
-      hm: String(result.spg_symbol).replace(/\s+/g, ''),
-      number: result.spg_number,
+      hm,
+      number,
       tolerance,
-      // Drawn in a cell that is not the conventional one: what it is, and
-      // whether the glide letters could still be read in the conventional cell.
-      cell: here ? { description: here.description, conventionalLetters: !!here.conventional } : null,
+      // Drawn in a cell that is not the conventional one: what it is, which
+      // axes the glide letters are read in, and what of the group it cannot hold.
+      cell: here ? {
+        description: here.description,
+        letters: lettersFrame(here.conventional),
+        partial: missingSymmetry(cellOperations, number, symbol),
+      } : null,
     },
     result,
   };
@@ -970,6 +1034,19 @@ function wireSymmetryElementsCard({ getTol, setStatus }) {
     syncSymmetryElementsCard();
   };
   document.getElementById('symTolInput')?.addEventListener('change', recompute);
+  // A cell with less symmetry than the crystal ("Draw in this cell"): draw in
+  // the conventional cell after all, as the question's second answer does.
+  const makeConventional = async () => {
+    const previous = symmetryElementsModel();
+    const selected = fileBrowser.selectedStructure;
+    if (!previous || !selected) return;
+    symElCellChoice.set(selected, 'conventional');
+    symElCache.delete(selected);
+    await computeSymmetryElements(getTol(), setStatus, { families: symmetryElementFamilies(), previous });
+    pinnedSymElIds = null;
+    requestRender();
+    syncSymmetryElementsCard();
+  };
   document.getElementById('symElRecomputeBtn')?.addEventListener('click', recompute);
 
   // Hover or focus something to pick its elements out in 3D: a symbol in the
@@ -1110,6 +1187,10 @@ function wireSymmetryElementsCard({ getTol, setStatus }) {
       viewDownSymmetryDirection();
       return;
     }
+    if (target?.closest('[data-action="make-conventional"]')) {
+      makeConventional();
+      return;
+    }
     if (target?.closest('[data-action="uncheck"]')) {
       setSymmetryElementsChecked(checkedSymmetryElements(), false);
       changed();
@@ -1197,6 +1278,9 @@ function symbolViewHtml(model, on, ticked) {
     }
     const lines = part.ids.map((id) => byId.get(id)).filter(Boolean).map((e) => partElementLine(e));
     const pressed = now.kind === 'direction' && now.part === k;
+    // Found in part only (a cell with less symmetry than the crystal).
+    const lacks = part.missing.length
+      ? `\nNot in this cell: ${part.missing.map((sym) => symbolMeaning(sym)?.label ?? subscriptScrews(sym)).join(', ')}.` : '';
     // Hovering lights every copy of what the part names; only the drawn ones
     // show, so The symbol lights its one of each and Everything all of them.
     const ids = escapeHtml(part.copies.join(' '));
@@ -1205,9 +1289,9 @@ function symbolViewHtml(model, on, ticked) {
       return `<span class="sym-el-part" data-ids="${ids}" title="${escapeHtml(`${subscriptScrews(part.text)}: ${lines.join(', ')}`)}">`
         + `<span class="sym-el-part-text">${label}</span><span class="sym-el-part-dir">centre</span></span>`;
     }
-    const title = `${subscriptScrews(part.text)}: ${lines.join(', ')}.\n${pressed
+    const title = `${subscriptScrews(part.text)}: ${lines.join(', ')}.${lacks}\n${pressed
       ? 'Click to go back to the symbol.' : `Click to draw everything along ${formatDirection(part.direction)}.`}`;
-    return `<button type="button" class="sym-el-part" data-part="${k}" data-ids="${ids}" aria-pressed="${pressed}"
+    return `<button type="button" class="sym-el-part${lacks ? ' is-partial' : ''}" data-part="${k}" data-ids="${ids}" aria-pressed="${pressed}"
         title="${escapeHtml(title)}"><span class="sym-el-part-text">${label}</span><span
         class="sym-el-part-dir">${where}</span></button>`;
   }).join('');
@@ -1416,7 +1500,8 @@ function picksHtml(model, checked, ticked, pinnedKey) {
     }).join('');
     return `<div class="sym-el-group" data-family="${family}">
         <div class="sym-el-group-title"><span>${escapeHtml(SYM_EL_FAMILY_TITLES[family])}</span>
-          <span class="sym-el-count">${classes.length} · ${drawn} drawn</span></div>
+          <span class="sym-el-count" title="${escapeHtml(`${classes.length} listed: one per position, up to the cell's own translations; ${
+  drawn} drawn: every copy on screen (an element on a cell face is drawn on each face)`)}">${classes.length} listed · ${drawn} drawn</span></div>
         <ul class="sym-el-list">${items}</ul>
       </div>`;
   }).join('');
@@ -1489,11 +1574,25 @@ function syncSymmetryElementsCard() {
   const where = `${escapeHtml(subscriptScrews(info.hm))} (${info.number}), ${cellName}, tolerance ${info.tolerance} Å`;
   // Drawn in the cell on screen: its axes are not the tables', so say whose
   // the directions, positions and letters are.
+  const letters = {
+    own: 'so are the glide letters (it is the conventional cell in another setting).',
+    conventional: 'the glide letters are those of the conventional cell.',
+    cell: 'so are the glide letters, which may differ from the tables.',
+  }[info.cell?.letters ?? 'cell'];
+  const partial = info.cell?.partial;
+  const lacking = partial?.parts.length
+    ? `${partial.parts.map((part) => `the ${part.missing.map((sym) => escapeHtml(symbolMeaning(sym)?.label
+      ?? subscriptScrews(sym))).join('/')} of ${escapeHtml(formatDirection(part.direction))}`).join(', ')} and other elements`
+    : 'some of its elements';
   const cellNote = info.cell
     ? `<p class="sym-asu-note sym-el-cell-note">Drawn in the cell on screen: directions and positions are
-      in its axes; ${info.cell.conventionalLetters
-    ? 'the glide letters are those of the conventional cell.'
-    : 'so are the glide letters, which may differ from the tables.'}</p>`
+      in its axes; ${letters}</p>${partial ? `<div class="sym-el-partial">
+      <p class="sym-asu-note sym-el-partial-note">This cell has less symmetry than the crystal: only ${partial.have} of
+        the ${partial.need} rotations of ${escapeHtml(subscriptScrews(info.hm))} fit its lattice, so ${lacking}
+        cannot be drawn in it.</p>
+      <button type="button" class="calcButton" data-action="make-conventional"
+        title="Add the conventional cell as a new structure and draw every element in it">Make the conventional cell</button>
+    </div>` : ''}`
     : '';
   if (!elements.length) {
     box.innerHTML = `<p class="sym-asu-note sym-el-none">${where}: nothing to draw — no symmetry

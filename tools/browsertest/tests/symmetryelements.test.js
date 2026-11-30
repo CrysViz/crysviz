@@ -104,6 +104,38 @@ const RUTILE_221 = (() => {
     'Direct', ...[...ti, ...o].map((p) => p.map((v) => v.toFixed(6)).join(' ')), ''].join('\n');
 })();
 
+// Rutile as a 2x1x1 supercell: less symmetry than the crystal (no 4-fold
+// fits its lattice), so some elements cannot be drawn in it.
+const RUTILE_211 = (() => {
+  const sites = RUTILE.trim().split('\n').slice(8).map((line) => line.trim().split(/\s+/).map(Number));
+  const ti = [];
+  const o = [];
+  for (const i of [0, 1]) sites.forEach((p, k) => (k < 2 ? ti : o).push([(p[0] + i) / 2, p[1], p[2]]));
+  return ['TiO2 rutile 2x1x1', '1.0', '9.188 0 0', '0 4.594 0', '0 0 2.959', 'Ti O', `${ti.length} ${o.length}`,
+    'Direct', ...[...ti, ...o].map((p) => p.map((v) => v.toFixed(6)).join(' ')), ''].join('\n');
+})();
+
+// A P3_121 crystal (quartz-like) given with left-handed axes (c -> -c, z -> -z):
+// the same crystal, so the same group, P3_121, with its 3_1 axes.
+const QUARTZ_LEFT = `quartz left-handed axes
+1.0
+4.913000 0.000000 0.000000
+-2.456500 4.254783 0.000000
+0.000000 0.000000 -5.405000
+Si O
+3 6
+Direct
+0.530300 0.530300 0.000000
+0.000000 0.469700 0.333333
+0.469700 0.000000 0.666667
+0.853400 0.586500 0.119233
+0.586500 0.853400 0.880767
+0.733100 0.146600 0.452567
+0.413500 0.266900 0.785900
+0.146600 0.733100 0.547433
+0.266900 0.413500 0.214100
+`;
+
 // SrTiO3 as a fixed-cell trajectory: frame 0 as loaded, frame 1 with Ti moved
 // along c, frame 2 exactly frame 0 again (extended XYZ, Cartesian).
 const SRTIO3_TRAJ = (() => {
@@ -2024,6 +2056,47 @@ async function elementsFitAtoms(page) {
     toMoved.fast + toSame.fast + through.fast === 0
       || (toMoved.flushes === 0 && toSame.flushes === 0 && through.flushes === 0),
     JSON.stringify({ toMoved, toSame, through }));
+
+  // --- a cell with less symmetry than the crystal: said, and a way out ---------
+  await load(page, RUTILE_211, 'rutile_211');
+  await openSymmetry(page);
+  await toggle(page, 'symElShowBtn', { answer: 'symCellHere' });
+  const thin = await page.evaluate(async () => {
+    const render = await import('./render/index.js');
+    const box = document.getElementById('symElResult');
+    return {
+      note: box.querySelector('.sym-el-partial-note')?.textContent.replace(/\s+/g, ' ').trim() ?? '',
+      button: !!box.querySelector('.sym-el-partial [data-action="make-conventional"]'),
+      partial: [...box.querySelectorAll('.sym-el-part.is-partial')].map((t) => t.title.replace(/\s+/g, ' ')),
+      symbols: [...new Set(render.symmetryElementsModel().elements.map((e) => e.symbol))].sort().join(' '),
+    };
+  });
+  H.check('a 2×1×1 rutile cell drawn in itself says what it cannot hold: 8 of 16 rotations, the 4₂ of [001]',
+    /only 8 of the 16 rotations of P4₂\/mnm fit its lattice/.test(thin.note) && /the 4₂ of \[001\]/.test(thin.note)
+      && thin.button && !/4_2|-4/.test(thin.symbols), `${thin.note} / ${thin.symbols}`);
+  H.check('...and marks the 4₂/m part as found in part', thin.partial.length === 1
+    && /Not in this cell: 4₂/.test(thin.partial[0]), JSON.stringify(thin.partial));
+  const rowsBeforeThin = await rowCount(page);
+  await page.evaluate(() => document.querySelector('#symElResult [data-action="make-conventional"]').click());
+  await page.waitForTimeout(3000);
+  const full = await state(page);
+  const fullSymbols = await page.evaluate(async () => [...new Set((await import('./render/index.js'))
+    .symmetryElementsModel().elements.map((e) => e.symbol))].sort().join(' '));
+  H.check('...Make the conventional cell adds the sym_conv_ row and draws every element there (4₂, −4 too)',
+    /^sym_conv_/.test(full.structureName) && await rowCount(page) === rowsBeforeThin + 1
+      && /4_2/.test(fullSymbols) && /-4/.test(fullSymbols) && !/less symmetry/.test(full.text),
+    `${full.structureName}: ${fullSymbols}`);
+
+  // --- left-handed axes: the crystal's own group, not its mirror image --------
+  await load(page, QUARTZ_LEFT, 'quartz_left');
+  await openSymmetry(page);
+  await toggle(page, 'symElShowBtn', { answer: 'symCellHere' });
+  const quartz = await state(page);
+  const quartzSymbols = await page.evaluate(async () => [...new Set((await import('./render/index.js'))
+    .symmetryElementsModel().elements.map((e) => e.symbol))].sort().join(' '));
+  H.check('a P3₁21 crystal in left-handed axes is named P3₁21 (152) with its 3₁ axes, nothing missing',
+    /^P3₁21 \(152\)/.test(quartz.text.replace(/^.*?(P3)/, '$1')) && quartz.tiles.join(' ') === '3₁ 2 1'
+      && /3_1/.test(quartzSymbols) && !/3_2/.test(quartzSymbols), `${quartz.tiles.join(' ')} / ${quartzSymbols} / ${quartz.text.slice(0, 80)}`);
 
   // --- moyo failing: reported, nothing ticked --------------------------------
   await load(page, SRTIO3, 'SrTiO3_broken');

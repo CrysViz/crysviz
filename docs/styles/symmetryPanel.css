@@ -595,6 +595,33 @@ button.sym-el-part:focus-visible {
   color: var(--fg-1);
 }
 
+/* A cell with less symmetry than the crystal ("Draw in this cell"): what
+   cannot be drawn in it, and the way to the conventional cell - the amber
+   left rule of the Showroom's warning (showroom.css .showroom-warning). */
+.sym-el-partial {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--sp-2);
+  width: 100%;
+  margin: 0 0 var(--sp-2);
+  padding: var(--sp-2) var(--sp-3);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--line-1);
+  border-left: 3px solid rgb(var(--warn-rgb) / 0.7);
+  background: var(--wash-0);
+}
+
+.sym-el-partial-note {
+  margin: 0;
+  text-align: left;
+}
+
+/* A part of the symbol this cell holds only in part. */
+.sym-el-part.is-partial {
+  border-style: dashed;
+}
+
 /* How many are checked, and Clear. */
 .sym-el-pickbar {
   display: flex;
