@@ -694,12 +694,14 @@ function restoreStructureInPlace(target, src, { velocities = false } = {}) {
   target.periodic = { hash: 'None', wrapped: null };
 }
 
-// ASE: backend/server.py as a calculator (atomistic/aseClient.js), used by
+// ASE: an MLIP server (crysviz-mlip-server) as a calculator (atomistic/aseClient.js), used by
 // every workflow through ensureCalculatorReady like NEP and PET-MAD. One
-// connection per page; the URL is remembered.
+// connection per page; the URL is remembered, except one connect_ase named
+// (a script's own server, often on a throwaway port), kept for this session only.
+let sessionAseUrl = null;
 function aseServerUrl(shell) {
   const typed = shell?.aseUrlInput?.value?.trim();
-  return typed || getPanelPref('aseServerUrl') || DEFAULT_ASE_URL;
+  return typed || sessionAseUrl || getPanelPref('aseServerUrl') || DEFAULT_ASE_URL;
 }
 
 function setASEState(shell, text) {
@@ -726,7 +728,7 @@ async function ensureASEReady(shell) {
         setASEState(shell, 'Backend: disconnected');
         showASEModels(shell, null);
       };
-      setPanelPref('aseServerUrl', url);
+      if (url !== sessionAseUrl) setPanelPref('aseServerUrl', url);
       // The model picked last time, when this server offers it too.
       const wanted = getPanelPref('aseModel');
       if (wanted && wanted !== runner.modelId && runner.models.some((m) => m.id === wanted)) {
@@ -762,7 +764,7 @@ function disconnectASE(shell) {
 
 /**
  * The server's models in the ASE controls: shown when it offers more than
- * one (python backend/server.py --model A --model B), hidden otherwise.
+ * one (crysviz-mlip-server --model A --model B), hidden otherwise.
  * @param {any} shell
  * @param {ASERunner|null} runner
  */
@@ -770,7 +772,7 @@ function showASEModels(shell, runner) {
   const select = /** @type {HTMLSelectElement|null} */ (shell?.aseModelSelect ?? null);
   const row = shell?.aseModelRow ?? null;
   if (!select || !row) return;
-  const models = runner?.modelId != null ? runner.models : [];
+  const models = runner?.models ?? [];
   row.classList.toggle('hidden', models.length < 2);
   select.innerHTML = '';
   for (const m of models) {
@@ -908,12 +910,12 @@ function buildSourcePanel() {
           <div class="atomistic-backend-state" data-role="mlip-status">PET-MAD: not loaded</div>
         </div>
         <div class="atomistic-backend-actions hidden" data-role="ase-connectors">
-          <label class="atomistic-inline-toggle" title="Where backend/server.py listens (python backend/server.py --help).">
+          <label class="atomistic-inline-toggle" title="Where crysviz-mlip-server listens (crysviz-mlip-server --help).">
             <span>server</span>
             <input type="text" class="atomistic-input-sm" data-role="ase-url" spellcheck="false" autocomplete="off">
           </label>
           <label class="atomistic-inline-toggle atomistic-ase-model hidden" data-role="ase-model-row"
-                 title="Models this server offers: start it with several, e.g. python backend/server.py --model mace-mp --model orb (--list shows all)">
+                 title="Models this server offers: start it with several, e.g. crysviz-mlip-server --model mace --model emt">
             <span>model</span>
             <select class="atomistic-input-sm" data-role="ase-model"></select>
           </label>
@@ -2029,7 +2031,7 @@ function updatePotentialUI(shell) {
     if (shell.sourceStateEl) {
       shell.sourceStateEl.textContent = aseRunner?.connected
         ? `ASE ready: ${aseRunner.modelInfo?.name ?? ''}`
-        : 'ASE: start python backend/server.py on your machine, then Connect (runs connect on first use too).';
+        : 'ASE: start crysviz-mlip-server on your machine (pip install crysviz[mace]), then Connect (runs connect on first use too).';
     }
   } else if (potential === 'mlip') {
     if (shell.sourceStateEl) shell.sourceStateEl.textContent = 'PET-MAD selected: load a model, then compute in-browser.';
@@ -2073,6 +2075,23 @@ export function selectPotential(potential) {
 /** Whether the ASE server is connected with a model (ensureASEReady has run). */
 export function aseConnected() {
   return Boolean(aseRunner?.connected && aseRunner.modelInfo);
+}
+
+/**
+ * Connect the ASE potential to the MLIP server at `url` (the one in the ASE
+ * controls when omitted) and choose it, as typing the URL, pressing Connect
+ * and picking ASE do. Resolves to the server's models and the one in use.
+ * @param {string} [url]
+ */
+export async function connectASE(url) {
+  const shell = getShellBindings();
+  if (url) {
+    sessionAseUrl = url;
+    if (shell.aseUrlInput) shell.aseUrlInput.value = url;
+  }
+  const runner = await ensureASEReady(shell);
+  selectPotential('ase');
+  return { url: runner.url, model: runner.modelId, label: runner.modelInfo.name, models: runner.models.map((m) => m.id) };
 }
 
 // Wire the persistent potential picker ONCE. Selecting a potential never

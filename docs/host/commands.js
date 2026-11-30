@@ -761,7 +761,7 @@ function potentialRequest(input, name) {
 function assertPotentialAvailable(atomistic, potential) {
   if (potential === 'ase' && !atomistic.aseConnected()) {
     throw commandError('POTENTIAL_UNAVAILABLE',
-      'The ASE server is not connected: start python backend/server.py and press Connect in the Atomistic window');
+      'The ASE server is not connected: start crysviz-mlip-server, then connect_ase (or Connect in the Atomistic window)');
   }
 }
 
@@ -1453,6 +1453,16 @@ export const COMMAND_HANDLERS = Object.freeze({
 
   cancel_job(args) {
     return cancelJob(requireArgs(args, 'cancel_job').jobId);
+  },
+
+  async connect_ase(args) {
+    requireOptionalArgs(args, 'connect_ase');
+    const atomistic = await import('../ui/BackendPanel/AtomisticPanels.js');
+    try {
+      return await atomistic.connectASE(args?.url);
+    } catch (error) {
+      throw commandError('POTENTIAL_UNAVAILABLE', error.message || String(error));
+    }
   },
 
   // ---- files: load, save_image (Python adds path/text and the managed upload) ---------

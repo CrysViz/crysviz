@@ -1,11 +1,11 @@
-// The ASE backend (backend/server.py) as a calculator: the page connects, and
+// An MLIP server (crysviz-mlip-server) as a calculator: the page connects, and
 // EFS, relaxation and MD run through the same paths as NEP and PET-MAD. The
 // server offers ASE's EMT (the default) and Lennard-Jones (no PyTorch
 // needed); energies, forces and stress must equal ASE's own, with the stress
 // in the app convention. The panel switches between the two models and
-// remembers the choice. Needs a Python
-// with ase, flask-socketio and simple-websocket (CRYSVIZ_ASE_PYTHON, default
-// python3); without one only the "no server" message is checked.
+// remembers the choice. Needs a Python with crysviz[mlip-server]'s packages
+// (CRYSVIZ_ASE_PYTHON, default python3); without one only the "no server"
+// message is checked.
 //   CRYSVIZ_ASE_PYTHON=/path/to/python tools/browsertest/run.sh tests/aseserver.test.js
 'use strict';
 const path = require('path');
@@ -14,7 +14,8 @@ const H = require('../harness');
 
 const PYTHON = process.env.CRYSVIZ_ASE_PYTHON || 'python3';
 const PORT = Number(process.env.ASE_TEST_PORT || 5097);
-const SERVER = path.join(__dirname, '..', '..', '..', 'backend', 'server.py');
+// The server runs from this checkout's src/, so the Python needs only the mlip-server extra's packages.
+const SERVER_ENV = { ...process.env, PYTHONPATH: path.join(__dirname, '..', '..', '..', 'src') };
 
 // Cu fcc, 2x2x2 conventional cells (32 atoms), atoms displaced so forces and
 // stress are not zero by symmetry.
@@ -33,7 +34,7 @@ function cuPoscar() {
   return lines.join('\n');
 }
 
-const LJ_SPEC = 'lj,sigma=2.3,epsilon=0.4';
+const LJ_SPEC = 'ase.calculators.lj:LennardJones,sigma=2.3,epsilon=0.4,rc=6.9,smooth=true';
 const REFERENCE = `
 import json, sys, numpy as np
 from ase import Atoms
@@ -51,13 +52,14 @@ print(json.dumps({'energy': a.get_potential_energy(), 'forces': a.get_forces().t
   const havePython = deps.status === 0;
   let server = null;
   if (havePython) {
-    server = spawn(PYTHON, [SERVER, '--model', 'emt', '--model', LJ_SPEC, '--port', String(PORT)], { stdio: ['ignore', 'pipe', 'pipe'] });
+    server = spawn(PYTHON, ['-m', 'crysviz.mlip_server', '--model', 'emt', '--model', LJ_SPEC, '--port', String(PORT)],
+      { stdio: ['ignore', 'pipe', 'pipe'], env: SERVER_ENV });
     await new Promise((resolve, reject) => {
       let log = '';
       const timer = setTimeout(() => reject(new Error(`server did not start:\n${log}`)), 30000);
       const onData = (chunk) => {
         log += chunk;
-        if (/Running on/.test(log)) { clearTimeout(timer); resolve(); }
+        if (/CrysViz MLIP server/.test(log)) { clearTimeout(timer); resolve(); }
       };
       server.stdout.on('data', onData);
       server.stderr.on('data', onData);
@@ -86,13 +88,13 @@ print(json.dumps({'energy': a.get_potential_energy(), 'forces': a.get_forces().t
       url.value = 'http://127.0.0.1:1';
       /** @type {HTMLElement} */ (document.querySelector('#BackendPotentialSelector [data-role="connect-ase"]')).click();
       const state = document.querySelector('#BackendPotentialSelector [data-role="source-state"]');
-      // The line already holds the ASE hint ("ASE: start python …") from
-      // picking ASE: wait for Connect's own answer.
-      for (let i = 0; i < 60 && !/ASE: (?!start python)/.test(state?.textContent || ''); i++) await new Promise((r) => setTimeout(r, 100));
+      // The line already holds the ASE hint ("ASE: start crysviz-mlip-server …")
+      // from picking ASE: wait for Connect's own answer.
+      for (let i = 0; i < 60 && !/ASE: (?!start crysviz)/.test(state?.textContent || ''); i++) await new Promise((r) => setTimeout(r, 100));
       return { urlShown: !!url, message: state?.textContent || '' };
     });
     H.check('no server: the panel says where it looked and how to start one',
-      dead.urlShown && /no ASE server at http:\/\/127\.0\.0\.1:1/.test(dead.message) && /backend\/server\.py/.test(dead.message),
+      dead.urlShown && /no ASE server at http:\/\/127\.0\.0\.1:1/.test(dead.message) && /crysviz-mlip-server/.test(dead.message),
       JSON.stringify(dead));
 
     if (havePython) {
@@ -101,7 +103,7 @@ print(json.dumps({'energy': a.get_potential_energy(), 'forces': a.get_forces().t
         url.value = `http://127.0.0.1:${port}`;
         /** @type {HTMLElement} */ (document.querySelector('#BackendPotentialSelector [data-role="connect-ase"]')).click();
         const stateEl = document.querySelector('#BackendPotentialSelector [data-role="backend-state"]');
-        for (let i = 0; i < 100 && !/EMT/.test(stateEl?.textContent || ''); i++) await new Promise((r) => setTimeout(r, 100));
+        for (let i = 0; i < 100 && !/emt/.test(stateEl?.textContent || ''); i++) await new Promise((r) => setTimeout(r, 100));
         const { ensureCalculatorRunner } = await import('./ui/BackendPanel/AtomisticPanels.js');
         const { buildNEPStructure } = await import('./atomistic/relaxer.js');
         const { fileBrowser } = await import('./state/store.js');
@@ -116,7 +118,7 @@ print(json.dumps({'energy': a.get_potential_energy(), 'forces': a.get_forces().t
           energy: out.total_energy, forces: out.forces, stress: out.stress.matrix3x3,
           offThread: runner.offThread, card: metrics?.textContent || '', timings: runner.lastTimings };
       }, PORT);
-      H.check('connects and names the server model', /Backend: EMT \(cpu, float64\) at http:\/\/127\.0\.0\.1/.test(efs.state), efs.state);
+      H.check('connects and names the server model', /Backend: emt \(cpu, float64\) at http:\/\/127\.0\.0\.1/.test(efs.state), efs.state);
 
       const ref = JSON.parse(spawnSync(PYTHON, ['-c', REFERENCE], {
         input: JSON.stringify({ lattice: efs.lattice, positions: efs.positions, types: efs.types }), encoding: 'utf8',
@@ -176,7 +178,7 @@ print(json.dumps({'energy': a.get_potential_energy(), 'forces': a.get_forces().t
         models.shown && models.options.length === 2 && models.value === 'emt'
           && models.options[1][0] === LJ_SPEC && /loads on first use/.test(models.options[1][1]), JSON.stringify(models));
 
-      // An element the model has no parameters for (EMT: no Fe) is refused by name.
+      // An element the model has no parameters for (EMT: no Fe): the calculator's own error, shown.
       const missing = await page.evaluate(async () => {
         const { ensureCalculatorRunner } = await import('./ui/BackendPanel/AtomisticPanels.js');
         const { runner } = await ensureCalculatorRunner(() => {});
@@ -185,7 +187,7 @@ print(json.dumps({'energy': a.get_potential_energy(), 'forces': a.get_forces().t
           return 'computed';
         } catch (error) { return error.message; }
       });
-      H.check('a structure with an element the model lacks is refused, naming it', /EMT.*has no parameters for Fe/.test(missing), missing);
+      H.check('a structure with an element the model lacks is refused, naming it', /No EMT-potential for Fe/.test(missing), missing);
 
       // Switch to Lennard-Jones in the panel: the next evaluation uses it.
       const lj = await page.evaluate(async ({ sel, spec }) => {
@@ -193,7 +195,7 @@ print(json.dumps({'energy': a.get_potential_energy(), 'forces': a.get_forces().t
         select.value = spec;
         select.dispatchEvent(new Event('change'));
         const stateEl = document.querySelector(sel.state);
-        for (let i = 0; i < 100 && !/Lennard-Jones/.test(stateEl?.textContent || ''); i++) await new Promise((r) => setTimeout(r, 100));
+        for (let i = 0; i < 100 && !/LennardJones\S* \(cpu, float64\) at http/.test(stateEl?.textContent || ''); i++) await new Promise((r) => setTimeout(r, 100));
         const { ensureCalculatorRunner } = await import('./ui/BackendPanel/AtomisticPanels.js');
         const { buildNEPStructure } = await import('./atomistic/relaxer.js');
         const { fileBrowser } = await import('./state/store.js');
@@ -209,7 +211,7 @@ print(json.dumps({'energy': a.get_potential_energy(), 'forces': a.get_forces().t
       let ljdF = 0;
       ljRef.forces.forEach((f, i) => f.forEach((x, k) => { ljdF = Math.max(ljdF, Math.abs(x - lj.forces[i][k])); }));
       H.check('switching to Lennard-Jones in the panel computes with it (equal to ASE\'s own)',
-        /Backend: Lennard-Jones/.test(lj.state) && /Lennard-Jones/.test(lj.option) && Math.abs(ljRef.energy - lj.energy) < 1e-9 && ljdF < 1e-9,
+        /Backend: ase\.calculators\.lj:LennardJones/.test(lj.state) && /LennardJones/.test(lj.option) && Math.abs(ljRef.energy - lj.energy) < 1e-9 && ljdF < 1e-9,
         JSON.stringify({ state: lj.state, dE: ljRef.energy - lj.energy, ljdF }));
 
       // The address and the model are remembered across a reload.
@@ -218,17 +220,18 @@ print(json.dumps({'energy': a.get_potential_energy(), 'forces': a.get_forces().t
       const remembered = await page.evaluate(async (sel) => {
         const { openPanel } = await import('./ui/panels/PanelManager.js');
         openPanel('backend');
-        await new Promise((r) => setTimeout(r, 300));
+        // After a reload the window is still being prepared for a few seconds: wait for its controls.
+        for (let i = 0; i < 150 && !document.querySelector(sel.connect); i++) await new Promise((r) => setTimeout(r, 100));
         document.querySelector('#BackendPotentialSelector button[data-potential="ase"]')?.click();
         await new Promise((r) => setTimeout(r, 200));
         const url = /** @type {HTMLInputElement|null} */ (document.querySelector(sel.url))?.value;
-        /** @type {HTMLElement} */ (document.querySelector('#BackendPotentialSelector [data-role="connect-ase"]')).click();
+        /** @type {HTMLElement} */ (document.querySelector(sel.connect)).click();
         const stateEl = document.querySelector(sel.state);
-        for (let i = 0; i < 100 && !/Backend: (Lennard-Jones|EMT)/.test(stateEl?.textContent || ''); i++) await new Promise((r) => setTimeout(r, 100));
+        for (let i = 0; i < 100 && !/Backend: (ase\.calculators\.lj|emt)/.test(stateEl?.textContent || ''); i++) await new Promise((r) => setTimeout(r, 100));
         return { url, state: stateEl?.textContent, model: /** @type {HTMLSelectElement} */ (document.querySelector(sel.model)).value };
-      }, { url: q('ase-url'), state: q('backend-state'), model: q('ase-model') });
+      }, { url: q('ase-url'), state: q('backend-state'), model: q('ase-model'), connect: q('connect-ase') });
       H.check('the server address and the chosen model are remembered after a reload',
-        remembered.url === `http://127.0.0.1:${PORT}` && /Backend: Lennard-Jones/.test(remembered.state || '') && remembered.model === LJ_SPEC,
+        remembered.url === `http://127.0.0.1:${PORT}` && /Backend: ase\.calculators\.lj:LennardJones/.test(remembered.state || '') && remembered.model === LJ_SPEC,
         JSON.stringify(remembered));
     }
   } finally {

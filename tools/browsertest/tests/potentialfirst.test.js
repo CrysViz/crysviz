@@ -67,7 +67,7 @@ const H = require('../harness');
   H.check('PET-MAD shows its hint, in place of the earlier result',
     /^PET-MAD selected: load a model/.test(r.afterPick.hint), JSON.stringify(r.afterPick.hint));
   H.check('ASE shows how to start the server (the hint was cleared at once)',
-    /^ASE: start python backend\/server\.py/.test(r.aseHint), JSON.stringify(r.aseHint));
+    /^ASE: start crysviz-mlip-server/.test(r.aseHint), JSON.stringify(r.aseHint));
   H.check('NEP leaves the hint line empty', r.nepHint === '', JSON.stringify(r.nepHint));
 
   H.check('switching Relax->MD keeps the chosen potential (no reset to NEP)',

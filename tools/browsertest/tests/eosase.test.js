@@ -1,4 +1,4 @@
-// EOS scans on the ASE backend (backend/server.py): EOS ▸ Compute from
+// EOS scans on an MLIP server (crysviz-mlip-server): EOS ▸ Compute from
 // potential and MCP/Python run_eos compute with the Atomistic window's
 // potential, the ASE server included, through the same relaxer as NEP and
 // PET-MAD. Against ASE's EMT copper (4-atom fcc cell):
@@ -8,8 +8,8 @@
 //   - the EOS window's Compute (a pressure scan, -2 to 10 GPa): the points'
 //     pressures within the scan's 0.2 GPa of their targets, the fit's K0
 //     equal to ASE's, the window naming the ASE server as the potential
-// Needs a Python with ase, flask-socketio and simple-websocket
-// (CRYSVIZ_ASE_PYTHON, default python3) and SciPy in Pyodide for the fit;
+// The page connects with connect_ase, as Viewer(calculator=...) does. Needs a
+// Python with crysviz[mlip-server]'s packages (CRYSVIZ_ASE_PYTHON, default python3) and SciPy in Pyodide for the fit;
 // without the Python only the skip is reported.
 'use strict';
 const path = require('path');
@@ -18,7 +18,8 @@ const H = require('../harness');
 
 const PYTHON = process.env.CRYSVIZ_ASE_PYTHON || 'python3';
 const PORT = Number(process.env.ASE_EOS_TEST_PORT || 5098);
-const SERVER = path.join(__dirname, '..', '..', '..', 'backend', 'server.py');
+// The server runs from this checkout's src/, so the Python needs only the mlip-server extra's packages.
+const SERVER_ENV = { ...process.env, PYTHONPATH: path.join(__dirname, '..', '..', '..', 'src') };
 const A = 3.6;
 const POSCAR = ['Cu fcc', '1.0', `${A} 0 0`, `0 ${A} 0`, `0 0 ${A}`, 'Cu', '4', 'Direct',
   '0 0 0', '0.5 0.5 0', '0.5 0 0.5', '0 0.5 0.5'].join('\n');
@@ -47,13 +48,14 @@ print(json.dumps({'V0': v0, 'E0': e0, 'B0': B / GPa}))
     process.exit(0);
   }
   const ref = JSON.parse(spawnSync(PYTHON, ['-c', REFERENCE], { encoding: 'utf8' }).stdout);
-  const server = spawn(PYTHON, [SERVER, '--model', 'emt', '--port', String(PORT)], { stdio: ['ignore', 'pipe', 'pipe'] });
+  const server = spawn(PYTHON, ['-m', 'crysviz.mlip_server', '--model', 'emt', '--port', String(PORT)],
+    { stdio: ['ignore', 'pipe', 'pipe'], env: SERVER_ENV });
   await new Promise((resolve, reject) => {
     let log = '';
     const timer = setTimeout(() => reject(new Error(`server did not start:\n${log}`)), 30000);
     const onData = (chunk) => {
       log += chunk;
-      if (/Running on/.test(log)) { clearTimeout(timer); resolve(); }
+      if (/CrysViz MLIP server/.test(log)) { clearTimeout(timer); resolve(); }
     };
     server.stdout.on('data', onData);
     server.stderr.on('data', onData);
@@ -64,21 +66,16 @@ print(json.dumps({'V0': v0, 'E0': e0, 'B0': B / GPa}))
   try {
     await page.evaluate(async (poscar) => (await import('./core/crystal-viewer.js')).loadStructure(poscar, 'Cu4'), POSCAR);
     await page.waitForTimeout(1500);
-    // Pick ASE in the Atomistic window and connect, as a user would.
-    const state = await page.evaluate(async (port) => {
-      const { openPanel } = await import('./ui/panels/PanelManager.js');
-      openPanel('backend');
-      await new Promise((r) => setTimeout(r, 300));
-      document.querySelector('#BackendPotentialSelector button[data-potential="ase"]')?.click();
-      await new Promise((r) => setTimeout(r, 200));
-      const url = /** @type {HTMLInputElement} */ (document.querySelector('#BackendPotentialSelector [data-role="ase-url"]'));
-      url.value = `http://127.0.0.1:${port}`;
-      /** @type {HTMLElement} */ (document.querySelector('#BackendPotentialSelector [data-role="connect-ase"]')).click();
-      const stateEl = document.querySelector('#BackendPotentialSelector [data-role="backend-state"]');
-      for (let i = 0; i < 100 && !/EMT/.test(stateEl?.textContent || ''); i++) await new Promise((r) => setTimeout(r, 100));
-      return stateEl?.textContent || '';
+    // Connect with connect_ase, as Viewer(calculator=...) and MCP do.
+    const connected = await page.evaluate(async (port) => {
+      const host = /** @type {any} */ (window).crysvizHost;
+      const r = await host.dispatch({ command: 'connect_ase', args: { url: `http://127.0.0.1:${port}` } });
+      const { general } = await import('./state/store.js');
+      return { ...r, potential: general.atomisticPotential };
     }, PORT);
-    H.check('the ASE server is connected (EMT)', /EMT/.test(state), state);
+    H.check('connect_ase connects the server (emt) and chooses ASE as the potential',
+      connected.ok && connected.result.model === 'emt' && connected.result.models.join() === 'emt'
+        && connected.potential === 'ase', JSON.stringify(connected));
 
     // ---- MCP/Python: run_eos on the server, a volume scan --------------------------------
     const run = await page.evaluate(async () => {
@@ -136,8 +133,8 @@ print(json.dumps({'V0': v0, 'E0': e0, 'B0': B / GPa}))
       };
     });
     H.check('the EOS window computes on the server: 5 points, the fit completes, the data line names the ASE server',
-      /^Fit complete/.test(ui.status) && /^Computed with ASE: EMT .* on http:\/\/127\.0\.0\.1:\d+: 5 points/.test(ui.info)
-        && /Runs with ASE — EMT/.test(ui.notice), JSON.stringify(ui).slice(0, 500));
+      /^Fit complete/.test(ui.status) && /^Computed with ASE: emt \(cpu, float64\) on http:\/\/127\.0\.0\.1:\d+: 5 points/.test(ui.info)
+        && /Runs with ASE — emt \(cpu, float64\)/.test(ui.notice), JSON.stringify(ui).slice(0, 500));
     const targets = [-2, 1, 4, 7, 10];
     // The scan's pressure tolerance (eos/eosCompute.js pressureTolGPa): 0.2 GPa.
     H.check('each point relaxed to its target pressure, within the scan\'s 0.2 GPa',

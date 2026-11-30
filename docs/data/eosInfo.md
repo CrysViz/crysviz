@@ -151,7 +151,7 @@ err in that order).
 
 Instead of loading data, **Compute from potential** makes the points: it relaxes the current structure (positions and cell) at **Points** pressures evenly spaced from **P min** to **P max**, with the potential chosen in the Atomistic window, and fits them. Each point's structure is kept as a frame of a new trajectory row, so a click on a plot point shows it.
 
-The potential can be NEP or PET-MAD in the browser, or a model on an **ASE server** (`python backend/server.py`, picked
+The potential can be NEP or PET-MAD in the browser, or a model on an **ASE server** (`crysviz-mlip-server`, picked
 and connected in the Atomistic window): then every point is computed on that server, on its CPU or GPU, and
 the data line names the server and model. MCP and Python do the same with `run_eos` (`potential: "ase"`).
 

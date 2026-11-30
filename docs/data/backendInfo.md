@@ -36,14 +36,11 @@ Different models are fitted to different DFT data (PBE, PBEsol, r2SCAN, …) wit
 
 ### ASE (on your machine)
 
-A server you run yourself, `python backend/server.py` from the CrysViz repository, computes with full models on your CPU or GPU, without the in-browser size limits. Pick **ASE**, check the **server** address and press **Connect**; a server started with several models (`--model A --model B`) shows a **model** menu. `python backend/server.py --list` shows what it can run (details in `backend/README.md`):
+A server you run yourself computes with any ASE calculator on your CPU or GPU, without the in-browser size limits. Install it with `pip install 'crysviz[mace]'` and start it with `crysviz-mlip-server`. Pick **ASE**, check the **server** address and press **Connect**; a server started with several models (`--model A --model B`) shows a **model** menu.
 
-- **MACE**: MACE-MPA-0 (the default, shipped with CrysViz), MACE-MP-0, MACE-OMAT, MACE-MATPES; MACE-OFF for organic molecules.
-- **PET**: PET-MAD and the other uPET models (PET-OMat, PET-OAM, …), and fine-tuned PET checkpoints.
-- **Orb**, **SevenNet**, **MatterSim**, **CHGNet**, **UMA** (FAIRChem), **GRACE**: other universal potentials; **NequIP / Allegro** models you trained.
-- **GFN2-xTB**: semi-empirical tight binding, a quantum-mechanical baseline (slower).
-- **+d3**: Grimme's D3 dispersion added to any of them. Most universal potentials are fitted to PBE-type energies that miss van der Waals attraction; layered and molecular crystals need it.
-- Any other ASE calculator.
+- **MACE** is the default: MACE-MPA-0, or another MACE model by name or file (`--model mace:medium-omat-0`). `--model mace,dispersion=true` adds D3 dispersion, which layered and molecular crystals need.
+- **Any other ASE calculator**, by its class or a function that makes one: `--model module:factory` or `--model my_calc.py:make`, with keyword arguments as `,key=value` (`--model ase.calculators.lj:LennardJones,sigma=2.3`). Orb, SevenNet, MatterSim, CHGNet, PET, UMA and the others all work this way, once their package is installed.
+- **From Python**: `crysviz.mlip_server.serve(calculator)` serves a calculator you built, and `crysviz.Viewer(calculator=...)` serves it to that window and connects by itself.
 
 The structures you compute are sent to that server, and only there.
 

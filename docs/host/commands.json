@@ -759,6 +759,16 @@
       "args": { "type": "object", "properties": { "jobId": { "type": "string" } }, "required": ["jobId"], "additionalProperties": false }
     },
     {
+      "name": "connect_ase",
+      "tier": "write",
+      "description": "Connect the Atomistic window's ASE potential to an MLIP server (crysviz-mlip-server, crysviz.mlip_server.serve, or your own server speaking its protocol) and choose ASE as the potential, as Connect in the window does. Returns the server's models and the one in use.",
+      "args": {
+        "type": "object",
+        "properties": { "url": { "type": "string", "minLength": 1, "description": "The server, e.g. http://127.0.0.1:5001. Default: the URL in the Atomistic window." } },
+        "additionalProperties": false
+      }
+    },
+    {
       "name": "load",
       "wire": "Wire form: the browser receives name plus the file as data (fetched from the host). The MCP tool and Viewer.load take a path or text instead (src/crysviz/_mcp.py LOAD_SCHEMA).",
       "tier": "file",

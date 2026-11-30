@@ -536,6 +536,8 @@ class PackagingMetadataTests(unittest.TestCase):
             "gtk": ["pywebview[gtk]>=6.2,<7"],
             "mcp": ["mcp>=2.3,<3"],
             "eos": ["numpy>=1.24", "scipy>=1.10"],
+            "mlip-server": ["ase>=3.23", "numpy>=1.24", "flask>=3", "flask-socketio>=5.3", "simple-websocket>=1.0"],
+            "mace": ["crysviz[mlip-server]", "mace-torch"],
         })
 
     def test_generated_frontend_directories_are_excluded(self):
