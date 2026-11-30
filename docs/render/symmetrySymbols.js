@@ -13,7 +13,7 @@
 // with the outline and glide letter the 3D plane carries.
 //
 // Pure: no three.js and no DOM, so node can import it
-// (tools/unittest/symmetryelements.test.mjs).
+// (tools/unittest/symmetryelements.test.mjs, symmetryglyphs.test.mjs).
 
 // ---------------------------------------------------------------------------
 // Outlines
