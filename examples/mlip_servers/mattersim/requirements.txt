@@ -1,0 +1,7 @@
+# MatterSim. Checked against mattersim 1.2.5 (Nov 2026): Python >=3.12,
+# not on Windows (per janus-core's pins), e3nn>=0.5, torch_geometric,
+# torchvision, torchaudio. Not with mace-torch (e3nn==0.4.4).
+# The CrysViz MLIP server comes first, from the repository root: pip install -e '.[mlip-server]'
+# (or pip install 'crysviz[mlip-server]'). This file adds the model's package.
+websocket-client     # for check_server.py
+mattersim~=1.2.5

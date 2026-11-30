@@ -1,0 +1,6 @@
+# ALIGNN-FF. Checked against alignn 2026.11.2 (Nov 2026): PyTorch, jarvis-tools;
+# no DGL for the ALIGNN 2.0 models (alignn_ff_*); older alignn_atomwise models need dgl.
+# The CrysViz MLIP server comes first, from the repository root: pip install -e '.[mlip-server]'
+# (or pip install 'crysviz[mlip-server]'). This file adds the model's package.
+websocket-client     # for check_server.py
+alignn>=2026.11.2

@@ -1,0 +1,6 @@
+# CHGNet. Checked against chgnet 0.4.2 (Nov 2026; torch>=2.4.1, pymatgen).
+# The wheel carries the pretrained weights (13 MB).
+# The CrysViz MLIP server comes first, from the repository root: pip install -e '.[mlip-server]'
+# (or pip install 'crysviz[mlip-server]'). This file adds the model's package.
+websocket-client     # for check_server.py
+chgnet~=0.4.2
