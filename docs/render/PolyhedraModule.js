@@ -1419,18 +1419,6 @@ function repaintOverride(table) {
   }
 }
 
-/** Disco mode's paint override (render/PolyhedraMesh.js): reapply it over
- *  freshly written styles, so a rebuild or a restyle keeps the paint. */
-function repaintOverride(table) {
-  const pick = polyPaintOverride();
-  if (!pick) return;
-  for (let i = 0; i < table.n; i++) {
-    if (!table.faceCount[i]) continue;
-    _paint.set(pick(i));
-    setPolyColorRGB(table, i, _paint.r, _paint.g, _paint.b);
-  }
-}
-
 const _paint = new THREE.Color();
 
 /** Paint every drawn polyhedron's faces and edges with `pick(i)` (anything
