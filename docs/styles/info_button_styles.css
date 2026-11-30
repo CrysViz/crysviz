@@ -65,20 +65,23 @@
   box-shadow: var(--shadow-md);
   max-width: 80%;
   max-height: 80%;
-  overflow-y: auto;
+  /* Only the text scrolls: the panel is a column of the scrolling content
+     and the Close button under it, so a long help text no longer carries the
+     button away with it. */
+  flex-direction: column;
+  gap: var(--sp-3);
+  overflow: hidden;
   z-index: var(--z-info-panel); /* one rung above .info-panel-overlay — see theme.css */
   display: none;
 }
 
 .info-panel.show {
-  display: block;
+  display: flex;
 }
 
 .info-panel-close {
-  position: absolute;
-  bottom: 10px;
-  left: 50%;
-  transform: translateX(-50%);
+  flex: none;
+  align-self: center;
   padding: var(--sp-3) var(--sp-5);
   background: var(--bg-color);
   color: var(--fg-1);
@@ -93,7 +96,9 @@
 }
 
 .info-panel-content {
-  margin-bottom: 30px;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
 }
 
 /* Blocks emitted by the markdown renderer in ui/InfoPanel.js. */

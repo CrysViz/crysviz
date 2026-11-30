@@ -26,6 +26,27 @@ const H = require('../harness');
     const overlayText = await page.evaluate(() => document.querySelector('.info-panel-content')?.textContent || '');
     H.check('info overlay shows content', overlayText.trim().length > 0, overlayText.slice(0, 60));
 
+    // Only the text scrolls: a help text longer than the box keeps its Close
+    // button in place, inside the box, while the text is scrolled.
+    const scrollCheck = await page.evaluate(() => {
+      const panel = document.querySelector('.info-panel');
+      const content = document.querySelector('.info-panel-content');
+      const btn = document.querySelector('.info-panel-close');
+      const filler = document.createElement('p');
+      filler.textContent = 'line '.repeat(4000); // force overflow whatever the file's length
+      content.appendChild(filler);
+      const before = btn.getBoundingClientRect().top;
+      content.scrollTop = content.scrollHeight;
+      const after = btn.getBoundingClientRect();
+      const box = panel.getBoundingClientRect();
+      return {
+        scrolled: content.scrollTop > 0, moved: Math.abs(after.top - before),
+        inside: after.top >= box.top && after.bottom <= box.bottom + 0.5,
+      };
+    });
+    H.check('long help text scrolls, Close stays put inside the box',
+      scrollCheck.scrolled && scrollCheck.moved < 0.5 && scrollCheck.inside, JSON.stringify(scrollCheck));
+
     await page.evaluate(() => document.querySelector('.info-panel-close')?.click());
     await page.waitForTimeout(200);
     const overlayGone = await page.evaluate(() => !document.querySelector('.info-panel'));
