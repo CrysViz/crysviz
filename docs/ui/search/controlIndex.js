@@ -311,6 +311,7 @@ export const CONTROL_INDEX = [
   {"panel":"showroom","label":"Seconds per turn","kind":"input","id":"showroomSeconds"},
   {"panel":"showroom","label":"Size","kind":"select","id":"showroomResolution"},
   {"panel":"showroom","label":"Quality","kind":"select","id":"showroomQuality"},
+  {"panel":"showroom","label":"Detail","kind":"select","id":"showroomDetail"},
   {"panel":"showroom","label":"Frame rate","kind":"select","id":"showroomFps"},
   {"panel":"showroom","label":"Area","kind":"select","id":"showroomArea"},
   {"panel":"showroom","label":"Structure only (no axes, colour bars, legend)","kind":"toggle","id":"showroomStructureOnly"},
