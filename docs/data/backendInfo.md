@@ -42,6 +42,8 @@ A server you run yourself computes with any ASE calculator on your CPU or GPU, w
 - **Any other ASE calculator**, by its class or a function that makes one: `--model module:factory` or `--model my_calc.py:make`, with keyword arguments as `,key=value` (`--model ase.calculators.lj:LennardJones,sigma=2.3`). Orb, SevenNet, MatterSim, CHGNet, PET, UMA and the others all work this way, once their package is installed.
 - **From Python**: `crysviz.mlip_server.serve(calculator)` serves a calculator you built, and `crysviz.Viewer(calculator=...)` serves it to that window and connects by itself.
 
+**Example servers.** [backend/examples](https://github.com/CrysViz/crysviz/tree/HEAD/backend/examples) in the CrysViz repository has a small server for each family above (PET-MAD and uPET, MACE, GRACE, NEP89, CHGNet, MatGL, SevenNet, Orb, MatterSim, UMA, DPA, NequIP / Allegro, ALIGNN-FF, xTB), each with its install line, where its model's weights come from (its package downloads them on the first run, or you give a file) and their licence, and a template to serve your own model. Install each in its own Python environment: their packages pin versions the others cannot share. `--dry-run` serves a stand-in without the model, to check the connection first.
+
 The structures you compute are sent to that server, and only there.
 
 ## Size limits

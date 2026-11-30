@@ -43,7 +43,8 @@ import { withAtomLimit, assertPotentialSize, potentialSizeProblem } from '../../
 import { updateForces } from '../../render/index.js';
 import { updateRow, createRow, selectStructure, selectContainer } from '../FileBrowswerPanel.js';
 import { refreshActivePanels, getPanelPref, setPanelPref, getPanel } from '../panels/PanelManager.js';
-import { refreshFileStructureSummary } from '../FileStructureSummary.js';
+import { refreshFileStructureSummary, refreshRunSettings } from '../FileStructureSummary.js';
+import { CRYSVIZ_VERSION } from '../../version.js';
 import { planRunMemory } from '../TrajectoryMemoryLimit.js';
 import { DiskFrameStore, isDiskFrameStore } from '../../io/diskFrameStore.js';
 import { opfsUsable, storageEstimate } from '../../io/opfsStore.js';
@@ -922,6 +923,8 @@ function buildSourcePanel() {
           <button type="button" class="calcButton" data-role="connect-ase">Connect</button>
           <button type="button" class="calcButton" data-role="disconnect-ase">Disconnect</button>
           <div class="atomistic-backend-state" data-role="backend-state">Backend: not connected</div>
+          <a class="atomistic-ase-examples" href="https://github.com/CrysViz/crysviz/tree/HEAD/examples/mlip_servers" target="_blank" rel="noopener noreferrer"
+             title="Ready servers for PET-MAD, MACE, GRACE, NEP, Orb, UMA and more, with install lines and weight licences">example servers</a>
         </div>
       </div>
     </div>
@@ -1322,6 +1325,19 @@ export async function runRelax(params, { runner, potential, shouldStop = () => f
   // `step` records the real relax step per saved frame so the plot's x-axis
   // reads steps (a multiple of the save stride); seed frame = step 0.
   relaxContainer.plotSeries = { step: [0], etotEv: [NaN], meanForce: [NaN], pressure: [NaN] };
+  // What it was run with (Files ▸ Parameters ▸ Run, .crysviz sessions;
+  // model/runRecords.js); the outcome is filled in when it ends.
+  const runRecord = /** @type {any} */ ({
+    kind: 'relax',
+    version: CRYSVIZ_VERSION,
+    potential: potentialSource(potential),
+    maxSteps: params.maxSteps,
+    forceTolEvA: params.forceTol,
+    pressureGPa: params.targetPressure,
+    stressTolGPa: params.stressTol,
+    wyckoffLock: isWyckoffModeActive(originalStructure),
+  });
+  relaxContainer.runs = [runRecord];
   structureShip.container.push(relaxContainer);
   const relaxRow = createRow({ name: relaxLabel, traj: 1, step: 1 });
   tableBody.appendChild(relaxRow);
@@ -1360,6 +1376,7 @@ export async function runRelax(params, { runner, potential, shouldStop = () => f
     fileBrowser.selectedStructure = workingStructure;
 
     const initial = buildNEPStructure(runner, workingStructure);
+    runRecord.atoms = initial.positions.length;
     const relaxed = await relaxUntilConverged(runner, initial, {
       fmaxTol: params.forceTol,
       maxSteps: params.maxSteps,
@@ -1414,6 +1431,9 @@ export async function runRelax(params, { runner, potential, shouldStop = () => f
     }
     const stepsSaved = relaxContainer.structures.length;
     updateRow(relaxRow, { name: relaxLabel, traj: stepsSaved, step: stepsSaved });
+    // How it ended, on its record (Files ▸ Parameters ▸ Run).
+    Object.assign(runRecord, { endStep: relaxed.steps, converged: !!relaxed.converged, stopped: !!relaxed.stopped });
+    refreshRunSettings();
     const out = relaxed.result;
     return {
       container: relaxContainer, steps: relaxed.steps, converged: relaxed.converged, stopped: relaxed.stopped,
@@ -1881,6 +1901,30 @@ export async function runMD(params, { runner, potential, shouldStop = () => fals
       state.timeFs = resumeStep * dtFs;
     }
 
+    // What this part of the trajectory was run with (Files ▸ Parameters ▸ Run,
+    // .crysviz sessions; model/runRecords.js): a trajectory grown by Continue
+    // MD lists one record per part. How it ended is filled in below.
+    const runRecord = /** @type {any} */ ({
+      kind: 'md',
+      version: CRYSVIZ_VERSION,
+      startStep: resumeStep,
+      steps,
+      dtFs,
+      ensemble: useNpt ? 'NPT' : 'NVT',
+      cell: useNpt ? 'volume' : 'fixed',
+      temperatureK: startTemperatureK,
+      anneal: useAnneal ? { minTemperatureK, maxTemperatureK, peakFraction } : null,
+      pressureGPa: useNpt ? targetPressureGPa : null,
+      thermostatTauFs,
+      barostatTauFs: useNpt ? barostatTauFs : null,
+      potential: potentialSource(potential),
+      wyckoffLock: isWyckoffModeActive(workingStructure),
+      atoms: state.positions.length,
+      ...(isContinuation ? { startVelocities: 'continued' } : {}),
+    });
+    mdContainer.runs = [...(mdContainer.runs ?? []), runRecord];
+    refreshRunSettings();
+
     await runMDSimulation({
       state,
       steps,
@@ -1985,6 +2029,9 @@ export async function runMD(params, { runner, potential, shouldStop = () => fals
     // Continuation keeps the row's existing name — it's the same container,
     // not a freshly labeled one.
     updateRow(mdRow, { name: isContinuation ? mdContainer.fileName : mdLabel, traj: count, step: count });
+    // How this part ended, on its record (Files ▸ Parameters ▸ Run).
+    Object.assign(runRecord, { endStep: state.step, stopped: shouldStop() || removed() });
+    refreshRunSettings();
     return { container: mdContainer, finalStep: state.step, stopped: shouldStop() || removed(), removed: removed(), frames: count };
   } finally {
     setAtomisticTitleStatus(null);
