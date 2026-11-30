@@ -63,15 +63,17 @@ async function expandPanel(page, id) {
   const { CRYSVIZ_VERSION } = await page.evaluate(() => import('./version.js'));
   H.check('About dialog shows the version from docs/version.js',
     aboutVersion === CRYSVIZ_VERSION, `${aboutVersion} vs ${CRYSVIZ_VERSION}`);
+  // The close hides the dialog after its 160 ms fade: wait for it, not a
+  // fixed time (a busy machine runs the timer late).
+  const aboutHidden = (hidden) => page.waitForFunction((hidden) =>
+    document.getElementById('aboutOverlay')?.hasAttribute('hidden') === hidden, hidden, { timeout: 3000 })
+    .then(() => true).catch(() => false);
   await page.keyboard.press('Escape');
-  await page.waitForTimeout(220);
-  H.check('Escape closes the About dialog', await page.evaluate(() =>
-    document.getElementById('aboutOverlay')?.hasAttribute('hidden')));
+  H.check('Escape closes the About dialog', await aboutHidden(true));
 
   await H.clickById(page, 'aboutTrigger');
   await page.waitForTimeout(100);
-  H.check('logo still opens the same About dialog', await page.evaluate(() =>
-    !document.getElementById('aboutOverlay')?.hasAttribute('hidden')));
+  H.check('logo still opens the same About dialog', await aboutHidden(false));
   await H.clickById(page, 'aboutClose');
   await page.waitForTimeout(220);
 

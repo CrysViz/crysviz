@@ -29,8 +29,13 @@ export async function loadAboutContent() {
   }
 }
 
+// The close's pending hide: a reopen within its 160 ms cancels it (the
+// reopened dialog was hidden when the reopen's frame came after the timer).
+let aboutHideTimer = 0;
+
 export function openAboutPanel() {
   if (!aboutOverlay) return;
+  clearTimeout(aboutHideTimer);
   if (aboutOverlay.hasAttribute('hidden')) {
     aboutOverlay.removeAttribute('hidden');
   }
@@ -53,7 +58,8 @@ export function openAboutPanel() {
 export function closeAboutPanel() {
   if (!aboutOverlay) return;
   aboutOverlay.classList.remove('visible');
-  setTimeout(() => {
+  clearTimeout(aboutHideTimer);
+  aboutHideTimer = setTimeout(() => {
     if (!aboutOverlay.classList.contains('visible')) {
       aboutOverlay.setAttribute('hidden', '');
     }
