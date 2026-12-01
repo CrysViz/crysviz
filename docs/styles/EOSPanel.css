@@ -516,6 +516,32 @@
   white-space: nowrap;
 }
 
+/* The saved EOS that is the fit shown: tagged, its tick disabled (it is not
+   drawn a second time as an overlay). */
+.eos-compare-shown {
+  flex: 0 0 auto;
+  padding: 0 var(--sp-1);
+  border: 1px solid var(--accent-color);
+  border-radius: var(--radius-3);
+  color: var(--fg-1);
+  font-size: var(--fs-xs);
+}
+
+.eos-compare-row.is-shown {
+  cursor: default;
+}
+
+/* The status line's one-click offer: "Show <row>'s saved EOS". */
+.eos-status-action {
+  padding: 0 var(--sp-1);
+  border: none;
+  background: none;
+  color: var(--accent-fg, var(--fg-1));
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
 .eos-compare-empty,
 .eos-compare-note,
 .eos-norm-auto {
