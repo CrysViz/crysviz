@@ -127,7 +127,14 @@ def connect(url, wait):
     try:
         import socketio
     except ImportError:
-        raise SystemExit("needs python-socketio: pip install -r pip install 'crysviz[mlip-server]'")
+        raise SystemExit("needs python-socketio: pip install 'crysviz[mlip-server]'")
+    # Checked first: without it python-socketio only logs a warning and every
+    # connect fails as "Unexpected connection error", which would look like a
+    # server that is not up yet until --wait runs out.
+    try:
+        import websocket  # noqa: F401  (websocket-client)
+    except ImportError:
+        raise SystemExit("needs websocket-client: pip install websocket-client")
     deadline = time.monotonic() + wait
     while True:
         client = socketio.Client()
@@ -135,8 +142,6 @@ def connect(url, wait):
             client.connect(url, transports=["websocket"], wait_timeout=10)
             return client
         except Exception as error:  # not listening yet
-            if "websocket-client" in str(error):
-                raise SystemExit("needs websocket-client: pip install websocket-client")
             if time.monotonic() > deadline:
                 raise SystemExit(f"no CrysViz ASE server at {url} ({error})")
             time.sleep(2)
