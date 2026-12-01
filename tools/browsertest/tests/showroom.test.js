@@ -816,7 +816,11 @@ async function downloadOf(page, action, timeout = 120000) {
   }
   await setAutoRotation(false);
   await settledCamera(page);
-  H.check('a moving view at High makes a much bigger file than at Small file', spinSizes.high.bytes > 1.8 * spinSizes.small.bytes,
+  // The encoder gets 5x the bitrate at High (checked exactly below); how much
+  // of it lands in the file is the encoder's: H.264 in Chromium tracks it
+  // (~4.7x), VP9 in Firefox at software GL's ~8 fps gives ~1.6-1.9x. Two
+  // clips at the same Quality differ by up to ~1.1x, so 1.3x tells them apart.
+  H.check('a moving view at High makes a clearly bigger file than at Small file', spinSizes.high.bytes > 1.3 * spinSizes.small.bytes,
     JSON.stringify(spinSizes));
 
   // --- a free recording draws the overlays as the image export does ------------------
@@ -869,7 +873,9 @@ async function downloadOf(page, action, timeout = 120000) {
     window.__videoConfigs = [];
     const configure = VideoEncoder.prototype.configure;
     VideoEncoder.prototype.configure = function spyConfigure(cfg) {
-      window.__videoConfigs.push({ width: cfg.width, height: cfg.height, bitrate: cfg.bitrate });
+      // The codec the app settled on (Firefox without an H.264 encoder: VP9).
+      const codec = cfg.codec.startsWith('avc1') ? 'avc' : cfg.codec.startsWith('vp09') ? 'vp9' : 'vp8';
+      window.__videoConfigs.push({ width: cfg.width, height: cfg.height, bitrate: cfg.bitrate, codec });
       return configure.call(this, cfg);
     };
   });
@@ -892,7 +898,7 @@ async function downloadOf(page, action, timeout = 120000) {
     window.__paintLog = null;
     const cfg = window.__videoConfigs[0];
     const fps = Number(document.getElementById('showroomFps').value);
-    return { log, cfg, want: cfg && pickBitrate({ width: cfg.width, height: cfg.height, fps, codec: 'avc', quality: 'high' }) };
+    return { log, cfg, want: cfg && pickBitrate({ width: cfg.width, height: cfg.height, fps, codec: cfg.codec, quality: 'high' }) };
   });
   await page.waitForTimeout(300);
   const gizmoAfter = await liveGizmo();
@@ -978,7 +984,7 @@ async function downloadOf(page, action, timeout = 120000) {
     const fps = Number(document.getElementById('showroomFps').value);
     const viewRect = document.getElementById('view').getBoundingClientRect();
     return {
-      log, cfg, want: cfg && pickBitrate({ width: cfg.width, height: cfg.height, fps, codec: 'avc', quality: 'small' }),
+      log, cfg, want: cfg && pickBitrate({ width: cfg.width, height: cfg.height, fps, codec: cfg.codec, quality: 'small' }),
       gizmoRect: cfg && gizmoOutputRect(cfg.width, cfg.height, { x0: 0, y0: 0, x1: 1, y1: 1 }, viewRect),
     };
   });

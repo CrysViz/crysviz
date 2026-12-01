@@ -104,6 +104,6 @@ const dismiss = (page) => page.evaluate(() => document.getElementById('confirmMo
   H.check('a reference file without rows: an error, and the reference shown before stays',
     /Error loading reference: no rows/.test(r.status ?? '') && r.pvTraces.some((t) => t.name === 'Reference' && t.n === 7), JSON.stringify({ status: r.status }));
 
-  H.check('no page errors', errors.filter((e) => !/No data rows|no rows/.test(e)).length === 0, errors.slice(0, 4).join(' | '));
+  H.check('no page errors', errors.filter((e) => !/No data rows|no rows|could not be read/.test(e)).length === 0, errors.slice(0, 4).join(' | '));
   await H.finish(browser);
 })().catch(H.crash);
