@@ -280,9 +280,11 @@ function fitBinEdges(Plotly, el) {
  *  with labels at least ~24 px apart (at 100 % plot font size; further apart
  *  as the fonts grow, `fontScale`) on an axis `axisPx` tall. Plotly's own
  *  choice asks for at least five labels however short the axis, and goes to
- *  0.5 steps when the counts are small. An axis with room for one step only
- *  (a short card at a large font size) gets the largest step still on it,
- *  so it shows a label besides 0. */
+ *  0.5 steps when the counts are small. An axis whose step would pass its
+ *  highest count (a short card at a large font size: room for one step
+ *  only) steps by that count instead, so its one label besides 0 sits at
+ *  the top, clear of the 0 (a 1-2-5 step below the top can land within a
+ *  label's height of it: 5 of 8 on 54 px). */
 function countTickStep(maxCount, axisPx, fontScale = 1) {
   const spacing = 24 * fontScale;
   const steps = Math.max(1, Math.min(10, Math.floor((axisPx > 0 ? axisPx : 200) / spacing)));
@@ -290,7 +292,7 @@ function countTickStep(maxCount, axisPx, fontScale = 1) {
   const decade = 10 ** Math.floor(Math.log10(rough));
   const nice = [1, 2, 5, 10].map((m) => m * decade);
   const step = nice.find((s) => s >= rough);
-  if (steps === 1 && step > maxCount && maxCount >= 1) return [...nice].reverse().find((s) => s <= maxCount) ?? step;
+  if (step > maxCount && maxCount >= 1) return Math.floor(maxCount);
   return step;
 }
 

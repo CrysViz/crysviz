@@ -564,7 +564,8 @@ async function handlePrimaryFile(container, file) {
       return;
     }
     setStatus(container, `Error: ${file.name} could not be read: ${error.message}${kept}`);
-    console.error(error);
+    // A message first: Firefox prints a lone Error argument as just "Error".
+    console.error(`EOS: ${file.name} could not be read:`, error);
     return;
   }
   await fitAndDisplay(container);
@@ -2004,7 +2005,7 @@ async function refitReference(container, { quiet = false } = {}) {
     }
   } catch (error) {
     setStatus(container, `Error loading reference: ${error.message}`);
-    console.error(error);
+    console.error('EOS: the reference file could not be read:', error);
   }
 }
 
@@ -2031,7 +2032,7 @@ async function handleReferenceFile(container, file) {
     state.referenceName = file.name;
   } catch (error) {
     setStatus(container, `Error loading reference: ${error.message}`);
-    console.error(error);
+    console.error('EOS: the reference file could not be read:', error);
     return;
   }
   updateReferenceInfo(container);

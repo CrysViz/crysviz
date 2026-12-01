@@ -29,7 +29,7 @@ in three families:
   sight is positive (arrows both ways, "◄►", on an edge of a primitive cell of an I lattice, where
   the cell leaves that sense open). Looking down a cell axis you see the space-group diagram's lines. A glide
   plane has a different tint, and its
-  letter on the plane by its lowest edge. The letter follows the glide vector as the International
+  letter sits on the plane by its lowest edge. The letter follows the glide vector as the International
   Tables define it: half a cell edge for `a`/`b`/`c`; for a plane normal to a cell axis, half the
   face diagonal for `n` and a quarter of it for `d`; for a diagonal plane such as x,x,z, `n` and
   `d` only for half or a quarter of the body diagonal, (a+b+c)/2 — the (a+b)/2 glide there is a

@@ -5,26 +5,26 @@
 
 ## Light-weight browser-based crystal structure visualisation and analysis with on-device rendering.
 
-Run it in your browser at [crysviz.org](https://crysviz.org).
+Run it in your browser at [crysviz.org](https://crysviz.org). The manual is at [crysviz.github.io/manual](https://crysviz.github.io/manual/#home).
 
-<img width="600" alt="Screenshot_crysviz" src="https://raw.githubusercontent.com/CrysViz/crysviz/deploy/docs/data/CrysViz_screenshot.png" />
+<img width="900" alt="CrysViz: fields, forces, polyhedra, relaxation and MD, spins, the selection inspector, phone mode, light and dark mode" src="https://raw.githubusercontent.com/CrysViz/crysviz/main/docs/data/CrysViz_summary.png" />
 
 
-CrysViz is a standalone visualisation and analysis tool built on top of Three.js. Paste a POSCAR/CIF snippet, drop a local file, or paste an OPTIMADE structure URL or an Alexandria ID. Everything runs on your device: your crystal structures do NOT leave it.
+CrysViz is a standalone visualisation and analysis tool built on top of Three.js. Paste a POSCAR/CIF snippet, drop a local file, or paste an OPTIMADE structure URL or an Alexandria ID. Everything runs on your device: your structures stay on it unless you connect to a calculation server or share a link.
 
 Copyright (C) 2025-2026 Florian Trybel, Abhijith S Parackal, Oscar Bulancea-Lindvall, Henricus R.A. ten Eikelder and Rickard Armiento
 
 
 ## Key Features
-- No backend required: runs entirely in the browser, and no data leaves your machine. Works in nearly every browser and on nearly every device, including phones and tablets.
+- No backend required: runs entirely in the browser. Works in nearly every browser and on nearly every device, including phones and tablets.
 - Reads VASP, Quantum ESPRESSO, CIF, XYZ, CASTEP, FHI-aims, phonopy and more; exports CIF, POSCAR and other formats, and images (raster or ray-traced).
 - Measure distances and angles; custom bond lengths, colours and radii for any atom.
 - Coordination polyhedra, charge densities and other volumetric fields as isosurfaces.
 - Forces and spins, also along relaxation and MD trajectories, with a trajectory player.
 - Symmetry analysis and structure refinement (powered by Moyo WASM).
 - Build and edit structures: atoms, supercells, lattice transformations, vacuum and slabs.
-- Relaxations and molecular dynamics directly on your device with machine-learned potentials (NEP, PET-MAD), for up to several hundred atoms.
-- Optional calculation backend for any ASE-compatible calculator (e.g. MACE, VASP, QE).
+- Relaxations and molecular dynamics directly on your device with machine-learned potentials (NEP for up to 15,000 atoms, PET-MAD for up to 1,000).
+- Any ASE calculator (e.g. MACE, VASP, QE) through a local server (see below).
 - Phonons from phonopy: band structure, DOS and animated modes.
 - Share a structure with a link or QR code, and find any feature with Search everything (Ctrl/⌘+F).
 - Python API and an MCP server, so you or an AI assistant such as Claude can drive CrysViz (see below).
@@ -82,15 +82,15 @@ uv pip install --python .venv/bin/python crysviz
 ```
 
 If the window does not open, check that pywebview works on its own (see
-[examples/README.md](examples/README.md) and the
+[examples/README.md](https://github.com/CrysViz/crysviz/blob/main/examples/README.md) and the
 [pywebview installation guide](https://pywebview.flowrl.com/guide/installation.html)).
 
-The Python API and the MCP server below are newer than the latest release.
-Until the next release, install them from a checkout:
+Optional extras (combine them, e.g. `'crysviz[qt,mcp]'`):
 
 ```bash
-git clone https://github.com/CrysViz/crysviz.git && cd crysviz
-pip install -e '.[qt,mcp]'       # or with uv: uv pip install --python .venv/bin/python -e '.[mcp]'
+pip install 'crysviz[mcp]'          # crysviz-mcp, the MCP server for AI assistants (below)
+pip install 'crysviz[eos]'          # crysviz.eos: EOS fits and checks in Python
+pip install 'crysviz[mlip-server]'  # crysviz-mlip-server: any ASE calculator for the Atomistic window ('crysviz[mace]' adds MACE)
 ```
 
 
@@ -130,7 +130,7 @@ with Viewer([payload]) as viewer:
 viewer = show(["structure.cif"])
 ```
 
-For more, see [examples](examples/) and the guide [agent_guides/Python.md](agent_guides/Python.md).
+For more, see [examples](https://github.com/CrysViz/crysviz/blob/main/examples/) and the guide [agent_guides/Python.md](https://github.com/CrysViz/crysviz/blob/main/agent_guides/Python.md).
 
 
 ## Claude and other AI assistants (MCP)
@@ -141,8 +141,7 @@ structures, find atoms, bonds, polyhedra and voids, set the view, run MD,
 relaxations and EOS scans, read symmetry, phonons and fields, export files and
 get pictures back.
 
-Install it (from a checkout until the next release, see above), then add it to
-your client.
+Install it with `pip install 'crysviz[mcp]'`, then add it to your client.
 
 ### What `crysviz-mcp` is
 
@@ -213,16 +212,43 @@ The window is shared. Claude leaves your camera, zoom and display settings
 alone unless you ask, and it is told about the changes you make by hand. Only
 clients on your own computer can use it; claude.ai in the browser is not
 supported yet. The tools and options are in
-[agent_guides/MCP.md](agent_guides/MCP.md), and [examples/mcp_quickstart.md](examples/mcp_quickstart.md)
+[agent_guides/MCP.md](https://github.com/CrysViz/crysviz/blob/main/agent_guides/MCP.md), and [examples/mcp_quickstart.md](https://github.com/CrysViz/crysviz/blob/main/examples/mcp_quickstart.md)
 walks through a first session.
+
+## Other potentials: the ASE server
+
+The Atomistic window runs NEP89 and PET-MAD in the browser. For any other
+potential with an ASE calculator (MACE, Orb, SevenNet, CHGNet, UMA, xTB, ...),
+run the CrysViz MLIP server on your machine:
+
+```bash
+pip install 'crysviz[mace]'                         # the server with MACE ('crysviz[mlip-server]' without a model)
+crysviz-mlip-server                                 # MACE-MPA-0, on http://127.0.0.1:5001
+crysviz-mlip-server --model emt                     # a stand-in without a model, to check the connection
+crysviz-mlip-server --model my_calc.py:make,cutoff=5   # any calculator class or factory, with keyword arguments
+```
+
+Then pick **ASE** in the Atomistic window, check the server address and press
+**Connect**. From Python, `crysviz.mlip_server.serve(calculator)` serves a
+calculator you built, and `crysviz.Viewer(calculator=calculator)` serves it to
+that window and connects by itself.
+
+[examples/mlip_servers](https://github.com/CrysViz/crysviz/blob/main/examples/mlip_servers/README.md)
+has a ready server for each universal potential (PET-MAD/uPET, MACE, GRACE,
+NEP89, CHGNet, MatGL, SevenNet, Orb, MatterSim, UMA/eSEN, DPA, NequIP/Allegro,
+ALIGNN-FF, xTB), with its install line, where its weights come from and their
+licence, a template for your own model, and `check_server.py` to test a running
+server. Install each in its own environment.
+
+Full guide: [agent_guides/MLIPServer.md](https://github.com/CrysViz/crysviz/blob/main/agent_guides/MLIPServer.md).
 
 ## Widget mode / embedding
 
 CrysViz can be embedded in another site as a compact interactive viewer with
 `?widget=1`. The full guide, with the integration steps, the complete message
 protocol and the rules for changing widget code, is
-[`agent_guides/Widget.md`](agent_guides/Widget.md); a working host page is
-[`docs/widget-embed-demo.html`](docs/widget-embed-demo.html).
+[`agent_guides/Widget.md`](https://github.com/CrysViz/crysviz/blob/main/agent_guides/Widget.md); a working host page is
+[`docs/widget-embed-demo.html`](https://github.com/CrysViz/crysviz/blob/main/docs/widget-embed-demo.html).
 
 Widget mode shows only the 3D structure view (with spin arrows), a locked
 composition legend (lower right), a small axes gizmo (lower left) and a camera
@@ -339,7 +365,7 @@ widgets. Commands go to the iframe as
 widget answers with `{source:'crysviz-widget', type, …}`: `ready`, `state`,
 `frame`, and `camera` (the user moved the camera; moves made by host commands
 are never reported, so two linked widgets do not echo). Only the iframe's
-direct parent can drive it. See [`agent_guides/Widget.md`](agent_guides/Widget.md)
+direct parent can drive it. See [`agent_guides/Widget.md`](https://github.com/CrysViz/crysviz/blob/main/agent_guides/Widget.md)
 for the fields and examples.
 
 **Sandboxing** — the iframe does **not** need `allow-same-origin`; give it
@@ -374,7 +400,7 @@ fetches — true on GitHub Pages (where crysviz.org is served) and in
    - License: GPL-3.0
    - Copyright: NEP_CPU authors
    - See docs/external/nep_wasm/LICENSE-NEP_CPU for the full license text.
-   - Explicitly NEP_CPU is compliled into a WASM module. 
+   - Explicitly NEP_CPU is compiled into a WASM module. 
    - License and code can be found in docs/external/nep_wasm/
 
 4. NEP89 Weights (from GPUMD)
@@ -432,17 +458,37 @@ fetches — true on GitHub Pages (where crysviz.org is served) and in
    - Loaded on demand from jsDelivr (npm `nayuki-qr-code-generator`) to draw the
      QR code in the share-link dialog.
 
-10. httk data-generators
-   - Repository: https://github.com/httk/data-generator
-   - License: CC-BY-4.0 (https://creativecommons.org/licenses/by/4.0/)
-   - Copyright: Rickard Armiento
-   - Generated with cctbx (https://cctbx.github.io/) and spglib
-     (https://spglib.readthedocs.io/).
-   - Space-group settings, symmetry operations, Wyckoff positions and
-     asymmetric units. The dataset carries its own license and provenance
-     metadata; both live in docs/data/symmetry_basics.json.
+10. httk symdata
+    - Website: https://symdata.anyterial.se/
+    - License: CC-BY-4.0 (https://creativecommons.org/licenses/by/4.0/)
+    - Copyright: Rickard Armiento
+    - Generated with cctbx (https://cctbx.github.io/) and spglib
+      (https://spglib.readthedocs.io/).
+    - Space-group settings, symmetry operations, Wyckoff positions and
+      asymmetric units. The dataset carries its own license and provenance
+      metadata; both live in docs/data/symmetry_basics.json.
 
 ## Other Attributions
 
 - CrysViz uses some color maps from the [Scientific colour maps by Fabio Crameri](https://doi.org/10.5281/zenodo.1243862) (Version 8)
 - [OPTIMADE](https://www.optimade.org/) compatible structure providers including Materials Project and Alexandria.
+
+## How to cite
+
+If you use CrysViz in your work, please cite our preprint, [arXiv:2611.41613](https://arxiv.org/abs/2611.41613):
+
+> A. S. Parackal, O. Bulancea-Lindvall, H. R. A. ten Eikelder, R. Armiento and F. Trybel, *CrysViz: A Portable, Browser-Based Tool for Crystal Structure Visualisation and Analysis*, arXiv:2611.41613 (2026).
+
+The BibTeX entry is in [CITATION.bib](https://github.com/CrysViz/crysviz/blob/main/CITATION.bib):
+
+```bibtex
+@misc{parackal2026crysviz,
+  title         = {{CrysViz}: A Portable, Browser-Based Tool for Crystal Structure Visualisation and Analysis},
+  author        = {Parackal, Abhijith S. and Bulancea-Lindvall, Oscar and ten Eikelder, Henricus R. A. and Armiento, Rickard and Trybel, Florian},
+  year          = {2026},
+  eprint        = {2611.41613},
+  archivePrefix = {arXiv},
+  primaryClass  = {cond-mat.mtrl-sci},
+  url           = {https://arxiv.org/abs/2611.41613}
+}
+```

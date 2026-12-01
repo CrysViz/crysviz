@@ -212,8 +212,8 @@ function textWidth(text, px) {
  * The parameter box sits at the top centre and the legend at the top right;
  * in a narrow card at a large plot font size they run into each other. Then
  * the legend goes outside the plot, on the right (Plotly widens the margin
- * for it). Measured at the sizes they will be drawn at, so a card where both
- * fit keeps its layout.
+ * for it), and the box to the plot's top right. Measured at the sizes they
+ * will be drawn at, so a card where both fit keeps its layout.
  * @param {string} plotId
  * @param {any} layout
  * @param {any[]} data
@@ -233,7 +233,13 @@ function keepLegendClear(plotId, layout, data) {
   const legendWidth = Math.max(...names.map((name) => textWidth(name, legendPx))) + 40 + legendPx;
   const boxRight = box.x * width + boxWidth / 2;
   const legendLeft = layout.legend.x * width - legendWidth;
-  if (boxRight + 4 > legendLeft) Object.assign(layout.legend, { x: 1.02, xanchor: 'left' });
+  if (boxRight + 4 > legendLeft) {
+    Object.assign(layout.legend, { x: 1.02, xanchor: 'left' });
+    // The legend's margin narrows the plot, at a large size to less than
+    // the box is wide, so the box centred on it would reach the legend: it
+    // goes to the plot's top right instead, where the legend was.
+    Object.assign(box, { x: layout.xaxis?.domain?.[1] ?? 1, xanchor: 'right' });
+  }
 }
 
 function paramText(form, V0, K0, K0Prime, prefix = '', volUnit = 'Å³') {

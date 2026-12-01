@@ -34,7 +34,7 @@ Different models are fitted to different DFT data (PBE, PBEsol, r2SCAN, …) wit
 
 - **model**: **xs** (17 MB) is fast; **s** (100 MB) is more accurate and slower. **from a link…** adds other PET models: a link to a `.gguf` file, or to a catalogue (a list of models someone hosts, such as PET-MAD-XS models fine-tuned for particular materials), shown with what each was trained for, its DFT reference and how to cite it. **local .gguf** loads a file from your computer. Models download once and are then cached by your browser.
 - A fine-tuned model still runs for elements outside its training set; the status line says when the structure has such elements, since results for them are extrapolation.
-- **backend**: **cpu**, **webgpu** (the graphics card; fastest in most browsers) or **auto**. **multi-threaded** lets the cpu backend use several cores. Switching it reloads the page, which loses loaded structures, calculations still running and results not downloaded, so CrysViz asks first; **threads** sets how many: **auto** times all cores, one and half on the first evaluation of each system size and keeps the fastest; a number leaves cores free for other work.
+- **backend**: **cpu**, **webgpu** (the graphics card; fastest in most browsers) or **auto**. **multi-threaded** lets the cpu backend use several cores. Switching it reloads the page, which loses loaded structures, calculations still running and results not downloaded, so CrysViz asks first; **threads** sets how many: **auto** tries all cores, one core and half the cores on the first evaluation of each system size and keeps the fastest; a number leaves cores free for other work.
 
 ### ASE (on your machine)
 

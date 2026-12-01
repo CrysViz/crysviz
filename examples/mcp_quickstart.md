@@ -11,19 +11,15 @@ Everything runs on your computer. Only local clients are supported for now
 
 ## 1. Install
 
-The `mcp` extra is newer than the latest release, so install from a checkout
-of this repository:
-
 ```bash
-git clone https://github.com/CrysViz/crysviz.git && cd crysviz
-pip install -e '.[mcp,qt]'
+pip install 'crysviz[mcp,qt]'
 ```
 
 On Linux, to reuse the system's Qt instead of downloading it:
 
 ```bash
 uv venv --system-site-packages .venv
-uv pip install --python .venv/bin/python -e '.[mcp]'
+uv pip install --python .venv/bin/python 'crysviz[mcp]'
 ```
 
 Check that it starts: `.venv/bin/crysviz-mcp --help` (or `crysviz-mcp --help`).

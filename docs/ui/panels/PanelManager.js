@@ -782,6 +782,18 @@ export function registerPanel(def) {
  * structure folded the Trajectory window away for good.
  */
 function applyPanelAvailability(panel) {
+  // Folding, closing and reopening a window for its feature is not a user
+  // edit: it saves no layout (the saved layout keeps the user's own state, and
+  // a row switch after Settings ▸ Clear local data writes nothing back).
+  layoutSaveMuted += 1;
+  try {
+    return applyPanelAvailabilityNow(panel);
+  } finally {
+    layoutSaveMuted -= 1;
+  }
+}
+
+function applyPanelAvailabilityNow(panel) {
   const avail = panel.def.available ? !!panel.def.available() : true;
   if (!avail && panel.available && !panel.collapsed && panel.dock !== 'right') {
     panel._collapsedForUnavailable = true;
@@ -1138,7 +1150,8 @@ export function saveLayout() {
     data.panels[panel.id] = {
       dock: panel.dock,
       closed: panel.closed,
-      collapsed: panel.collapsed,
+      // Folded only for a missing feature: saved as the user left it.
+      collapsed: panel.collapsed && !panel._collapsedForUnavailable,
       bar: panel.barCollapsed,
       pos: panel.floatPos,
       autoDocked: !!panel.autoDocked,
@@ -1955,7 +1968,11 @@ function loadStoredLayout() {
   } catch { /* corrupted layout -> defaults */ }
 }
 
+/** >0 while applyPanelAvailability runs: its changes schedule no save. */
+let layoutSaveMuted = 0;
+
 function scheduleSave() {
+  if (layoutSaveMuted) return;
   if (saveTimer) clearTimeout(saveTimer);
   saveTimer = setTimeout(() => { saveTimer = 0; saveLayout(); }, SAVE_DEBOUNCE_MS);
 }

@@ -1,35 +1,56 @@
 # Changelog
 
-### Unreleased
+## 0.12.0
 
 ### Highlights
 
-- **MCP server:** `crysviz-mcp` (`pip install 'crysviz[mcp]'`) lets Claude and other MCP clients drive a local CrysViz window shared with the user: load and edit structures, find atoms, bonds, polyhedra and voids, set the view, run MD, relaxations, EOS and ordering as jobs, read symmetry, phonons and fields, export files and get pictures back (36 tools; see agent_guides/MCP.md)
-- MCP shares the window with the user: every result reports what the user changed by hand since the model's last call (`sinceLastCall`); a call the situation refused (structure changed under its atoms, a job running, atoms too close) returns `applied: false` with a reason instead of a failed tool; the revision guard refuses only when the addressed atoms are no longer the same atoms
-- Python for people scripting by hand: every command is a `Viewer` method (`v.find(...)`, `v.set_view(...)`, `v.run_relax(...)`, listed by `dir()`, documented by `help()`); `run_*` methods block until the job ends (`wait=False` to return at once); `v.on("user_changed", ...)` hears the user's hand edits as they happen and `take_user_changes()` always checks the window first; `repr(v)` shows what the window shows and `save_image` displays inline in Jupyter. Guide: agent_guides/Python.md; new examples for polyhedra colours, rings with networkx and a slab
-- Python: `Viewer.call(name, **args)` runs any command (snake_case arguments accepted), `Viewer.run_job()` waits for a calculation, `Viewer.set_view()` looks along a, b, c, x, y, z or [u, v, w] with up and zoom, `Viewer.export_structure()` writes CIF, POSCAR or extended XYZ; `Viewer.load(..., interactive=False)` loads a CIF without the symmetry dialog
-- Symmetry-constrained calculations from MCP and Python: `run_relax`, `run_md` and `run_eos` take `symmetry` and lock the structure with the Wyckoff editor first; the result says whether the group held. `run_eos` reports `fitReliable` with warnings (unconverged points, minimum not bracketed, V0 outside the scan, unphysical B0/B0'). `wait_job` takes `waitS` like the job starters; `get_symmetry` gives counts per Wyckoff letter (`listAtoms` for indices); argument errors carry the tool's arguments; a rotation shows up as one camera change
-- MCP and Python: `save_image` writes SVG too (`format: "svg"`, or a `.svg` path; `vector` for shapes), through the Download Image window's own SVG export; `revert_structure` goes back to the structure as loaded (the Modify Structure window's Revert, without the confirm); `click_control` reports what a click did (windows and dialogs opened, files saved); `get_state` lists windows with refs for `read_window`, and says how the user's selection was made (a click on one atom, or a group)
-- The app's Download and Save buttons in a window crysviz-mcp opens save into its export folder (and are reported to the model); `crysviz.Viewer(download_dir=...)` does the same for scripts and raises `file_saved`, while a plain Viewer window keeps its Save dialog
-- Wyckoff editor: locking a structure that is only close to symmetric (within the tolerance) now idealises each site onto its exact position. Before, the site freedom and atom mappings were read off the distorted positions, so a whole orbit could collapse onto one point and a symmetry-constrained relaxation failed (NaN stress)
-- README brought up to date (features, installation, Python API, MCP), and the examples rewritten for the current API with new ones for user-edit events, relax + EOS jobs and an MCP quickstart
-- **Cut Slab (h k l)** in the Cell & Supercell window: a surface slab along (h k l), N layers thick with vacuum along the normal, as a new row. It is the same cutter as the MCP `build_slab`, and the feature search's *make slab*, *surface slab* and *surface* now lead to it (Add Vacuum keeps the vacuum phrases)
-- Phonons window: **Make trajectory** keeps one period of the selected mode (2 to 200 frames, at the current amplitude) as a new trajectory row to step through or export, the same path as the MCP `build_phonon_frames`
-- Download menu: **Extended XYZ (all frames)** writes every frame of the row on show for ASE, pymatgen or OVITO, the same file the MCP `export_structure` extxyz writes
-- Refined camera controls with shortcuts (desktop)
-- Setting view along/opposite plane normal
-- Added resolution control to plane colormaps
+- **Preprint:** CrysViz has a preprint, [arXiv:2611.41613](https://arxiv.org/abs/2611.41613). The README and the About box show how to cite it (BibTeX in `CITATION.bib`) and link the [manual](https://crysviz.github.io/manual/#home).
+- **Symmetry elements in 3D:** the Symmetry window draws mirror and glide planes, rotation and screw axes and inversion centres with their standard symbols, with a key that also appears in image and video exports.
+- **Video export:** Download ▸ Video… records a 360° turn or a free recording as MP4 or WebM.
+- **EOS fitting:** fit an equation of state to a series of relaxations or to a trajectory (Birch–Murnaghan 2nd and 3rd order, Vinet), with checks for bad points and phase changes. Fits can be saved and compared. Also in Python as `crysviz.eos`.
+- **Sync camera across tabs** (Visual ▸ Camera): tabs and windows turn and zoom together.
+- **ASE server:** `crysviz-mlip-server` runs any ASE calculator (MACE by default) for the Atomistic window. `examples/mlip_servers/` has ready-made servers for the common universal potentials.
+- **MCP server:** `crysviz-mcp` lets Claude and other AI assistants work in a CrysViz window you share with them. Every command is also a `crysviz.Viewer` method in Python.
+- **Faster PET-MAD:** up to 30× faster in the browser (in a worker, on several cores or on WebGPU), with exact forces. Fine-tuned PET models load from a link.
+- **Polyhedra:** much faster on large cells and MD, colour by distortion, volume, tilt or sublattice, shown in the Composition legend, and better at finding corners and cages.
+- **Large trajectories:** GB-sized `.xyz` and ASE `.traj` files load and play. MD uses about half the memory, asks before it goes over the memory limit, and records its settings (Files ▸ Parameters ▸ Run).
+- **Ray tracing:** less noise, correct shadows for see-through objects, and depth of field that can focus on an atom.
+- **Selections:** a click picks the nearest visible object, the selection bar has Atoms, Bonds and Polyhedra tabs, and selections can be saved.
+- **Accuracy warnings:** windows that compute with a potential say the results need checking against DFT. NEP warns at 5 GPa and above.
+
+### Other changes
+
+- Examples gallery (*Browse examples →*)
+- Histograms: group by Wyckoff site, CIF uncertainties, click a bar to highlight its atoms or bonds
+- Atom labels and charges in 3D; CIF uncertainties in Files ▸ Parameters
+- Sites with three or more species are shown correctly, and occupancies are saved
+- Cut Slab (h k l), a trajectory from a phonon mode, and an Extended XYZ download with all frames
+- Camera: lock rotation to an axis, look along a plane's normal, more ground positions
+- One font size for all plots; the Trajectory plot has one panel per quantity
+- Atomistic window: loading and progress bars, and Stop for relaxations
+- Arrows and colour bars: outlines, force arrows scaled by |F|, cleaner ticks
+- Search: type `2x2x2` to build a supercell, or `bonds off` to switch a setting
+- Faster start-up and about 1.4 MB less to download
+- Share links and sessions keep arrows, colour bars, planes and each frame's energy and stress
+- The Wyckoff lock moves nearly symmetric structures onto exact positions
 
 ### Fixes
 
-- Loading a structure file larger than ~512 MB through the Python launcher or MCP (e.g. a 1 GB CHGCAR) no longer fails with "POSCAR: missing scale factor": host inputs are read as files, like the file picker
-- An open Modify Structure window no longer writes its table back over edits made elsewhere
-- A change made by a script or MCP command shows without clicking the window; host-launched windows no longer show the release-note card on every launch
-- CHGCAR loading made in parallel worker, with loading bar
-- Atoms with default colors being changed to different element, now changes color properly
-- Element change and occupation change made slightly faster
-- WAVECAR load no longer overwrites the field, but appends it
-- Isosurfaces of very fine grids (e.g. a 300x300x324 CHGCAR) no longer crash the marching cubes: a field too large for its 4 GB memory is resampled onto a coarser grid first
+- Jana2006 CIF files load
+- Apply with an empty supercell field no longer deletes all atoms
+- Editing colours or sizes, or measuring, no longer drops the selection highlight
+- A second click no longer starts a second relaxation or collapses the Relax or MD panel
+- PET-MAD no longer hangs on machines with more than 8 cores
+- Force and spin arrows stay on the right atoms during playback
+- The axes gizmo lines up with the Structure bar
+- Polyhedra: none left over after loading a session, no hatching on shared faces, no cut edges, no picking of hidden atoms
+- A saved EOS shows when its row is selected
+- Files over ~512 MB load through Python and MCP
+- The Modify Structure window no longer overwrites edits made elsewhere
+- Changes from scripts and MCP show at once
+- CHGCAR and ELFCAR files load in the background, and a WAVECAR adds to a structure's fields instead of replacing them
+- An atom changed to another element takes that element's colour, and the change is faster on large structures
+- Very fine grids no longer crash the isosurface
 
 
 ## 0.11.0

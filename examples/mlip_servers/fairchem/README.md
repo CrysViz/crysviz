@@ -50,8 +50,8 @@ the same with `task=omol`, offer both in the page's menu.
 Weights land in `~/.cache/fairchem`. Code: MIT. UMA weights: FAIR Chemistry
 License v1, which allows commercial use under an acceptable-use policy (read
 it before use). The OMAT24 EquiformerV2 and eSEN-30M-OAM models are not in
-fairchem-core 2: they need `fairchem-core<2` (`OCPCalculator`), in yet another
-environment; not drafted here.
+fairchem-core 2: they need `fairchem-core<2` (`OCPCalculator`), in a separate
+environment.
 
 ## Check it
 

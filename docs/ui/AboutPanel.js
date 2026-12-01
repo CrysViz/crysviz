@@ -130,6 +130,8 @@ function renderMarkdownContent(markdown) {
   const lines = markdown.split(/\r?\n/);
   const html = [];
   let inList = false;
+  // A ``` fence: its lines verbatim in one <pre><code> (the BibTeX entry).
+  let fence = null;
 
   const closeList = () => {
     if (inList) {
@@ -140,6 +142,20 @@ function renderMarkdownContent(markdown) {
 
   lines.forEach(line => {
     const trimmed = line.trim();
+    if (trimmed.startsWith('```')) {
+      if (fence) {
+        html.push(`<pre><code>${escapeHtml(fence.join('\n'))}</code></pre>`);
+        fence = null;
+      } else {
+        closeList();
+        fence = [];
+      }
+      return;
+    }
+    if (fence) {
+      fence.push(line);
+      return;
+    }
     if (!trimmed) {
       closeList();
       html.push('');

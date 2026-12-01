@@ -47,7 +47,7 @@ then in CrysViz: Atomistic window, potential **ASE**, server
 
 (IDs as in the nequip 0.19.2 documentation, `foundation_potentials.md`;
 nequip.net lists the current ones and their versions.) Code: MIT. The
-models' licence is stated on nequip.net; it was not checked here.
+models' licences are listed on nequip.net.
 
 ## Check it
 
@@ -63,8 +63,7 @@ energy (wrong units or signs show there). It ends with `all checks passed`.
 Checked (Nov 2026, nequip 0.19.2, torch 2.15, CPU) with a small model trained
 here on nequip's toy EMT copper data and compiled as above (about 1.5 minutes
 for `aotinductor`): forces and stress agree with finite differences
-(`--structures cu`). The OAM foundation models themselves were not run
-(nequip.net was unreachable from the test machine).
+(`--structures cu`). The OAM foundation models are not yet tested.
 
 Without the model package, `crysviz-mlip-server --model emt` serves ASE's EMT in
 its place, to test the connection from CrysViz first.

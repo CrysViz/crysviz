@@ -198,14 +198,12 @@ Wave 2 does the substitution.
 
 ## Wave 2.5 — second token pass
 
-Wave 2's four agents each independently hit the same wall: the Wave 1 palette
+Wave 2 hit the same wall in several places: the Wave 1 palette
 was derived almost entirely from `styles.css`'s white-alpha idiom, so it had
 no name for what the smaller panels (TrajectoryPanel, ForcePanel, the file
 browser, EOSPanel, the Planes table) actually paint with — flat opaque greys,
 not alphas over `--panel-bg`. This pass adds tokens only; nothing in
-`styles/*.css` was touched (that's Wave 3's job, split across two sibling
-agents working in parallel — leaving the stylesheets alone avoids colliding
-with that work).
+`styles/*.css` was touched (that is Wave 3's job).
 
 ### Opaque grey ramps
 
@@ -356,8 +354,8 @@ don't behave the same way, so one answer doesn't fit both:
   sizes, a safe, low-judgment snap. No rung added; adopters should migrate
   these sites to `--sp-5` directly.
 
-No migration performed here — this is a recommendation for the adopting
-agents, per the plan's instruction that shifting ~80 layout values is a
+No migration performed here — this is a recommendation for the adoption
+step: shifting ~80 layout values is a
 visible change and needs to be its own reviewable step.
 
 ### Depth — the literal, order-preserving ladder
@@ -451,8 +449,7 @@ they're four ramps whose *ends* got tokens in earlier waves but whose
 *middles* never did, because the original palette was sampled from
 `styles.css`'s own idiom, which happens to only use the ends. Wave 2.6 adds
 rungs only; **the violation count is unchanged at 280** — nothing was
-adopted, by design, so the two sibling adoption agents don't collide with
-this pass. All new tokens live in `themes/default/theme.css` next to the
+adopted, by design; adoption is a separate step. All new tokens live in `themes/default/theme.css` next to the
 ramp they extend; `dark/theme.css` does not override
 any of `--fg-*`/`--wash-*`/`--overlay*`/`--chrome-*`/`--info-bright` family,
 confirming this UI chrome is meant to stay dark in every theme — no theme
@@ -599,7 +596,7 @@ judgment):** `var(--highlight-color, #4caf50)`, `var(--highlight-color,
   not an intentional degrade path. Recommend adopters just drop the
   fallback (`var(--muted-fg)`), not tokenise `#9aa0a6` — there is nothing
   for a new token to represent once the dead branch is gone.
-- **`--text-muted`** (the bug named in this task's brief) — grepped the
+- **`--text-muted`** (a reported bug) — grepped the
   whole tree: exactly one reference exists,
   `analysisPanels.css:532`: `color: var(--text-muted, var(--ink-2));` with
   an inline comment already noting `--text-muted` is undefined so `--ink-2`
@@ -616,8 +613,7 @@ judgment):** `var(--highlight-color, #4caf50)`, `var(--highlight-color,
 *73 was the count when this wave ended, not a standing figure — Wave 4 below
 took it to zero.*
 
-Three independent agents had converged on the same short list of hue
-families with no ramp. This pass named the ones with enough call sites to
+Wave 2.6 left a short list of hue families with no ramp. This pass named the ones with enough call sites to
 justify it and adopted them; the rest stayed literal. 21 sites moved.
 
 | token | value | sites | role |

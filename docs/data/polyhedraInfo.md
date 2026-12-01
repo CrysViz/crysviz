@@ -2,7 +2,7 @@
 
 Draws coordination polyhedra (e.g. octahedra, tetrahedra) around chosen centre atoms, built from
 their nearest bonded neighbours. Toggle per-category colour/opacity and completeness (whether a
-polyhedron needs all its corner atoms present to be drawn). Still under active development.
+polyhedron needs all its corner atoms present to be drawn).
 
 **Colour by** paints every polyhedron by a number computed from its shape: **Bond-length
 distortion** (Baur's distortion index), **Bond-angle variance**, **Quadratic elongation**,

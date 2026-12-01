@@ -180,8 +180,11 @@ async function heapCounts(cdp) {
   });
   const example = (await emptyState(page)).heading;
   const heaps = [];
-  const cdp = await page.context().newCDPSession(page);
-  await cdp.send('HeapProfiler.enable');
+  // Heap snapshots need CDP (Chromium); in Firefox, the default runner, the
+  // heap checks are skipped and the rest of the test runs as usual.
+  const cdp = browser.browserType().name() === 'chromium' ? await page.context().newCDPSession(page) : null;
+  if (cdp) await cdp.send('HeapProfiler.enable');
+  else console.log('  (skipped: heap checks need CDP, run with CRYSVIZ_BROWSER=chromium)');
   const programs = () => page.evaluate(async () => (await import('./state/store.js')).app.renderer?.info?.programs?.length ?? -1);
   const heapMB = async () => {
     for (let i = 0; i < 3; i++) await cdp.send('HeapProfiler.collectGarbage');
@@ -284,8 +287,8 @@ async function heapCounts(cdp) {
     await page.waitForTimeout(500);
     const fresh = errors.slice(errorsBefore).filter((e) => !/esm\.sh|plotly|Failed to load resource|net::/i.test(e));
     H.check(`cycle ${cycle}: mouse and shortcuts over the empty view raise no errors`, fresh.length === 0, fresh.slice(0, 2).join(' | '));
-    heaps.push(await heapMB());
-    if (cycle === 1) early = { ...(await heapCounts(cdp)), programs: await programs() };
+    if (cdp) heaps.push(await heapMB());
+    if (cycle === 1) early = { ...(cdp ? await heapCounts(cdp) : {}), programs: await programs() };
   }
   // 3. Over the cycles: nothing of the deleted rows, and no rebuilt window,
   //    left behind. Every rebuild of the EOS window (each load and row switch)
@@ -293,22 +296,24 @@ async function heapCounts(cdp) {
   //    window until the potential changed — every camera move left the
   //    depth-peel targets' framebuffers on the shared depth textures, and
   //    every isosurface shown kept its shader program (materials undisposed).
-  const late = { ...(await heapCounts(cdp)), programs: await programs() };
-  console.log(`  heap after deleting everything (MB): ${heaps.map((h) => h.toFixed(1)).join(', ')}`);
+  const late = { ...(cdp ? await heapCounts(cdp) : {}), programs: await programs() };
   console.log(`  after cycle 2: ${JSON.stringify(early)}; after cycle ${CYCLES}: ${JSON.stringify(late)}`);
-  H.check('no trajectory, isosurface or field of a deleted row survives', late.TrajectoryContainer === 0
-    && late.Isosurface === 0 && late.Field === 0, JSON.stringify(late));
-  H.check(`rebuilt EOS windows are let go (${late.eosWindows} alive)`, late.eosWindows <= 2 && late.eosWindows <= early.eosWindows,
-    JSON.stringify({ early: early.eosWindows, late: late.eosWindows }));
-  H.check(`DOM out of the document does not pile up (${early.detached} → ${late.detached} nodes over ${CYCLES - 2} cycles)`,
-    late.detached - early.detached < 300, JSON.stringify({ early: early.detached, late: late.detached }));
-  H.check(`WebGL framebuffers do not pile up (${early.framebuffers} → ${late.framebuffers})`, late.framebuffers - early.framebuffers <= 2,
-    JSON.stringify({ early: early.framebuffers, late: late.framebuffers }));
+  if (cdp) {
+    console.log(`  heap after deleting everything (MB): ${heaps.map((h) => h.toFixed(1)).join(', ')}`);
+    H.check('no trajectory, isosurface or field of a deleted row survives', late.TrajectoryContainer === 0
+      && late.Isosurface === 0 && late.Field === 0, JSON.stringify(late));
+    H.check(`rebuilt EOS windows are let go (${late.eosWindows} alive)`, late.eosWindows <= 2 && late.eosWindows <= early.eosWindows,
+      JSON.stringify({ early: early.eosWindows, late: late.eosWindows }));
+    H.check(`DOM out of the document does not pile up (${early.detached} → ${late.detached} nodes over ${CYCLES - 2} cycles)`,
+      late.detached - early.detached < 300, JSON.stringify({ early: early.detached, late: late.detached }));
+    H.check(`WebGL framebuffers do not pile up (${early.framebuffers} → ${late.framebuffers})`, late.framebuffers - early.framebuffers <= 2,
+      JSON.stringify({ early: early.framebuffers, late: late.framebuffers }));
+    const growth = heaps[CYCLES - 1] - heaps[1];
+    H.check(`the JS heap stays bounded (+${growth.toFixed(2)} MB from cycle 2 to ${CYCLES}: compiled code, console messages)`, growth < 1.5,
+      heaps.join(', '));
+  }
   H.check(`shader programs do not pile up (${early.programs} → ${late.programs})`, late.programs <= early.programs,
     JSON.stringify({ early: early.programs, late: late.programs }));
-  const growth = heaps[CYCLES - 1] - heaps[1];
-  H.check(`the JS heap stays bounded (+${growth.toFixed(2)} MB from cycle 2 to ${CYCLES}: compiled code, console messages)`, growth < 1.5,
-    heaps.join(', '));
   // A structure loaded after it all is shown as usual; the example does not come back.
   await load(page, [['after.vasp', SI('After', 2)]]);
   await page.waitForTimeout(1000);
