@@ -22,6 +22,8 @@
 - **Large trajectories:** columnar loading and playback for trajectories of 10⁵ atoms, GB-sized `.xyz` and ASE `.traj` files, and a trajectory memory limit in Settings
 - **Bond Length and Force histograms:** **Group by Wyckoff** (in Wyckoff mode), stacked bins on a numeric axis with readable labels, CIF uncertainties on bond lengths, and a click on a bar highlights those bonds or atoms in 3D
 - **Disordered sites:** a site with three or more species shows each at its share in the legend and the inspectors, and site occupancies are kept in `.crysviz` sessions and share links
+- **Polyhedra ▸ Colour by ▸ Sublattice:** polyhedra that share a face never share a colour, using the crystal's sublattices (LaH10's H32 cages get the four fcc sublattices in any cell); palettes and colour maps, a colour picker per swatch, pick a sublattice or keep the selected polyhedra with the rest drawn light, tinted or grey; colours set on a polyhedron win; kept in sessions and share links
+- **Polyhedra in the Composition legend:** Show ▸ Atoms / Polyhedra / Both, with a flat symbol of each polyhedron's shape and its formula, and **Merge similar colours**
 - **Polyhedra on complex structures:** a stricter corner rule (diopside, perovskites, YBCO, LiNbO3) and a new cage finder (B12 in boron and UB12, CaB6, the Si46 clathrate, C60), with cages on the cell boundary drawn at every periodic image
 - **Atom labels and charges:** **Aₓ** and **Aˣ⁺** switches in the Structure window and the inspectors label atoms (with Wyckoff orbit names under the lock) and their charges in 3D; the inspectors also show the measurements made in the view
 - **CIF uncertainties in Files ▸ Parameters:** lattice vectors, cell parameters, volume and fractional positions carry their propagated uncertainties while *Show CIF Errors* is on
@@ -57,6 +59,9 @@
 - Stepping through a trajectory draws the force and spin arrows on the right atoms
 - The axes gizmo and its a/b/c legend sit on the collapsed Structure bar's centre line instead of riding high above it
 - Polyhedra no longer stay on screen after a session switches them off
+- See-through polyhedra that share a face no longer show depth-peeling hatching, and wide edges are no longer cut by the faces
+- Double-clicking a see-through polyhedron with atoms hidden no longer selects the atom inside
+- A row with a saved EOS shows its fit when selected; Compare EOS marks the one shown
 - Loading a structure file larger than ~512 MB through the Python launcher or MCP (e.g. a 1 GB CHGCAR) no longer fails
 - An open Modify Structure window no longer writes its table back over edits made elsewhere
 - A change made by a script or MCP command shows without clicking the window; host-launched windows no longer show the release-note card on every launch
