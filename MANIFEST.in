@@ -7,6 +7,7 @@ global-exclude .DS_Store
 global-exclude .gitignore
 global-exclude *.pyc
 global-exclude __pycache__/*
+global-exclude *.psd *.ai
 prune tools/browsertest/env
 prune tools/browsertest/artifacts
 prune docs/compiled/periodic_wasm_src/target

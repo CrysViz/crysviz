@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "crysviz"
-version = "0.11.0"
+version = "0.12.0"
 description = "Browser-based crystal structure visualisation and analysis"
 readme = "README.md"
 requires-python = ">=3.12"
@@ -15,12 +15,29 @@ authors = [
   { name = "Abhijith S Parackal" },
   { name = "Oscar Bulancea-Lindvall" },
   { name = "Rickard Armiento" },
+  { name = "Henricus R.A. ten Eikelder" },
 ]
+keywords = ["crystal structure", "visualisation", "materials science", "VASP", "CIF", "symmetry"]
 classifiers = [
+  "Development Status :: 4 - Beta",
+  "Intended Audience :: Science/Research",
+  "Topic :: Scientific/Engineering :: Chemistry",
+  "Topic :: Scientific/Engineering :: Physics",
+  "Topic :: Scientific/Engineering :: Visualization",
   "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Programming Language :: Python :: 3.14",
   "Programming Language :: Python :: 3 :: Only",
 ]
 dependencies = ["pywebview>=6.2,<7"]
+
+[project.urls]
+Homepage = "https://crysviz.org"
+Documentation = "https://crysviz.github.io/manual/"
+Source = "https://github.com/CrysViz/crysviz"
+Issues = "https://github.com/CrysViz/crysviz/issues"
+Changelog = "https://github.com/CrysViz/crysviz/blob/main/CHANGELOG.md"
+Preprint = "https://arxiv.org/abs/2611.41613"
 
 [project.optional-dependencies]
 # Forward pywebview's documented backend extras while repeating the core
@@ -55,4 +72,6 @@ include-package-data = false
   "**/.*", "**/*.pyc", "**/__pycache__/*",
   "**/target/*", "**/target/**/*", "**/pkg/*", "**/pkg/**/*",
   "report/*", "report/**/*",
+  # Design sources (Photoshop, Illustrator): the app loads only their PNG/SVG exports.
+  "**/*.psd", "**/*.ai",
 ]
