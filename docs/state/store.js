@@ -598,8 +598,8 @@ export const general = {
   // the selection (From selection), also kept as they are. The pick is per
   // structure, not saved.
   polyhedraColor:'style',
-  polyhedraSublatticePalette:'twoHues', // 'twoHues' | 'earth' | 'okabeIto' | 'custom'
-  polyhedraSublatticeCustom:null, // 8 hex colours, or null before a swatch was changed
+  polyhedraSublatticePalette:'twoHues', // 'twoHues' | 'earth' | 'okabeIto' | 'map:<colour map>' | 'custom'
+  polyhedraSublatticeCustom:null, // hex colours, one per sublattice colour, or null before a swatch was changed
   polyhedraSublatticeCustomFrom:'twoHues',
   polyhedraSublatticePick:[],
   polyhedraSublatticePickKeys:[], // single polyhedra picked (Pick ▸ From selection), by key
@@ -797,6 +797,9 @@ export function saveBondBreakPrefs() {
 const POLY_COLOR_PREFS_KEY = 'crysvizPolyhedraColor';
 const POLY_COLOR_IDS = ['style', 'sublattice', 'bld', 'angleVariance', 'quadraticElongation', 'volume', 'tiltA', 'tiltB', 'tiltC', 'rotation'];
 const POLY_SUBLATTICE_PALETTES = ['twoHues', 'earth', 'okabeIto', 'custom'];
+const POLY_SUBLATTICE_MAPS = ['viridis', 'batlow', 'managua', 'spectralR', 'hawaii', 'plasma', 'heatmap', 'jet'];
+const isSublatticePalette = (id) => POLY_SUBLATTICE_PALETTES.includes(id)
+  || (typeof id === 'string' && id.startsWith('map:') && POLY_SUBLATTICE_MAPS.includes(id.slice(4)));
 const POLY_SUBLATTICE_RESTS = ['tinted', 'grey'];
 const isHex = (h) => typeof h === 'string' && /^#[0-9a-f]{6}$/i.test(h);
 const isUnit = (x) => Number.isFinite(x) && x >= 0 && x <= 1;
@@ -815,11 +818,11 @@ try {
     if (typeof parsed?.colorMap === 'string') general.polyhedraColorMap = parsed.colorMap;
     if (typeof parsed?.greyOthers === 'boolean') general.polyhedraColorGreyOthers = parsed.greyOthers;
     if (POLY_EDGE_MODES.includes(parsed?.edges)) general.polyhedraColorEdges = parsed.edges;
-    if (POLY_SUBLATTICE_PALETTES.includes(parsed?.palette)) general.polyhedraSublatticePalette = parsed.palette;
-    if (Array.isArray(parsed?.custom) && parsed.custom.length === 8 && parsed.custom.every(isHex)) {
+    if (isSublatticePalette(parsed?.palette)) general.polyhedraSublatticePalette = parsed.palette;
+    if (Array.isArray(parsed?.custom) && parsed.custom.length >= 1 && parsed.custom.length <= 256 && parsed.custom.every(isHex)) {
       general.polyhedraSublatticeCustom = parsed.custom;
     }
-    if (POLY_SUBLATTICE_PALETTES.includes(parsed?.customFrom) && parsed.customFrom !== 'custom') {
+    if (isSublatticePalette(parsed?.customFrom) && parsed.customFrom !== 'custom') {
       general.polyhedraSublatticeCustomFrom = parsed.customFrom;
     }
     if (general.polyhedraSublatticePalette === 'custom' && !general.polyhedraSublatticeCustom) {

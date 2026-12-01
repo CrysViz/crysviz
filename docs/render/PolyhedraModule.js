@@ -1437,6 +1437,10 @@ export function updatePolyhedraColors() {
   applyPolyhedraPropertyColors(table, { upload: false, saveStyle: true });
   repaintOverride(table);
   uploadPolyStyles(table);
+  // crysviz:colors-changed (above) went out before these colours were
+  // written: what shows them as drawn (the Structure window's swatches, the
+  // legend's polyhedron rows) re-reads them once they are in.
+  notifyPolyhedraShownColors();
   // Complete Polyhedra adds the corner atoms of the DRAWN polyhedra
   // (syncCompletingAtoms); a show/hide edit changes that set, so recompute —
   // only then: a colour or alpha edit must not rebuild (the rebuild re-renders

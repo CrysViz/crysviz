@@ -24,7 +24,11 @@ sublattices, found from its own translations, so the cell the file uses does not
 H32 cages of LaH10 get its four fcc sublattices (corner first) in the primitive cell, the
 conventional cell and any supercell. Polyhedra with different centre elements (or cage types)
 keep separate colours. **Colours** picks the palette: *Two hues* (a dark and a light shade per
-hue, so a layer of two sublattices is a checkerboard of one hue), *Earth tones* or *Okabe–Ito*.
+hue, so a layer of two sublattices is a checkerboard of one hue), *Earth tones*, *Okabe–Ito*, or one
+of the colour maps (Viridis, Batlow, …), sampled to one colour per sublattice. A palette with fewer
+colours than the structure needs adds lighter and darker shades instead of repeating one. The
+Composition legend (❖, long-press: **Show… ▸ Polyhedra**) lists the sublattices with a symbol of
+the polyhedron in each colour, for a figure.
 The legend lists each colour with the number of polyhedra on screen in it. Polyhedra sharing
 only corners or edges count as apart (a perovskite's octahedra are all one colour).
 

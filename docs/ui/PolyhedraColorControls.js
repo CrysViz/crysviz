@@ -18,7 +18,7 @@
 import { general, savePolyhedraColorPrefs } from '../state/store.js';
 import {
   updatePolyhedraColors, polyhedraTiltFrameInfo, polyhedraColorMapName, polyhedraColorRangeInfo,
-  SUBLATTICE_PALETTES, polyhedraSublatticeInfo, restylePolyhedraSublattice,
+  SUBLATTICE_PALETTES, SUBLATTICE_COLOR_MAPS, sublatticePaletteColours, polyhedraSublatticeInfo, restylePolyhedraSublattice,
   requestRender, polyhedraTable, notifyPolyhedraShownColors, polyhedraSublatticeKeys,
 } from '../render/index.js';
 import { getSelectionViewSets, getDirectSelection, selectPolyhedraDirect } from './SelectAndHighlightModule.js';
@@ -65,6 +65,10 @@ const EDGE_MODES = [
 const SUBLATTICE_PALETTE_OPTIONS = [
   ...Object.entries(SUBLATTICE_PALETTES).map(([value, p]) => ({ value, text: p.label })),
   { value: 'custom', text: 'Custom', title: 'Your colours: click a swatch in the list below to change one' },
+  // the app's colour maps, sampled to as many colours as there are sublattices
+  ...Object.entries(SUBLATTICE_COLOR_MAPS).map(([name, text]) => ({
+    value: `map:${name}`, text, group: 'Colour maps', title: `${text}, evenly sampled: one colour per sublattice`,
+  })),
 ];
 const SUBLATTICE_RESTS = [
   { value: 'tinted', text: 'Tinted', title: "Each cage's own colour, mixed towards white" },
@@ -95,12 +99,23 @@ function selectRow(id, label, options, value, onChange) {
   lab.textContent = label;
   const select = document.createElement('select');
   select.id = id;
+  const groups = new Map(); // option.group → <optgroup>
   for (const opt of options) {
     const o = document.createElement('option');
     o.value = opt.value;
     o.textContent = opt.text;
     if (opt.title) o.title = opt.title;
-    select.appendChild(o);
+    let parent = select;
+    if (opt.group) {
+      if (!groups.has(opt.group)) {
+        const g = document.createElement('optgroup');
+        g.label = opt.group;
+        select.appendChild(g);
+        groups.set(opt.group, g);
+      }
+      parent = groups.get(opt.group);
+    }
+    parent.appendChild(o);
   }
   select.value = value;
   // The chosen option's tooltip, also on the closed menu.
@@ -367,16 +382,18 @@ function clearSublatticePick() {
 /** A legend swatch changed colour c: the palette becomes Custom (copied
  *  from the palette in use the first time), recoloured without a restyle. */
 function setSublatticeColour(c, hex) {
+  const n = Math.max(c + 1, polyhedraSublatticeInfo()?.colours.length ?? 0);
   if (general.polyhedraSublatticePalette !== 'custom' || !Array.isArray(general.polyhedraSublatticeCustom)) {
-    const from = general.polyhedraSublatticePalette in SUBLATTICE_PALETTES ? general.polyhedraSublatticePalette : 'twoHues';
+    const from = general.polyhedraSublatticePalette === 'custom' ? 'twoHues' : general.polyhedraSublatticePalette;
     general.polyhedraSublatticeCustomFrom = from;
-    general.polyhedraSublatticeCustom = SUBLATTICE_PALETTES[from].colours.slice();
+    general.polyhedraSublatticeCustom = sublatticePaletteColours(from, n);
     general.polyhedraSublatticePalette = 'custom';
     const select = /** @type {HTMLSelectElement | null} */ (ui?.paletteRow.querySelector('select') ?? null);
     if (select) select.value = 'custom';
   }
-  const custom = general.polyhedraSublatticeCustom.slice();
-  custom[c % custom.length] = hex;
+  // one entry per colour: as many as this structure has
+  const custom = sublatticePaletteColours('custom', n);
+  custom[c] = hex;
   general.polyhedraSublatticeCustom = custom;
   savePolyhedraColorPrefs();
   if (restylePolyhedraSublattice()) { requestRender(); notifyPolyhedraShownColors(); }
@@ -386,8 +403,8 @@ function setSublatticeColour(c, hex) {
  *  Returns that colour (null when the palette is not Custom). */
 function resetSublatticeColour(c) {
   if (general.polyhedraSublatticePalette !== 'custom' || !Array.isArray(general.polyhedraSublatticeCustom)) return null;
-  const from = SUBLATTICE_PALETTES[general.polyhedraSublatticeCustomFrom] ?? SUBLATTICE_PALETTES.twoHues;
-  const hex = from.colours[c % from.colours.length];
+  const n = Math.max(c + 1, polyhedraSublatticeInfo()?.colours.length ?? 0);
+  const hex = sublatticePaletteColours(general.polyhedraSublatticeCustomFrom ?? 'twoHues', n)[c];
   setSublatticeColour(c, hex);
   return hex;
 }
@@ -599,7 +616,7 @@ export function buildPolyhedraColorControls(container) {
       savePolyhedraColorPrefs();
       recolor();
     });
-  paletteRow.title = 'The colours of the sublattices. Two hues: a dark and a light shade per hue, so a layer of two sublattices is a checkerboard of one hue';
+  paletteRow.title = 'The colours of the sublattices. Two hues: a dark and a light shade per hue, so a layer of two sublattices is a checkerboard of one hue. Colour maps: sampled to one colour per sublattice. A palette with fewer colours than sublattices adds lighter and darker shades';
   root.appendChild(paletteRow);
   const legend = document.createElement('div');
   legend.id = 'polyhedraSublatticeLegend';

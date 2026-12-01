@@ -1019,12 +1019,65 @@ export const SUBLATTICE_PALETTES = {
   okabeIto: { label: 'Okabe–Ito', colours: ['#0072B2', '#E69F00', '#009E73', '#CC79A7', '#56B4E9', '#D55E00', '#F0E442', '#999999'] },
 };
 
-/** The palette in use (hex strings): one of SUBLATTICE_PALETTES, or Custom
- *  (general.polyhedraSublatticeCustom, made when a legend swatch is changed). */
-export function polyhedraSublatticePalette() {
-  const custom = general.polyhedraSublatticeCustom;
-  if (general.polyhedraSublatticePalette === 'custom' && Array.isArray(custom) && custom.length) return custom;
-  return (SUBLATTICE_PALETTES[general.polyhedraSublatticePalette] ?? SUBLATTICE_PALETTES.twoHues).colours;
+/** The CrysViz colour maps offered for the sublattices ('map:<name>' in
+ *  general.polyhedraSublatticePalette), sampled to as many colours as the
+ *  structure needs — any number of sublattices gets distinct colours. */
+export const SUBLATTICE_COLOR_MAPS = {
+  viridis: 'Viridis', batlow: 'Batlow', managua: 'Managua', spectralR: 'Spectral R',
+  hawaii: 'Hawaii', plasma: 'Plasma', heatmap: 'Heatmap', jet: 'Jet',
+};
+
+/** n colours of a fixed palette: its own first, then lighter and darker
+ *  variants of them (never the same colour twice). */
+function extendPalette(colours, n) {
+  const out = colours.slice(0, n);
+  for (let c = out.length; c < n; c++) {
+    const round = Math.floor(c / colours.length); // 1, 2, …
+    const [r, g, b] = hexToSrgb(colours[c % colours.length]);
+    const w = Math.min(0.75, 0.38 * Math.ceil(round / 2));
+    const t = round % 2 ? 1 : 0; // odd rounds lighter, even darker
+    const to = (x) => Math.round((x + (t - x) * w) * 255).toString(16).padStart(2, '0');
+    out.push(`#${to(r)}${to(g)}${to(b)}`.toUpperCase());
+  }
+  return out;
+}
+
+/** n colours of a colour map, evenly spaced, short of its ends (a map's
+ *  extremes are often near black or white). */
+function sampleColorMap(name, n) {
+  const table = colorMapTable(name);
+  if (!table.n) return extendPalette(SUBLATTICE_PALETTES.twoHues.colours, n);
+  const out = [];
+  for (let k = 0; k < n; k++) {
+    const t = n === 1 ? 0.5 : 0.08 + 0.84 * (k / (n - 1));
+    out.push(table.hex[Math.round(t * (table.n - 1))].toUpperCase());
+  }
+  return out;
+}
+
+/**
+ * n colours (hex strings) of a sublattice palette id: one of
+ * SUBLATTICE_PALETTES, 'map:<colour map>', or 'custom' (the colours changed
+ * in the legend, general.polyhedraSublatticeCustom).
+ * @param {string} id
+ * @param {number} [n] how many (default: the palette's own length, 8 for a map)
+ */
+export function sublatticePaletteColours(id, n) {
+  if (id === 'custom') {
+    const custom = general.polyhedraSublatticeCustom;
+    if (Array.isArray(custom) && custom.length) return extendPalette(custom, Math.max(n ?? custom.length, 1));
+    id = 'twoHues';
+  }
+  if (typeof id === 'string' && id.startsWith('map:') && id.slice(4) in SUBLATTICE_COLOR_MAPS) {
+    return sampleColorMap(id.slice(4), Math.max(n ?? 8, 1));
+  }
+  const fixed = (SUBLATTICE_PALETTES[id] ?? SUBLATTICE_PALETTES.twoHues).colours;
+  return extendPalette(fixed, Math.max(n ?? fixed.length, 1));
+}
+
+/** The palette in use, n colours (hex strings). */
+export function polyhedraSublatticePalette(n) {
+  return sublatticePaletteColours(general.polyhedraSublatticePalette, n);
 }
 
 const hexToSrgb = (hex) => {
@@ -1129,7 +1182,7 @@ export function polyhedraSublatticeInfo() {
   const table = currentTable();
   const rows = polyhedraSublatticeActive() ? table?.topo?.sublattice : null;
   if (!rows) return null;
-  const palette = polyhedraSublatticePalette();
+  const palette = polyhedraSublatticePalette(rows.res.colourCount);
   const counts = new Array(rows.res.colourCount).fill(0);
   for (let i = 0; i < table.n; i++) {
     const c = rows.colour[i];
@@ -1195,7 +1248,7 @@ function applySublatticeColors(table, upload) {
   if (!topo.sublattice) topo.sublattice = sublatticeRows(table, topo);
   const rows = topo.sublattice;
   if (!rows) return false;
-  const hexes = polyhedraSublatticePalette();
+  const hexes = polyhedraSublatticePalette(rows.res.colourCount);
   const palette = hexes.map(hexToLinear);
   const picked = sublatticePick(rows.res.colourCount);
   const pickedKeys = sublatticePickKeys(table);
