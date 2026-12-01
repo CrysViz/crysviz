@@ -310,6 +310,16 @@
     overflow: visible;
   }
 
+  /* ---- trajectoryPanel.css: the trajectory plot in the phone side dock ----
+     Side-docked, the plot takes the pane's leftover height (min 140px). The
+     phone's bottom sheet leaves almost none once the player controls are in,
+     so the chart came out ~65px tall: too short for its stacked or
+     side-by-side plots to show anything. Give it the main dock's 260px; the
+     sheet scrolls to it (its one scroll surface, above). */
+  .cv-panel.cv-side-docked[data-panel-id="trajectory"] #trajPlotHost > .trajPlot {
+    min-height: 260px;
+  }
+
   /* ---- styles.css: "Export CIF with symmetry" dialog ----
      The card fills the phone width; the four tolerance rungs go two by two
      (four abreast leaves ~80px each, too narrow for "P6_3/mmc (194)"); the
@@ -334,6 +344,41 @@
 
   .cif-export-modal .paste-modal-actions button:not(.png-primary) {
     flex: 1 1 0;
+  }
+
+  /* ---- examplesCatalog.css: the examples gallery as a list ----
+     A phone fits one card across, and a 16:10 thumbnail the width of the
+     screen pushed the second example below the fold. A row each instead —
+     the thumbnail at the left, the text beside it — so several examples
+     show at once. The card fills nearly the whole screen, like the CIF
+     export dialog above. */
+  .examples-modal {
+    width: calc(100vw - 16px);
+    max-height: calc(100dvh - 16px);
+  }
+
+  .examples-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--sp-3);
+  }
+
+  .examples-card {
+    flex-direction: row;
+  }
+
+  .examples-thumb {
+    flex: 0 0 112px;
+    width: 112px;
+    min-height: 70px;
+    aspect-ratio: auto;
+    align-self: stretch;
+    border-bottom: none;
+    border-right: 1px solid var(--line-1);
+  }
+
+  .examples-card-text {
+    min-width: 0;
+    padding: var(--sp-3);
   }
 
   /* ---- controlPanel.css: Planes field/colormap picker ----
@@ -399,6 +444,39 @@
 
   #cameraTools .camera-separator {
     display: none;
+  }
+
+  /* The arrows' step field (ui/AxisStepAngle.js) keeps to column 2 as well,
+     one button wide, so a revealed c/z ▼ never lands on it: below the
+     panel's end in Long press, in the empty foot of Lock's row in On. With
+     the Reset/Lock stack dissolved into the grid, #cameraPanel anchors it. */
+  #cameraPanel {
+    position: relative;
+  }
+
+  #cameraTools .axis-step-field {
+    left: auto;
+    width: var(--tb-btn);
+    padding: 0;
+  }
+
+  #cameraTools .axis-step-caption {
+    display: none;
+  }
+
+  /* 16px or more: iOS Safari zooms the whole page into a focused input
+     whose text is smaller. */
+  #cameraTools .axis-step-input {
+    width: 100%;
+    height: 24px;
+    font-size: max(16px, var(--fs-sm));
+  }
+
+  #cameraTools.camera-axis-steps-on .axis-step-field {
+    position: static;
+    grid-column: 2;
+    grid-row: 2;
+    align-self: end;
   }
 }
 
@@ -477,7 +555,7 @@
      subtree.
 
      This rung is landscape phones (short height, e.g. iPhone SE/17 rotated).
-     280px was too narrow there — the Upload/Paste Text/Download/Share row
+     280px was too narrow there — the Open/Paste Text/Download/Share row
      truncated on every phone. Widen it, but cap at 58dvw so a genuinely
      narrow short window (not a phone) can't let the pane swallow the scene. */
   :root {
@@ -552,6 +630,14 @@
   .measure-label {
     font-size: var(--fs-base);
     padding: var(--sp-1) var(--sp-2);
+  }
+
+  /* ---- trajectoryPanel.css: the trajectory plot in the phone side dock ----
+     A landscape phone's side pane is as short as the portrait bottom sheet
+     (see the mobile rung): the side-docked plot keeps 260px and the pane
+     scrolls to it, rather than a ~65px chart. */
+  .cv-panel.cv-side-docked[data-panel-id="trajectory"] #trajPlotHost > .trajPlot {
+    min-height: 260px;
   }
 }
 
@@ -674,7 +760,8 @@
      row itself (rather than an overlay) is the natural touch fix — a
      taller menu row is what a touch picker is supposed to look like. */
   .cv-panel-menu-item,
-  .cv-colorbar-menu-item {
+  .cv-colorbar-menu-item,
+  .cv-panel-menu-row {
     min-height: var(--control-h-touch);
     display: flex;
     align-items: center;
@@ -725,4 +812,16 @@
   .cv-panel.cv-docked > .cv-panel-titlebar {
     touch-action: pan-y;
   }
+}
+
+/* Load progress overlay (styles.css .boot-progress-fill): no self-moving bar
+   for reduced motion — it waits for the first script's real progress. */
+@media (prefers-reduced-motion: reduce) {
+  .boot-progress-fill { animation: none; }
+}
+
+/* Camera sync card (toggle_styles.css .camera_sync_dot): the waiting dot
+   stays still for reduced motion. */
+@media (prefers-reduced-motion: reduce) {
+  .camera_sync_status[data-state="waiting"] .camera_sync_dot { animation: none; }
 }

@@ -78,12 +78,14 @@ function distance(a, b) {
     return { rayHash: await digest(ray), pathHash: await digest(path),
       rayHasMarker: ray.includes('pieAtomColor'), pathHasMarker: path.includes('pieAtomColor') };
   });
-  // Hashes re-pinned for the block-field sampling change in raytrace/fieldChunk.js (included by both fragments).
+  // Hashes re-pinned for the depth of field focused on a plane with a sharp
+  // slab (raytrace/dofChunk.js, both fragments) and the shadow rays that pass
+  // see-through and invisible objects without spending bounces (#171).
   H.check('no-occupancy ray source retains the committed byte hash',
-    sourceState.rayHash === '0a2d3d37752fe2bf02ea37054e00cd201690193b4ea770d11c3a54336a4afb23'
+    sourceState.rayHash === '72ac372979fc8631424075b29aa5d6d338024f059d75cdeb5f136dd855900398'
       && !sourceState.rayHasMarker, JSON.stringify(sourceState));
   H.check('no-occupancy path source retains the committed byte hash',
-    sourceState.pathHash === 'ccdee2eea8d6eb8deb9c3edabc20c31f2cf663e41bcd504225e6e4d117ae7ecb'
+    sourceState.pathHash === '6e00393da363ca05e2144ce620eab21ee27988fa4b11cc457e62917e7aeb4fc6'
       && !sourceState.pathHasMarker, JSON.stringify(sourceState));
 
   await H.setSelect(page, 'renderPipelineMenu', 'depthpeel');

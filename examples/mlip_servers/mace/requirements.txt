@@ -1,0 +1,8 @@
+# MACE (mace-torch). Checked against mace-torch 0.3.17 (Nov 2026).
+# mace-torch pins e3nn==0.4.4, which SevenNet, MatterSim, NequIP and FAIRChem
+# cannot share (they need e3nn>=0.5): keep MACE in its own environment.
+# The CrysViz MLIP server comes first, from the repository root: pip install -e '.[mlip-server]'
+# (or pip install 'crysviz[mlip-server]'). This file adds the model's package.
+websocket-client     # for check_server.py
+mace-torch~=0.3.17
+# Optional, for dispersion=true (D3): torch-dftd

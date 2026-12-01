@@ -29,11 +29,12 @@ import { crysVizFontsLoaded } from '../utils/index.js';
 import { GIZMO_ORTHO_HALF_HEIGHT } from '../ui/GizmoLayout.js';
 import { SvgPainter, escapeXml, num } from './exportPainters.js';
 import {
-  renderStructureForExport, computeExportViewMapping, isPngCaptureInProgress,
+  renderStructureForExport, computeExportViewMapping, isPngCaptureInProgress, assertImageCaptureAllowed,
   drawMeasurementLabels, drawAxesLegend, drawFloatingColorBars, drawCompositionLegend,
-  gizmoOutputRect, axesLegendOutputRect, colorToCss, ndcToOutput,
+  gizmoOutputRect, axesLegendOutputRect, colorToCss, ndcToOutput, cropToOutputRect, viewFraction,
 } from './ImageExportModule.js';
 import { buildVectorStructure } from './SvgSceneVector.js';
+import { drawSymmetryLegend } from '../ui/SymmetryLegendWidget.js';
 
 export { estimateVectorPrimitiveCount } from './SvgSceneVector.js';
 
@@ -206,6 +207,10 @@ function drawOverlayLayers(painter, ex, opts) {
   painter.beginGroup('Composition legend', 'layer-composition');
   drawCompositionLegend(painter, ex.width, ex.height, ex.crop, ex.viewRect);
   painter.endGroup();
+
+  painter.beginGroup('Symmetry legend', 'layer-symmetry-legend');
+  drawSymmetryLegend(painter, (rect) => cropToOutputRect(viewFraction(rect, ex.viewRect), ex.crop, ex.width, ex.height));
+  painter.endGroup();
 }
 
 function drawBackgroundLayer(painter, width, height, bgCss, transparent) {
@@ -228,6 +233,9 @@ function drawBackgroundLayer(painter, width, height, bgCss, transparent) {
  * @returns {Promise<Blob>}
  */
 export async function captureSceneToSvg(opts) {
+  // Not while a video recording owns the main view; another view
+  // (opts.source) has its own renderer.
+  if (!opts?.source || opts.source.isMain) assertImageCaptureAllowed();
   // Another view (opts.source, e.g. the Selection Inspector) has no vector
   // decoder: only the main view's atoms/bonds meshes are turned into shapes.
   if (opts.source && !opts.source.isMain && opts.structure === 'vector') {

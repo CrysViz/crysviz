@@ -20,9 +20,26 @@
 // analysis at a tight fixed tolerance (WYCKOFF_TOLERANCE) — run debounced, and
 // only while the section is open, so trajectory playback with the section
 // folded costs nothing.
+//
+// A structure read from a CIF with its errors (model/cifErrors.js) shows them
+// as the measurements do, while "Show CIF Errors" is on: the lattice vectors'
+// components (through the cell's own orientation), the cell parameters
+// and volume as a = 5.4307(2) Å, the fractional positions and the Wyckoff
+// coordinates as 0.6234(5); the copy buttons carry them too. An atom moved
+// from where the CIF put it, or a changed cell, loses its errors here as
+// everywhere else. Cartesian positions are shown without.
+//
+// A trajectory made by an MD run or a relaxation in the Atomistic window
+// carries what it was run with (model/runRecords.js); for those the section
+// gets a second tab, **Run**, listing each run's settings and outcome (with
+// a copy button per run). It is the trajectory's, not the frame's: the same
+// on every frame.
 
-import { fileBrowser } from '../state/store.js';
-import { onActiveStructureChange } from '../state/structures.js';
+import { fileBrowser, general } from '../state/store.js';
+import { hasCifErrors, cellParameterSus, latticeVectorSus, fracCoordinateSus } from '../model/cifErrors.js';
+import { onActiveStructureChange, getContainers, getContainerForStructure } from '../state/structures.js';
+import { dataSourceOf } from '../model/dataSource.js';
+import { runRecordRows, runRecordText, runRecordTitle } from '../model/runRecords.js';
 import { getPanelPref, setPanelPref } from './panels/PanelManager.js';
 import { openModifyStructurePanel } from './addToStructureModule/AddStructureModule.js';
 import {
@@ -30,8 +47,8 @@ import {
 } from './SymmetryEditModule.js';
 import { hallEntry, symdataHallUrl } from './BackendPanel/hallSymbols.js';
 import {
-  latticeText, latticeParamsText, positionsTable, wyckoffRows, wyckoffText, structureSummaryText,
-  scalarProperties, stressTensorText,
+  latticeText, latticeParamsText, latticeParamItems, positionsTable, wyckoffRows, wyckoffText,
+  structureSummaryText, scalarProperties, stressTensorText, coordText,
 } from './structureSummaryText.js';
 
 const ROOT_ID = 'fileStructureSummary';
@@ -51,6 +68,8 @@ const state = {
   /** Lattice + positions signature of what is rendered, for cheap "changed?" checks. */
   signature: '',
   cartesian: false,
+  /** Which tab is chosen: 'structure' or 'run' (the latter only shows for a trajectory with runs). */
+  tab: 'structure',
   /** @type {{signature: string, tolerance: number, info: object | null, error: string | null,
    *           source: 'lock' | 'cif' | 'analysis', lock: object | null,
    *           pending?: boolean,
@@ -78,6 +97,19 @@ function selectedName() {
   return fileBrowser.selectedRow?.querySelector('.name-inner')?.textContent?.trim() || '';
 }
 
+/** The run records of the selected row's trajectory ([] for anything else). */
+function selectedRuns() {
+  const row = getContainers()[fileBrowser.selectedRowIndex];
+  return Array.isArray(row?.runs) ? row.runs : [];
+}
+
+/** Where the structure's energy, forces and stress came from ("VASP",
+ *  "PET-MAD xs"): its own, else its file's (model/dataSource.js). */
+function sourceOf(structure) {
+  const row = getContainers()[fileBrowser.selectedRowIndex];
+  return dataSourceOf(structure, row?.structures?.includes(structure) ? row : getContainerForStructure(structure));
+}
+
 /** Cheap identity of the shown geometry: the lattice and every position at
  *  6 decimals — what the tables display, so a change below that is no
  *  change. Atom count and elements are folded in through the positions. */
@@ -88,6 +120,29 @@ function signatureOf(structure) {
     parts.push(structure.elements[i], structure.atoms[i].position.map((v) => v.toFixed(6)).join(','));
   }
   return parts.join('|');
+}
+
+// ---- CIF errors -----------------------------------------------------------------
+
+/** Whether the shown structure's CIF errors are written with its values. */
+function errorsShown(structure) {
+  return general.showCifErrors !== false && hasCifErrors(structure);
+}
+
+/** The cell's s.u.s [a, b, c, α, β, γ, V] when shown, else null. */
+function cellSus(structure) {
+  return errorsShown(structure) ? cellParameterSus(structure) : null;
+}
+
+/** The lattice vectors' component s.u.s (3×3) when shown, else null. */
+function latticeSus(structure) {
+  return errorsShown(structure) ? latticeVectorSus(structure) : null;
+}
+
+/** An atom's fractional-coordinate s.u.s, as positionsTable takes them, or
+ *  null when none are shown. */
+function fracSuOf(structure) {
+  return errorsShown(structure) ? (i) => fracCoordinateSus(structure, i) : null;
 }
 
 // ---- clipboard ----------------------------------------------------------------
@@ -117,14 +172,25 @@ function setStatus(text) {
 
 /** The text a block's copy button puts on the clipboard. */
 function blockText(block) {
+  if (block.startsWith('run:')) {
+    const runs = selectedRuns();
+    const i = Number(block.slice(4));
+    return runs[i] ? runRecordText(runs[i], i, runs.length) : '';
+  }
   const { structure } = state;
   if (!structure) return '';
-  if (block === 'lattice') return `${latticeText(structure.lattice)}\n${latticeParamsText(structure.lattice)}`;
-  if (block === 'positions') return positionsTable(structure, state.cartesian).text;
-  if (block === 'wyckoff') return state.wyckoff?.info ? wyckoffText(state.wyckoff.info) : '';
+  const su = fracSuOf(structure);
+  if (block === 'lattice') {
+    return `${latticeText(structure.lattice, latticeSus(structure))}\n${latticeParamsText(structure.lattice, cellSus(structure))}`;
+  }
+  if (block === 'positions') return positionsTable(structure, state.cartesian, { su }).text;
+  if (block === 'wyckoff') return state.wyckoff?.info ? wyckoffText(state.wyckoff.info, { su }) : '';
   if (block === 'stress') return stressTensorText(structure);
   if (block === 'all') {
-    return structureSummaryText(structure, { name: selectedName(), cartesian: state.cartesian, wyckoff: state.wyckoff?.info ?? null });
+    return structureSummaryText(structure, {
+      name: selectedName(), cartesian: state.cartesian, wyckoff: state.wyckoff?.info ?? null,
+      cellSu: cellSus(structure), latticeSu: latticeSus(structure), su, source: sourceOf(structure),
+    });
   }
   return '';
 }
@@ -148,12 +214,17 @@ function renderProperties(structure) {
   const el = q('#fssProperties');
   if (!el) return;
   const rows = scalarProperties(structure);
+  const source = sourceOf(structure);
   el.hidden = false;
   // Energy, pressure, max force — the scalars the frame carries — as chips at
-  // the top, plain selectable text like everything else. A plain geometry file
-  // (a POSCAR, a CIF) carries none — say so rather than showing an empty gap.
-  setHtml(el, rows.length
-    ? rows.map((r) =>
+  // the top, plain selectable text like everything else, after where they came
+  // from ("Source: VASP", "Source: PET-MAD xs"). A plain geometry file (a
+  // POSCAR, a CIF) carries none — say so rather than showing an empty gap.
+  const sourceChip = source
+    ? `<span class="fss-chip fss-source" id="fssSource" title="Where the energy, forces and stress came from">Source: ${escapeHtml(source)}</span>`
+    : '';
+  setHtml(el, rows.length || source
+    ? sourceChip + rows.map((r) =>
       `<span class="fss-chip">${escapeHtml(r.label)} = ${fmt(r.value, r.digits)} ${escapeHtml(r.unit)}</span>`).join('')
     : '<span class="fss-muted">No energy, force or stress data for this structure.</span>');
   // The full stress tensor under the chips, when the structure carries one.
@@ -169,10 +240,21 @@ function renderLattice(structure) {
   const pre = q('#fssLattice');
   const params = q('#fssParams');
   if (!pre || !params) return;
-  pre.textContent = latticeText(structure.lattice);
-  // One chip per parameter.
-  params.innerHTML = latticeParamsText(structure.lattice).split('  ')
-    .map((item) => `<span class="fss-chip">${escapeHtml(item)}</span>`).join('');
+  // The vectors and one chip per parameter, each with its CIF error when it
+  // has one.
+  const text = latticeText(structure.lattice, latticeSus(structure));
+  if (pre.textContent !== text) pre.textContent = text;
+  const su = cellSus(structure);
+  setHtml(params, latticeParamItems(structure.lattice, su)
+    .map((item) => `<span class="fss-chip">${escapeHtml(item)}</span>`).join(''));
+  // Say where the digits in parentheses come from, once, while any are shown
+  // (the cell's, or an atom's that kept its error).
+  const note = q('#fssSuNote');
+  if (note) {
+    const fracSu = fracSuOf(structure);
+    note.hidden = !(su?.some((v) => v > 0)
+      || (fracSu && structure.atoms.some((_, i) => fracSu(i)?.some((v) => v > 0))));
+  }
 }
 
 function renderPositions(structure) {
@@ -180,11 +262,11 @@ function renderPositions(structure) {
   const note = q('#fssPositionsNote');
   const head = q('#fssPositionsHead');
   if (!tbody || !note || !head) return;
-  const { rows } = positionsTable(structure, state.cartesian);
+  const { rows } = positionsTable(structure, state.cartesian, { su: fracSuOf(structure) });
   head.textContent = state.cartesian ? 'Cartesian positions (Å)' : 'Fractional positions';
   const shown = rows.slice(0, MAX_SHOWN_ROWS);
   tbody.innerHTML = shown.map((r) => `<tr>
-      <td class="fss-idx">${r.index}</td>${cell(r.label)}${r.xyz.map((v) => cell(fmt(v))).join('')}
+      <td class="fss-idx">${r.index}</td>${cell(r.label)}${r.xyz.map((v, k) => cell(coordText(v, r.su?.[k]))).join('')}
     </tr>`).join('');
   note.textContent = rows.length > shown.length
     ? `Showing ${shown.length} of ${rows.length} atoms — the copy carries all of them.`
@@ -234,9 +316,13 @@ function renderWyckoff() {
   line.innerHTML = `Space group ${sg}`
     + ` <span class="fss-muted">· ${info.rows.length} orbit${info.rows.length === 1 ? '' : 's'} (${source})${disagreement}</span>`;
   table.hidden = false;
-  tbody.innerHTML = info.rows.map((r) => `<tr>
-      ${cell(r.element)}${cell(r.wyckoff)}${r.xyz.map((v) => cell(fmt(v))).join('')}
-    </tr>`).join('');
+  const su = state.structure ? fracSuOf(state.structure) : null;
+  tbody.innerHTML = info.rows.map((r) => {
+    const sus = su && Number.isInteger(r.repIndex) ? su(r.repIndex) : null;
+    return `<tr>
+      ${cell(r.element)}${cell(r.wyckoff)}${r.xyz.map((v, k) => cell(coordText(v, sus?.[k]))).join('')}
+    </tr>`;
+  }).join('');
 }
 
 /** Run (or reuse) the symmetry analysis for the shown structure. The active
@@ -315,6 +401,45 @@ function scheduleWyckoff() {
   }, WYCKOFF_DEBOUNCE_MS);
 }
 
+/** The tab row (only for a trajectory with run records) and the Run pane. */
+function renderTabs() {
+  const tabs = q('#fssTabs');
+  const structurePane = q('#fssStructurePane');
+  const runPane = q('#fssRunPane');
+  if (!tabs || !structurePane || !runPane) return 'structure';
+  const runs = selectedRuns();
+  const tab = runs.length ? state.tab : 'structure';
+  tabs.hidden = !runs.length;
+  tabs.querySelectorAll('button[data-fss-tab]').forEach((button) => {
+    const active = button.dataset.fssTab === tab;
+    button.classList.toggle('active', active);
+    button.setAttribute('aria-selected', String(active));
+  });
+  structurePane.hidden = tab !== 'structure';
+  runPane.hidden = tab !== 'run';
+  if (tab === 'run') {
+    setHtml(runPane, runs.map((run, i) => `
+      <section class="fss-block">
+        <div class="fss-block-head">
+          <span>${escapeHtml(runRecordTitle(run, i, runs.length))}</span>
+          <button type="button" class="fss-copy-btn" data-copy-block="run:${i}" title="Copy this run's settings">⧉</button>
+        </div>
+        <div class="fss-table-wrap">
+          <table class="fss-table fss-run-table"><tbody>
+            ${runRecordRows(run).map(([label, value]) => `<tr><td>${escapeHtml(label)}</td><td>${escapeHtml(value)}</td></tr>`).join('')}
+          </tbody></table>
+        </div>
+      </section>`).join(''));
+  }
+  return tab;
+}
+
+/** Re-render the Run tab: a run on the shown trajectory started or ended. */
+export function refreshRunSettings() {
+  if (!root() || !isOpen()) return;
+  renderTabs();
+}
+
 function render() {
   const el = root();
   if (!el) return;
@@ -333,6 +458,7 @@ function render() {
   state.structure = structure;
   state.signature = signatureOf(structure);
   if (!el.open) return; // folded: nothing to draw until it opens
+  if (renderTabs() === 'run') return; // the structure pane is drawn when shown
   renderProperties(structure);
   renderLattice(structure);
   renderPositions(structure);
@@ -378,6 +504,11 @@ export function addFileStructureSummary(body) {
     </summary>
     <div class="fss-empty" id="fssEmpty">No structure loaded.</div>
     <div class="fss-body" id="fssBody" hidden>
+      <div class="backend-potential-toggle fss-tabs" id="fssTabs" role="tablist" aria-label="Parameters" hidden>
+        <button type="button" role="tab" data-fss-tab="structure" class="active" aria-selected="true">Structure</button>
+        <button type="button" role="tab" data-fss-tab="run" aria-selected="false" title="What the MD run or relaxation that made this trajectory was run with">Run</button>
+      </div>
+      <div id="fssStructurePane">
       <div class="fss-props" id="fssProperties"></div>
       <section class="fss-block" id="fssStressBlock" hidden>
         <div class="fss-block-head">
@@ -393,6 +524,7 @@ export function addFileStructureSummary(body) {
         </div>
         <pre class="fss-pre" id="fssLattice"></pre>
         <div class="fss-params" id="fssParams"></div>
+        <div class="fss-muted" id="fssSuNote" hidden title="Show CIF Errors in the Features window hides them">Errors from the CIF in parentheses: 5.4307(2) = 5.4307 ± 0.0002.</div>
       </section>
       <section class="fss-block">
         <div class="fss-block-head">
@@ -424,6 +556,8 @@ export function addFileStructureSummary(body) {
           </table>
         </div>
       </section>
+      </div>
+      <div id="fssRunPane" hidden></div>
       <div class="fss-muted fss-status" id="fssStatus"></div>
     </div>
   `;
@@ -449,6 +583,12 @@ export function addFileStructureSummary(body) {
       copyText(blockText(blockBtn.dataset.copyBlock), blockBtn);
       return;
     }
+    const tabBtn = target.closest('button[data-fss-tab]');
+    if (tabBtn) {
+      state.tab = tabBtn.dataset.fssTab === 'run' ? 'run' : 'structure';
+      render();
+      return;
+    }
     if (target.id === 'fssFracBtn' || target.id === 'fssCartBtn') {
       state.cartesian = target.id === 'fssCartBtn';
       if (state.structure) renderPositions(state.structure);
@@ -463,6 +603,8 @@ export function addFileStructureSummary(body) {
   if (!subscribed) {
     subscribed = true;
     onActiveStructureChange(() => render());
+    // "Show CIF Errors" flipped, or a CIF's errors were just read.
+    document.addEventListener('crysviz:cif-errors-changed', () => render());
   }
   render();
 }

@@ -16,4 +16,4 @@ the cell volume, so its values mean the same thing in every file:
 
 - **1.0** – perfect localization: a covalent bond pair, a lone pair, a closed shell.
 - **0.5** – the value of a homogeneous electron gas, the reference metallic-like case.
-- **0** – regions where finding a second same-spin electron is essentially certain not to happen.
+- **0** – no localization: typically the regions between atomic shells.

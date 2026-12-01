@@ -1,0 +1,8 @@
+# NequIP and Allegro. Checked against nequip 0.19.2 and nequip-allegro 0.8.3
+# (Nov 2026): torch>=2.3 (aotinductor compilation wants torch>=2.10 and a C++
+# compiler), e3nn 0.6.x. Not with mace-torch (e3nn==0.4.4).
+# The CrysViz MLIP server comes first, from the repository root: pip install -e '.[mlip-server]'
+# (or pip install 'crysviz[mlip-server]'). This file adds the model's package.
+websocket-client     # for check_server.py
+nequip~=0.19.2
+nequip-allegro~=0.8.3

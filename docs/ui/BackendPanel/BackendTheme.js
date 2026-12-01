@@ -4,22 +4,25 @@ import { fileBrowser } from '../../state/store.js';
 // backend tint needs a dark-lettered twin. The *_black_lettering files are the
 // same artwork with every neutral pixel repainted #616161 — the rule the
 // original CrysViz_logo_clear_back_black_lettering.png already followed.
+// For the season the standard logo is the Christmas one (Santa hat and
+// lights, docs/data/CrysViz_logo_clear_back_santa_l.png); the Wyckoff lock
+// keeps its blue logo so the tint still says the structure is locked.
 const LOGOS = {
   standard: {
-    dark: './data/CrysViz_logo_clear_back_beta.png',
-    light: './data/CrysViz_logo_clear_back_beta_black_lettering.png',
+    dark: './data/logo-web/CrysViz_logo_clear_back_christmas.png',
+    light: './data/logo-web/CrysViz_logo_clear_back_christmas_black_lettering.png',
   },
   symmetry: {
-    dark: './data/CrysViz_logo_clear_back_beta_blue.png',
-    light: './data/CrysViz_logo_clear_back_beta_blue_black_lettering.png',
+    dark: './data/logo-web/CrysViz_logo_clear_back_beta_blue.png',
+    light: './data/logo-web/CrysViz_logo_clear_back_beta_blue_black_lettering.png',
   },
 };
 
 // The About modal carries the same logo without the beta badge, and its own
 // surface (--about-bg) follows the palette, so it flips on the same signal.
 const ABOUT_LOGOS = {
-  dark: './data/CrysViz_logo_clear_back.png',
-  light: './data/CrysViz_logo_clear_back_black_lettering.png',
+  dark: './data/logo-web/CrysViz_logo_clear_back_christmas.png',
+  light: './data/logo-web/CrysViz_logo_clear_back_christmas_black_lettering.png',
 };
 
 // Whether the dock itself is light — NOT whether the light MODE is selected.

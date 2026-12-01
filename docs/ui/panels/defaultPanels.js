@@ -7,9 +7,12 @@ import { registerPanel, resetAllPanels, refreshPanelAvailability, revealPanel, g
 import { handleStructurePanelToggle, setStructurePanelOpen } from '../StructureInfoPanel/General.js';
 import { general, fileBrowser, structureShip } from '../../state/store.js';
 import { clearLocalData } from '../../state/structurePrefs.js';
+import { buildKeepStructuresSettings } from '../KeepStructures.js';
+import { isExperimentalMode } from '../../debug/experimentalMode.js';
 import { initFileListResize } from '../FileBrowswerPanel.js';
 import { updateForces, removeForces, updateSpins, removeSpins, updateField, toggleFieldVisibility, setPolyEdgeWidth, requestRender, setAxisStepButtonsMode } from '../../render/index.js';
 import { addCameraPanel } from '../CameraPanel.js';
+import { initAxisStepAngle, axisStepMenuItem } from '../AxisStepAngle.js';
 import { addColorPanel } from '../ColorPanel.js';
 import { collapseAllAtomExpansions } from '../WindowAndSceneControls.js';
 import { updateForceSpinWarning } from '../ForceSpinWarningBanner.js';
@@ -17,14 +20,15 @@ import { addTrajectoryPlayer, removeTrajectoryPlayer, isLivePlotActive } from '.
 import { addComparisonOverlayPanel, removeComparisonOverlayPanel } from '../ComparisonOverlayPanel.js';
 import { addForcePanel, removeForcePanel } from '../ForcePanel.js';
 import { addSpinPanel, removeSpinPanel } from '../SpinPanel.js';
-import { addFieldPanel, fieldBrowser } from '../FieldPanel.js';
+import { addFieldPanel, removeFieldPanel, fieldBrowser } from '../FieldPanel.js';
 import { addPlanesPanel, removePlanesPanel, setPlanesVisible, planesData } from '../PlanesPanel.js';
 import { addBondPanel, removeBondPanel } from '../BondPanel.js';
 import { createToggleRow } from '../ToggleSwitch.js';
 import { addLatticeAndSupercellPanel, removeLatticeAndSupercellPanel } from '../LatticeSupercellPanel.js';
 import { addPolyhedraPanel, removePolyhedraPanel } from '../PolyhedraPanel.js';
+import { createPolyhedraSearchRow } from '../PolyhedraSearchControl.js';
 import { addMoyoPanel } from '../BackendPanel/MoyoWASM.js';
-import { addEOSPanel, removeEOSPanel } from '../EOSPanel.js';
+import { addEOSPanel, removeEOSPanel, eosWindowOpened } from '../EOSPanel.js';
 import { addEOSPlotsPanel, removeEOSPlotsPanel } from '../EOSPlotsPanel.js';
 import { addLatticeAnalysisPanel, removeLatticeAnalysisPanel, latticeAnalysisAvailable } from '../LatticeAnalysisPanel.js';
 import { addLatticePlotsPanel, removeLatticePlotsPanel } from '../LatticePlotsPanel.js';
@@ -36,16 +40,21 @@ import { addPhononPlotsPanel, removePhononPlotsPanel } from '../PhononPlotsPanel
 import { phononAvailable } from '../../phonon/phononSession.js';
 import { buildCustomUserSettingsPanel } from '../CustomUserSettingsPanel.js';
 import { makeSectionHeadline } from './sectionHeadline.js';
-import { buildMeasurementSettings } from '../MeasurementSettingsPanel.js';
+import { buildMeasurementSettings, buildAtomLabelSettings } from '../MeasurementSettingsPanel.js';
 import { createFeatureLockSwitch } from '../FeatureLockModule.js';
 import { setCifErrorsShown } from '../CifErrorsDisplay.js';
 import { structureHasFractionalOccupancy } from '../DisorderWarningBanner.js';
 import { addFocusRegionsPanel, removeFocusRegionsPanel } from '../FocusRegionsPanel.js';
 import { isDebugMode } from '../../debug/debugMode.js';
 import { registerDebugPanel } from '../DebugPanel.js';
+import { buildShowroomPanel, onShowroomClosed, SHOWROOM_PANEL_ID } from '../ShowroomPanel.js';
 
 import { getFontScale, setFontScale, FONT_SCALE_MIN, FONT_SCALE_MAX } from '../FontScaleModule.js';
+import {
+  trajectoryMemoryGiB, TRAJECTORY_MEMORY_MIN_GIB, TRAJECTORY_MEMORY_MAX_GIB, TRAJECTORY_MEMORY_STEP_GIB,
+} from '../TrajectoryMemoryLimit.js';
 import { setBackgroundDotVisible, createBackgroundSwatch } from '../BackgroundPicker.js';
+import { isPotentialCaveatCollapsed, setPotentialCaveatCollapsed, onPotentialChange } from '../../atomistic/potentialNotice.js';
 
 // ---- static-row adoption ------------------------------------------------------
 //
@@ -206,8 +215,19 @@ function buildFeaturesBody(body) {
     updateForceSpinWarning();
   }));
 
+  // Show Polyhedra and, on the same line, right-aligned, the Fast | Auto |
+  // Advanced polyhedra search (what runs now is in its tooltip). A wrapper,
+  // not the <label> itself, holds the control, so a click on the control
+  // never toggles the checkbox; on a very narrow window the control wraps
+  // under the label (toggle_styles.css .cv-poly-toggle-line). The Bond
+  // breaking tolerance lives in the Polyhedra window (PolyhedraPanel.js).
   const showPolyhedra = detachStaticRow('showPolyhedra');
-  if (showPolyhedra) group.appendChild(showPolyhedra);
+  const polyLine = document.createElement('div');
+  polyLine.className = 'cv-poly-toggle-line';
+  polyLine.id = 'showPolyhedraLine';
+  if (showPolyhedra) polyLine.appendChild(showPolyhedra);
+  polyLine.appendChild(createPolyhedraSearchRow());
+  group.appendChild(polyLine);
 
   const completePolyhedra = detachStaticRow('completePolyhedraToggle');
   if (completePolyhedra) group.appendChild(completePolyhedra);
@@ -317,24 +337,28 @@ export function registerDefaultPanels() {
       const el = document.getElementById('cameraTools');
       if (el) body.appendChild(el);
     },
-    // Radio-style choices for the View window's step-rotate arrows.
+    // Radio-style choices for the View window's step-rotate arrows, then the
+    // step angle they turn by (ui/AxisStepAngle.js).
     menuSections: () => {
       const current = getPanelPref('axisStepButtons');
       const mode = current === 'on' || current === 'off' ? current : 'longpress';
       return [{
         title: 'Stepwise buttons',
         items: [
-          { label: 'On', value: 'on' },
-          { label: 'Off', value: 'off' },
-          { label: 'Long press', value: 'longpress' },
-        ].map(({ label, value }) => ({
-          label,
-          checked: mode === value,
-          onSelect: () => {
-            setPanelPref('axisStepButtons', value);
-            setAxisStepButtonsMode(value);
-          },
-        })),
+          ...[
+            { label: 'On', value: 'on' },
+            { label: 'Off', value: 'off' },
+            { label: 'Long press', value: 'longpress' },
+          ].map(({ label, value }) => ({
+            label,
+            checked: mode === value,
+            onSelect: () => {
+              setPanelPref('axisStepButtons', value);
+              setAxisStepButtonsMode(value);
+            },
+          })),
+          axisStepMenuItem(),
+        ],
       }];
     },
     // Base position (dock hidden) clears the dock-unhide menu button
@@ -346,6 +370,8 @@ export function registerDefaultPanels() {
   // setupScene wired the handlers earlier under the default mode; apply the
   // stored preference now that panel preferences have been loaded.
   setAxisStepButtonsMode(getPanelPref('axisStepButtons'));
+  // ...and the stored step angle, with the toolbar field that edits it.
+  initAxisStepAngle();
   // Same for the collapsed-bar handle style (Settings > "Always show small
   // drag handles") — a body class the CSS keys off.
   document.body.classList.toggle('cv-small-drag-handles', !!getPanelPref('smallDragHandles'));
@@ -415,8 +441,8 @@ export function registerDefaultPanels() {
   registerPanel({
     id: 'backend',
     title: 'Atomistic',
-    store: { category: 'Simulation', blurb: 'Relaxations and molecular dynamics on your device (NEP) or through a calculation backend.' },
-    keywords: ['relax', 'relaxation', 'md', 'molecular dynamics', 'nep', 'ase', 'mace', 'calculator', 'potential', 'simulation'],
+    store: { category: 'Simulation', blurb: 'Relaxation and molecular dynamics with machine-learned potentials: NEP and PET-MAD in your browser, or models on your own ASE server.' },
+    keywords: ['relax', 'relaxation', 'md', 'molecular dynamics', 'nep', 'pet-mad', 'ase', 'mace', 'calculator', 'potential', 'simulation'],
     lifecycle: 'persistent',
     infoMd: './data/backendInfo.md',
     // Interatomic potentials/ML force fields need one definite species per
@@ -580,6 +606,10 @@ export function registerDefaultPanels() {
     // Field meshes are managed by the Features "Show Volumetric Field" toggle
     // and the row/step switch logic (FileBrowswerPanel), not by panel teardown.
     buildContent(body) { addFieldPanel(body.id); },
+    // The field list subscribes to its catalog: torn down with the window
+    // (a structure without fields selected, its row deleted), or it kept the
+    // last catalog — and its fields' grids — alive.
+    onDestroyContent() { removeFieldPanel(); },
     defaults: { dock: 'left', order: 50, collapsed: true },
   });
 
@@ -642,7 +672,10 @@ export function registerDefaultPanels() {
     id: 'symmetry',
     title: 'Symmetry',
     store: { category: 'Structure', blurb: 'Space-group detection and symmetrisation, running in your browser (Moyo).' },
-    keywords: ['space group', 'spglib', 'moyo', 'primitive', 'conventional', 'symmetrize', 'symmetrise', 'wyckoff'],
+    keywords: ['space group', 'spglib', 'moyo', 'primitive', 'conventional', 'symmetrize', 'symmetrise', 'wyckoff',
+      'symmetry elements', 'mirror plane', 'glide plane', 'rotation axis', 'screw axis', 'inversion centre',
+      'graphical symbols of symmetry elements', 'symmetry symbols', 'full symbol', 'symmetry direction',
+      'space-group diagram', 'view down an axis'],
     lifecycle: 'rebuild',
     hiddenUntilStructure: true,
     infoMd: './data/symmetryInfo.md',
@@ -724,7 +757,7 @@ export function registerDefaultPanels() {
           setPanelPref('backgroundDot', on);
           setBackgroundDotVisible(on);
         });
-      bgToggle.style.flex = '1';
+      bgToggle.classList.add('control-row-grow');
       bgRow.appendChild(bgToggle);
       bgRow.appendChild(createBackgroundSwatch());
       sceneGroup.appendChild(bgRow);
@@ -806,14 +839,16 @@ export function registerDefaultPanels() {
   registerPanel({
     id: 'eos',
     title: 'EOS Fitting',
-    store: { category: 'Analysis', blurb: 'Fit an equation of state to energy–volume data.' },
-    keywords: ['equation of state', 'birch', 'murnaghan', 'vinet', 'bulk modulus', 'volume', 'pressure', 'fit'],
+    store: { category: 'Analysis', blurb: 'Fit an equation of state to loaded relaxations, a trajectory or energy–volume data.' },
+    keywords: ['equation of state', 'birch', 'murnaghan', 'vinet', 'bulk modulus', 'volume', 'pressure', 'fit', 'relaxations', 'checked structures'],
     lifecycle: 'rebuild',
     hiddenUntilStructure: true,
     infoMd: './data/eosInfo.md',
     available() { return true; },
     buildContent(body) { addEOSPanel(body.id); },
     onDestroyContent() { removeEOSPanel(); },
+    // Opened on a row with a saved EOS: its fit shows (EOSPanel.js).
+    onExpand() { eosWindowOpened(); },
     defaults: { dock: 'left', order: 92, collapsed: true },
   });
 
@@ -904,6 +939,23 @@ export function registerDefaultPanels() {
     defaults: { dock: 'right', closed: true, order: 95 },
   });
 
+  // Showroom: presentation videos (360° turntable, free recording). A small
+  // floating window that starts closed; Download ▸ Video… and the search
+  // open it (ui/ShowroomPanel.js openShowroom).
+  registerPanel({
+    id: SHOWROOM_PANEL_ID,
+    title: 'Showroom',
+    keywords: ['video', 'movie', 'mp4', 'webm', 'rotate', 'turntable', 'spin', 'presentation', 'showroom',
+      'record', 'screen recording', 'animation'],
+    lifecycle: 'persistent',
+    closable: true,
+    closeMode: 'hide',
+    infoMd: './data/showroomInfo.md',
+    buildContent(body) { buildShowroomPanel(body); },
+    onClosed() { onShowroomClosed(); },
+    defaults: { dock: false, closed: true, collapsed: false, barCollapsed: false, anchor: { right: 20, top: 150 } },
+  });
+
   registerPanel({
     id: 'customSettings',
     title: 'Custom User Settings',
@@ -918,7 +970,7 @@ export function registerDefaultPanels() {
   registerPanel({
     id: 'settings',
     title: 'Settings',
-    keywords: ['preferences', 'reset ui', 'font size', 'gpu memory', 'clear data', 'drag'],
+    keywords: ['preferences', 'reset ui', 'font size', 'gpu memory', 'clear data', 'drag', 'keep structures', 'storage', 'reload'],
     lifecycle: 'persistent',
     hiddenUntilStructure: true,
     infoMd: './data/storageInfo.md',
@@ -932,6 +984,8 @@ export function registerDefaultPanels() {
       // How measurements are drawn (label size, atom highlight marker, accent
       // colours) — see ui/MeasurementSettingsPanel.js.
       buildMeasurementSettings(body);
+      // The size of the atom labels (the Structure window's Aₓ switch).
+      buildAtomLabelSettings(body);
       body.appendChild(makeSectionHeadline('Windows'));
       const dragGroup = document.createElement('div');
       dragGroup.className = 'toggle_group';
@@ -963,7 +1017,23 @@ export function registerDefaultPanels() {
       warnGroup.appendChild(makeToggleRow('disableLeaveWarningToggle',
         'Disable reload warning', !!getPanelPref('hideLeaveWarning'),
         (on) => setPanelPref('hideLeaveWarning', on)));
+      // The machine-learned potentials' accuracy caveat in the Atomistic,
+      // EOS, Order Structure and phonon windows, folded to a small ⚠ (its own
+      // Collapse button and ⚠ set the same preference). NEP's high-pressure
+      // warning always shows in full.
+      const caveatRow = makeToggleRow('collapsePotentialCaveatToggle',
+        'Collapse potential accuracy warning', isPotentialCaveatCollapsed(),
+        (on) => setPotentialCaveatCollapsed(on));
+      warnGroup.appendChild(caveatRow);
+      // The notice's own buttons change the same preference while this
+      // window stays built: keep the switch in step.
+      const caveatInput = /** @type {HTMLInputElement|null} */ (caveatRow.querySelector('input'));
+      if (caveatInput) onPotentialChange(() => { caveatInput.checked = isPotentialCaveatCollapsed(); });
       body.appendChild(warnGroup);
+      // Storage: keep the loaded structures across reloads (opt-in,
+      // ui/KeepStructures.js), with what is kept and how much. Experimental
+      // for now: only with ?experimental on the address.
+      if (isExperimentalMode()) buildKeepStructuresSettings(body);
       // Graphics: GPU memory the PNG export may allocate for its render
       // surface (render/ImageExportModule.js reads it live). WebGL cannot
       // query real GPU memory, so this is the user's promise about their
@@ -971,8 +1041,7 @@ export function registerDefaultPanels() {
       // exports in one pass; the default is safe for integrated GPUs.
       body.appendChild(makeSectionHeadline('Graphics'));
       const gmRow = document.createElement('label');
-      gmRow.className = 'toggle_row toggle_container';
-      gmRow.style.gap = '8px';
+      gmRow.className = 'toggle_row toggle_container cv-pref-slider-row';
       const gmText = document.createElement('span');
       gmText.className = 'toggle_text';
       gmText.textContent = 'Allocated GPU memory';
@@ -983,11 +1052,8 @@ export function registerDefaultPanels() {
       gmSlider.max = '8';
       gmSlider.step = '0.25';
       gmSlider.value = String(getPanelPref('exportGpuMemoryGiB') || 1);
-      gmSlider.style.flex = '1';
       const gmVal = document.createElement('span');
-      gmVal.className = 'toggle_text';
-      gmVal.style.minWidth = '58px';
-      gmVal.style.textAlign = 'right';
+      gmVal.className = 'toggle_text cv-pref-slider-value';
       gmVal.textContent = `${gmSlider.value} GiB`;
       gmSlider.addEventListener('input', () => {
         setPanelPref('exportGpuMemoryGiB', parseFloat(gmSlider.value));
@@ -997,12 +1063,45 @@ export function registerDefaultPanels() {
       gmRow.appendChild(gmSlider);
       gmRow.appendChild(gmVal);
       body.appendChild(gmRow);
+      // Memory: how much a loaded trajectory's frames may take. Above it a
+      // load asks what to load (ui/TrajectoryMemoryLimit.js), whose "raise
+      // the limit" answer moves this slider too.
+      body.appendChild(makeSectionHeadline('Memory'));
+      const tmRow = document.createElement('label');
+      tmRow.className = 'toggle_row toggle_container cv-pref-slider-row';
+      tmRow.title = 'A trajectory whose frames would take more memory asks what to load: every n-th frame, the first frames, or everything';
+      const tmText = document.createElement('span');
+      tmText.className = 'toggle_text';
+      tmText.textContent = 'Trajectory memory';
+      const tmSlider = document.createElement('input');
+      tmSlider.type = 'range';
+      tmSlider.id = 'trajectoryMemorySlider';
+      tmSlider.min = String(TRAJECTORY_MEMORY_MIN_GIB);
+      tmSlider.max = String(TRAJECTORY_MEMORY_MAX_GIB);
+      tmSlider.step = String(TRAJECTORY_MEMORY_STEP_GIB);
+      tmSlider.value = String(trajectoryMemoryGiB());
+      const tmVal = document.createElement('span');
+      tmVal.className = 'toggle_text cv-pref-slider-value';
+      tmVal.textContent = `${tmSlider.value} GiB`;
+      tmSlider.addEventListener('input', () => {
+        setPanelPref('trajectoryMemoryGiB', parseFloat(tmSlider.value));
+        tmVal.textContent = `${tmSlider.value} GiB`;
+      });
+      const onLimitRaised = () => {
+        if (!tmSlider.isConnected) { document.removeEventListener('crysviz:trajectory-memory-changed', onLimitRaised); return; }
+        tmSlider.value = String(trajectoryMemoryGiB());
+        tmVal.textContent = `${tmSlider.value} GiB`;
+      };
+      document.addEventListener('crysviz:trajectory-memory-changed', onLimitRaised);
+      tmRow.appendChild(tmText);
+      tmRow.appendChild(tmSlider);
+      tmRow.appendChild(tmVal);
+      body.appendChild(tmRow);
       // Overall font scale: multiplies the window fonts (title bars, headlines,
       // labels) live via --cv-font-scale; persisted across sessions.
       body.appendChild(makeSectionHeadline('Text'));
       const fsRow = document.createElement('label');
-      fsRow.className = 'toggle_row toggle_container';
-      fsRow.style.gap = '8px';
+      fsRow.className = 'toggle_row toggle_container cv-pref-slider-row';
       const fsText = document.createElement('span');
       fsText.className = 'toggle_text';
       fsText.textContent = 'Overall font scale';
@@ -1013,15 +1112,17 @@ export function registerDefaultPanels() {
       fsSlider.max = String(FONT_SCALE_MAX);
       fsSlider.step = '0.05';
       fsSlider.value = String(getFontScale());
-      fsSlider.style.flex = '1';
       fsSlider.addEventListener('input', () => setFontScale(parseFloat(fsSlider.value)));
       fsRow.appendChild(fsText);
       fsRow.appendChild(fsSlider);
       body.appendChild(fsRow);
+      // Its own headline: the search files a control under the headline above
+      // it (ui/search/controlHarvest.js), and under "Text" Reset UI and Clear
+      // local data read as text settings.
+      body.appendChild(makeSectionHeadline('Reset'));
       // Restore every window to its default placement.
       const resetRow = document.createElement('div');
-      resetRow.style.display = 'flex';
-      resetRow.style.gap = '8px';
+      resetRow.className = 'cv-pref-btn-row';
       const resetBtn = document.createElement('button');
       resetBtn.id = 'resetUiButton';
       resetBtn.type = 'button';

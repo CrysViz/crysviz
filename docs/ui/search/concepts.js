@@ -36,6 +36,7 @@ export const CONCEPTS = [
   { to: { control: 'relaxBtn' }, phrases: [
     'start relaxation', 'run relaxation', 'relax structure', 'optimise geometry', 'run optimisation', 'minimise structure',
   ] },
+  { to: { control: 'relaxStopBtn' }, phrases: ['stop relaxation', 'abort relaxation', 'cancel optimisation'] },
   { to: { control: 'relaxMaxStepsInput' }, phrases: ['maximum relaxation steps', 'max iterations', 'optimisation steps', 'nsw relaxation'] },
   { to: { control: 'relaxForceTolInput' }, phrases: ['force convergence', 'force tolerance', 'fmax', 'ediffg', 'convergence criterion'] },
   { to: { control: 'relaxTargetPressureInput' }, phrases: ['target pressure', 'external pressure', 'relax under pressure', 'hydrostatic pressure', 'pstress'] },
@@ -93,6 +94,8 @@ export const CONCEPTS = [
   { to: { control: 'recenterEachStep' }, phrases: ['recentre structure', 'recenter structure', 'follow structure', 'remove drift', 'drift correction'] },
   { to: { control: 'combineTrajectoriesButton' }, phrases: [
     'combine trajectories', 'merge trajectories', 'concatenate trajectories', 'join frames', 'make trajectory from files',
+    'average structure', 'mean structure', 'time averaged structure', 'average positions', 'average over frames',
+    'average trajectory',
   ] },
   { to: { panel: 'latticeAnalysis' }, phrases: [
     'lattice parameters vs pressure', 'cell parameters over time', 'cell evolution', 'volume vs step', 'volume over time',
@@ -117,6 +120,9 @@ export const CONCEPTS = [
   { to: { control: 'asuHighlightChk' }, phrases: ['highlight unique atoms', 'symmetry unique atoms'] },
   { to: { control: 'getWyckoffBtn' }, phrases: [
     'wyckoff editor', 'edit wyckoff positions', 'move atoms keeping symmetry', 'symmetry constrained editing',
+    // The lock also holds for the Atomistic window: relaxations and MD keep the group.
+    'keep symmetry', 'lock symmetry', 'constrain symmetry', 'symmetry constraint', 'symmetry constrained relaxation',
+    'relax with symmetry', 'relax keeping symmetry', 'symmetric relaxation', 'symmetry constrained md',
   ] },
   { to: { panel: 'cell' }, phrases: [
     'supercell', 'make supercell', 'supercell builder', 'repeat cell', 'repeat unit cell', 'replicate cell', 'expand cell',
@@ -125,8 +131,11 @@ export const CONCEPTS = [
     'order disordered structure', 'partial occupancies', 'site disorder', 'occupancy', 'random alloy', 'solid solution',
   ] },
   { to: { control: 'applyVacuum' }, phrases: [
-    'add vacuum', 'vacuum layer', 'vacuum gap', 'make slab', 'surface slab', 'slab model', 'surface',
-    'molecule in a box', 'vacuum padding',
+    'add vacuum', 'vacuum layer', 'vacuum gap', 'molecule in a box', 'vacuum padding',
+  ] },
+  { to: { control: 'cutSlabBtn' }, phrases: [
+    'make slab', 'surface slab', 'slab model', 'surface', 'cut slab', 'cleave', 'cleave surface',
+    'miller plane surface', 'surface termination', 'build slab',
   ] },
   { to: { control: 'resetVacuum' }, phrases: ['remove vacuum', 'undo vacuum'] },
   { to: { control: 'osBuildBtn' }, phrases: ['random configurations', 'sample orderings', 'enumerate configurations', 'special quasirandom structure'] },
@@ -161,6 +170,13 @@ export const CONCEPTS = [
   { to: { control: 'showPolyhedra' }, phrases: ['hide polyhedra', 'toggle polyhedra'] },
   { to: { control: 'completePolyhedraToggle' }, phrases: ['whole polyhedra', 'polyhedra across boundary'] },
   { to: { control: 'polyEdgeWidth' }, phrases: ['polyhedra edges', 'polyhedron outline'] },
+  { to: { control: 'polyhedraColorBy' }, phrases: [
+    'colour polyhedra', 'color polyhedra by', 'polyhedra distortion colour', 'distortion index', 'bond length distortion',
+    'octahedral tilt colour', 'tilt angle', 'tilt axes', 'pseudo-cubic axes', 'octahedral rotation', 'total rotation', 'bond angle variance',
+    'quadratic elongation', 'polyhedron volume colour', 'glazer tilt',
+    'sublattice colours', 'colour by sublattice', 'every other polyhedron', 'face-sharing polyhedra colours', 'clathrate cages colours',
+    'pick a sublattice', 'one sublattice in colour', 'custom sublattice colours', 'change sublattice colour',
+    'one polyhedron in colour', 'polyhedra from selection'] },
   { to: { panel: 'focusRegions' }, phrases: [
     'highlight defect', 'focus on molecule', 'focus on defect', 'fade surroundings', 'dim the rest',
     'transparent surroundings', 'region of interest', 'local environment', 'dopant', 'impurity', 'adsorbate',
@@ -205,17 +221,26 @@ export const CONCEPTS = [
 
   // ---- files ------------------------------------------------------------------------------
   { to: { control: 'uploadButton' }, phrases: [
-    'open file', 'import structure', 'load structure', 'drag and drop', 'browse files', 'import file',
+    'open file', 'upload', 'upload file', 'import structure', 'load structure', 'drag and drop', 'browse files', 'import file',
     'open poscar', 'open cif', 'load xyz', 'load outcar', 'read vasp output', 'open trajectory',
   ] },
   { to: { control: 'pasteTextButton' }, phrases: [
     'paste structure', 'paste poscar', 'paste cif', 'paste coordinates', 'paste from clipboard', 'type structure',
     'optimade', 'materials project id', 'fetch structure from database',
   ] },
+  { to: { action: 'Examples' }, phrases: [
+    'example structures', 'example files', 'sample files', 'sample structures', 'demo structures', 'example sessions',
+    'try an example', 'example gallery', 'showcase structures', 'what can crysviz do',
+  ] },
   { to: { control: 'downloadButton' }, phrases: ['export structure', 'save structure', 'convert format', 'file conversion', 'write file'] },
   { to: { control: 'saveImageButton' }, phrases: [
     'screenshot', 'snapshot', 'export image', 'save picture', 'save as image', 'render image', 'png', 'svg',
     'vector graphics', 'transparent png', 'figure', 'publication figure', 'journal figure', 'high resolution image', 'high dpi',
+  ] },
+  { to: { panel: 'showroom' }, phrases: [
+    'export video', 'save video', 'record video', 'video export', 'screen recording', 'screen capture video',
+    'rotating structure', 'rotation movie', 'turntable animation', 'spinning crystal', 'presentation video',
+    'powerpoint video', 'keynote video', 'animated rotation',
   ] },
   { to: { control: 'saveButton' }, phrases: ['export poscar', 'save poscar', 'write poscar', 'vasp format', 'vasp input', 'contcar'] },
   { to: { control: 'saveCifButton' }, phrases: ['export cif', 'save cif', 'write cif'] },
@@ -223,6 +248,7 @@ export const CONCEPTS = [
   { to: { control: 'qeInputButton' }, phrases: ['quantum espresso input', 'pw.x input', 'qe input', 'pwscf input'] },
   { to: { control: 'saveCellButton' }, phrases: ['castep cell file', 'castep input'] },
   { to: { control: 'saveGeometryButton' }, phrases: ['fhi-aims geometry', 'geometry.in', 'aims input'] },
+  { to: { control: 'saveExtxyzButton' }, phrases: ['export extxyz', 'extended xyz', 'export trajectory', 'save trajectory', 'ase trajectory', 'ovito'] },
   { to: { control: 'saveCrysvizButton' }, phrases: [
     'save session', 'save everything', 'project file', 'save workspace', 'save state', 'keep my structures',
     'back up structures', 'continue later',
@@ -269,6 +295,13 @@ export const CONCEPTS = [
   { to: { control: 'renderStyleMenu' }, phrases: [
     'cel shading', 'cartoon look', 'toon shading', 'metallic look', 'matte look', 'glossy', 'shiny atoms', 'outlines',
   ] },
+  { to: { control: 'atomDetailMenu' }, phrases: ['sphere resolution', 'level of detail', 'smoother spheres', 'faster rendering', 'large structures slow'] },
+  { to: { control: 'polyhedraSearchFast' }, phrases: ['polyhedra slow', 'faster polyhedra', 'polyhedra large structure', 'polyhedra molecular dynamics', 'bonded neighbours polyhedra'] },
+  { to: { control: 'polyhedraSearchAdvanced' }, phrases: ['voronoi polyhedra', 'cage search', 'accurate polyhedra'] },
+  { to: { control: 'bondBreakTolerance' }, phrases: [
+    'hysteresis', 'bond breaking', 'bond flicker', 'flickering bonds', 'vibration', 'thermal vibration',
+    'polyhedra flicker', 'bonds blinking',
+  ] },
   { to: { control: 'depthPeelLayersSlider' }, phrases: ['transparency quality', 'depth peeling', 'order independent transparency'] },
   { to: { control: 'rtGroundToggle' }, phrases: ['ground shadow', 'floor', 'shadow plane'] },
   { to: { control: 'resetRenderingBtn' }, phrases: ['default rendering'] },
@@ -286,7 +319,12 @@ export const CONCEPTS = [
     'custom bond distances', 'periodic table', 'import settings', 'export settings', 'my settings', 'preferences file',
     'custom shortcuts', 'change shortcuts', 'rebind keys', 'hotkeys',
   ] },
-  { to: { control: 'compositionLegendButton' }, phrases: ['legend', 'colour legend', 'element legend', 'composition legend'] },
+  { to: { control: 'compositionLegendButton' }, phrases: ['legend', 'colour legend', 'element legend', 'composition legend',
+    'polyhedra legend', 'legend with polyhedra', 'sublattice legend'] },
+  { to: { control: 'chargeBadgesButton' }, phrases: ['charge badges', 'charges on atoms', 'oxidation state labels'] },
+  { to: { control: 'atomLabelsButton' }, phrases: ['atom labels', 'atom names', 'site labels', 'label atoms', 'atom numbers', 'show labels'] },
+  { to: { control: 'atomLabelSize' }, phrases: ['atom label size', 'label font size', 'bigger labels', 'smaller labels'] },
+  { to: { control: 'chargeLabelSize' }, phrases: ['charge label size', 'charge badge size', 'bigger charges', 'smaller charges'] },
   { to: { control: 'resetAllColorsBtn' }, phrases: ['reset colours', 'undo colour changes'] },
   { to: { control: 'applyStylesToTrajectoryBtn' }, phrases: ['apply colours to all frames', 'style whole trajectory'] },
   { to: { control: 'linkPeriodicCopiesToggle' }, phrases: ['periodic copies same colour'] },
@@ -330,8 +368,15 @@ export const CONCEPTS = [
   { to: { control: 'resetUiButton' }, phrases: ['reset layout', 'reset windows', 'default layout', 'windows in a mess'] },
   { to: { control: 'clearLocalDataButton' }, phrases: ['clear cache', 'forget settings', 'reset everything', 'factory reset', 'delete stored data'] },
   { to: { control: 'disableLeaveWarningToggle' }, phrases: ['reload warning', 'leave site warning', 'stop asking before reload'] },
+  // Keep structures (Settings ▸ Storage) is experimental for now (?experimental):
+  // its switch is not built without the flag, so no search target yet.
   { to: { control: 'disableRaytraceWarningToggle' }, phrases: ['ray tracing warning'] },
+  { to: { control: 'collapsePotentialCaveatToggle' }, phrases: [
+    'hide mlip warning', 'collapse accuracy warning', 'hide accuracy warning', 'machine learned potential warning',
+    'dft warning', 'potential warning',
+  ] },
   { to: { control: 'exportGpuMemorySlider' }, phrases: ['gpu memory', 'vram', 'large image export'] },
+  { to: { control: 'trajectoryMemorySlider' }, phrases: ['memory limit', 'ram limit', 'memory usage', 'large trajectory'] },
   { to: { control: 'measureLabelSize' }, phrases: ['measurement label size', 'measurement font size'] },
   { to: { control: 'measureLineStyle' }, phrases: ['dashed line', 'measurement line style'] },
   { to: { control: 'dragIntoDockToggle' }, phrases: ['docking behaviour', 'prevent docking', 'stop windows docking'] },
@@ -395,7 +440,7 @@ export const BEST_BETS = [
     { panel: 'forces' }, { panel: 'spins' }, { control: 'spinTextInput' },
   ] },
   { words: ['quality'], targets: [
-    { control: 'renderPipelineMenu' }, { control: 'depthPeelLayersSlider' },
+    { control: 'renderPipelineMenu' }, { control: 'atomDetailMenu' }, { control: 'depthPeelLayersSlider' },
     { control: 'exportGpuMemorySlider' },
   ] },
   { words: ['pressure'], targets: [

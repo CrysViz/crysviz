@@ -94,16 +94,27 @@ const panelPrefDefaults = {
   dragByHandleOnly: window.matchMedia('(pointer: coarse)').matches,
   smallDragHandles: false, // collapsed-bar handles: original thin always-visible strip
   exportGpuMemoryGiB: 1, // PNG export render-surface GPU memory budget (GiB)
+  trajectoryMemoryGiB: 2, // memory a loaded trajectory's frames may take (GiB, ui/TrajectoryMemoryLimit.js)
   hideRaytraceWarning: false, // "Don't show again" on the tracer performance modal
   hideLeaveWarning: false, // Settings ▸ "Disable reload warning" (ui/LeaveGuard.js)
+  collapsePotentialCaveat: false, // the potentials' accuracy warning folded to its ⚠ (atomistic/potentialNotice.js)
   releaseNoteSeen: '', // id of the newest release note dismissed for good (ui/ReleaseNote.js)
   legendTransparent: false, // Composition Display: no window chrome, swatches+text only
+  legendContent: 'atoms', // Composition Display rows: 'atoms' | 'polyhedra' | 'both'
+  legendMergeColours: false, // Composition Display: polyhedron rows of similar colours share one
+  // Symmetry window ▸ Symmetry elements: the key's open/closed state (open
+  // the first time), the single-element list's (closed), and the legend on
+  // the scene and in exports (ui/SymmetryLegendWidget.js), off until asked for.
+  symmetryKeyOpen: true,
+  symmetryPicksOpen: false,
+  symmetryLegendInExports: false,
   // The on-canvas background picker: a 54px drag-and-resize affordance that
   // competes with the scene's own gestures and takes the corner a phone
   // needs for the compact icons. Off by default everywhere — a stored choice
   // (Visual ▸ "Background picker on canvas") always wins.
   backgroundDot: false,
   axisStepButtons: 'longpress', // 'on'|'off'|'longpress' for View step-rotate arrows
+  axisStepDeg: 5, // degrees one View ▲/▼ click turns, all six axes (ui/AxisStepAngle.js)
   // Visual ▸ "Icon-only toolbars": fold Measure/View to round icons at any
   // window size. Independent of the phone workflow — it never sends the
   // Structure window to its bottom-sheet home.
@@ -116,9 +127,30 @@ const panelPrefDefaults = {
   // fixed-cell MD doesn't need it; a relaxation/optimization that translates
   // the structure does.
   trajRecenterEachStep: false,
+  // PET-MAD controls ▸ "threads": 'auto' or a CPU thread count as a string
+  // (ui/BackendPanel/AtomisticPanels.js bindThreadsSelect).
+  mlipThreads: 'auto',
+  // PET-MAD controls ▸ model: the selected model (a built-in file name or a
+  // catalogue/link URL), the catalogues the user added (with a snapshot of
+  // each, so the list works offline) and single models added by link
+  // (ui/BackendPanel/PetModelList.js).
+  mlipModel: '',
+  petCatalogues: [],
+  petLinks: [],
+  // ASE controls ▸ server: the address last connected to, and the model picked
+  // when the server offers several (AtomisticPanels.js).
+  aseServerUrl: '',
+  aseModel: '',
   // Lattice Plots ▸ card heights the user dragged, px by plot id
   // (ui/LatticePlotsPanel.js); empty = every card flex-shares the stack.
   latticePlotHeights: {},
+  // Font size of every Plotly chart (ui/plotFontScale.js), and the older
+  // size per plot id it replaces (read once, then emptied).
+  plotFontScale: 1,
+  plotFontScales: {},
+  // EOS Plots ▸ "V vs P": the P-V card drawn as V(P), pressure across
+  // (ui/EOSPlotsPanel.js).
+  eosPlotFlipPV: false,
   // Files ▸ Structure info: whether the section is unfolded
   // (ui/FileStructureSummary.js).
   fileStructureInfoOpen: false,
@@ -130,6 +162,13 @@ const panelPrefDefaults = {
   // scrolls, set by dragging its bottom bar; 0 = the default
   // (ui/FileBrowswerPanel.js LIST_DEFAULT_PX).
   fileListMaxHeight: 0,
+  // Settings ▸ Storage ▸ "Keep structures after reload": store the loaded
+  // structures in this browser and load them back at start-up
+  // (ui/KeepStructures.js). Off until the user turns it on.
+  keepStructures: false,
+  // Showroom window (ui/ShowroomPanel.js): mode, turn axis/direction/speed,
+  // frame rate, resolution, area — one object, validated field by field there.
+  showroom: {},
 };
 const panelPrefs = { ...panelPrefDefaults };
 
@@ -157,6 +196,15 @@ export function getPanelPref(name) {
 export function setPanelPref(name, value) {
   panelPrefs[name] = typeof panelPrefDefaults[name] === 'boolean' ? !!value : value;
   try { localStorage.setItem(PREFS_KEY, JSON.stringify(panelPrefs)); } catch { /* storage unavailable */ }
+}
+
+/**
+ * Take a pref another tab changed (its 'storage' event) into this tab's copy,
+ * without writing: this tab writes all its prefs whenever it saves one, so a
+ * stale copy would undo the other tab's choice.
+ */
+export function syncPanelPref(name, value) {
+  panelPrefs[name] = typeof panelPrefDefaults[name] === 'boolean' ? !!value : value;
 }
 
 /** @type {Map<string, PanelWindow>} */
@@ -305,6 +353,11 @@ function applyPanelDefaults(panel, { resetCollapsed = false } = {}) {
   const defaults = panel.def.defaults || {};
   const dock = defaultDockOf(panel.def);
   panel.closed = false;
+  // Leaving the side dock (≡ ▸ Default on a side-docked window whose home is
+  // elsewhere): detach from the pane first, or its tab is left behind in an
+  // otherwise empty side dock. (floatPanel does this itself; the main-dock
+  // path did not.)
+  if (panel.dock === 'right' && dock !== 'right') sideUndockPanel(panel);
   if (dock === 'right') {
     sideDockPanel(panel, { front: true, expand: false });
     // Show the dock on a desktop reset. On a phone the side dock is the
@@ -690,7 +743,12 @@ export function registerPanel(def) {
   // Build persistent content only after the panel is attached: builders
   // resolve their target container by id (document.getElementById), which
   // fails on a detached panel body.
-  if (def.lifecycle !== 'rebuild' && (!closed || shelved) && !waitsForStructure) buildContent(panel);
+  // A shelved window that waits for the first structure (Visual removed from
+  // the sidebar) defers to its first open, as revealFeaturePanels does — also
+  // when it registers after that structure (a first start draws the
+  // structure before the windows, core/crystal-viewer.js).
+  const buildNow = !closed || (shelved && !def.hiddenUntilStructure);
+  if (def.lifecycle !== 'rebuild' && buildNow && !waitsForStructure) buildContent(panel);
 
   if (!closed && !collapsed && panel.collapsed) {
     if (waitsForStructure) panel.wantExpanded = true;
@@ -718,9 +776,28 @@ export function registerPanel(def) {
  * An unavailable side-docked window would otherwise be a greyed tab over a
  * live body — close it out of the dock and flag the close (_closedForUnavailable)
  * so it reopens side-docked, and rebuilds, the moment its feature returns.
+ * A window elsewhere (main dock, floating) is collapsed by setAvailable(false);
+ * open at the time, it is flagged (_collapsedForUnavailable) and opened again
+ * when its feature returns. It used to stay collapsed: a look at a single
+ * structure folded the Trajectory window away for good.
  */
 function applyPanelAvailability(panel) {
+  // Folding, closing and reopening a window for its feature is not a user
+  // edit: it saves no layout (the saved layout keeps the user's own state, and
+  // a row switch after Settings ▸ Clear local data writes nothing back).
+  layoutSaveMuted += 1;
+  try {
+    return applyPanelAvailabilityNow(panel);
+  } finally {
+    layoutSaveMuted -= 1;
+  }
+}
+
+function applyPanelAvailabilityNow(panel) {
   const avail = panel.def.available ? !!panel.def.available() : true;
+  if (!avail && panel.available && !panel.collapsed && panel.dock !== 'right') {
+    panel._collapsedForUnavailable = true;
+  }
   panel.setAvailable(avail);
   if (!avail && panel.dock === 'right' && !panel.closed) {
     panel._closedForUnavailable = true;
@@ -728,6 +805,9 @@ function applyPanelAvailability(panel) {
   } else if (avail && panel._closedForUnavailable && panel.closed) {
     panel._closedForUnavailable = false;
     openPanel(panel.id); // available now true -> expand() builds the content
+  } else if (avail && panel._collapsedForUnavailable) {
+    panel._collapsedForUnavailable = false;
+    if (!panel.closed && panel.dock !== 'right' && panel.collapsed) panel.expand();
   }
   return avail;
 }
@@ -753,8 +833,11 @@ function notifyAvailabilityRefreshed() {
  */
 export function refreshActivePanels() {
   for (const panel of panels.values()) {
+    // Built just now (reopened as its feature returned): already for this
+    // structure, not built twice.
+    const wasBuilt = panel.built;
     const avail = applyPanelAvailability(panel);
-    if (panel.def.lifecycle === 'rebuild' && panel.built) {
+    if (panel.def.lifecycle === 'rebuild' && panel.built && wasBuilt) {
       if (!avail) {
         panel.collapse();
         destroyContent(panel);
@@ -824,6 +907,7 @@ export function openPanel(id, { expand = true } = {}) {
   // A manual open clears the auto-close flag so a later user-initiated close
   // isn't mistaken for an availability close and auto-reopened.
   panel._closedForUnavailable = false;
+  panel._collapsedForUnavailable = false;
   if (revealed || !panel.def.hiddenUntilStructure) panel.el.hidden = false;
   if (panel.dock === 'right') {
     sideDockPanel(panel, { front: true, expand: false });
@@ -898,6 +982,7 @@ export function removeStoreFeature(id) {
   // An availability close (side dock, feature gone) would otherwise reopen
   // the window the moment its feature returns.
   panel._closedForUnavailable = false;
+  panel._collapsedForUnavailable = false;
   // Shelved collapsed, so a structure switch only marks its content stale
   // (refreshActivePanels) and re-adding it rebuilds through expand().
   if (panel.dock !== 'right') panel.collapse();
@@ -1065,7 +1150,8 @@ export function saveLayout() {
     data.panels[panel.id] = {
       dock: panel.dock,
       closed: panel.closed,
-      collapsed: panel.collapsed,
+      // Folded only for a missing feature: saved as the user left it.
+      collapsed: panel.collapsed && !panel._collapsedForUnavailable,
       bar: panel.barCollapsed,
       pos: panel.floatPos,
       autoDocked: !!panel.autoDocked,
@@ -1882,7 +1968,11 @@ function loadStoredLayout() {
   } catch { /* corrupted layout -> defaults */ }
 }
 
+/** >0 while applyPanelAvailability runs: its changes schedule no save. */
+let layoutSaveMuted = 0;
+
 function scheduleSave() {
+  if (layoutSaveMuted) return;
   if (saveTimer) clearTimeout(saveTimer);
   saveTimer = setTimeout(() => { saveTimer = 0; saveLayout(); }, SAVE_DEBOUNCE_MS);
 }

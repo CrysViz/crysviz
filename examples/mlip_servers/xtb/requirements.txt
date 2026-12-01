@@ -1,0 +1,7 @@
+# xTB through tblite. Checked against tblite 0.8.0 (Nov 2026): wheels for
+# Linux x86_64 and macOS; elsewhere conda-forge (conda install tblite-python).
+# No PyTorch.
+# The CrysViz MLIP server comes first, from the repository root: pip install -e '.[mlip-server]'
+# (or pip install 'crysviz[mlip-server]'). This file adds the model's package.
+websocket-client     # for check_server.py
+tblite~=0.8.0

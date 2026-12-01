@@ -1,5 +1,58 @@
 # Changelog
 
+## 0.12.0
+
+### Highlights
+
+- **Preprint:** CrysViz has a preprint, [arXiv:2611.41613](https://arxiv.org/abs/2611.41613). The README and the About box show how to cite it (BibTeX in `CITATION.bib`) and link the [manual](https://crysviz.github.io/manual/#home).
+- **Symmetry elements in 3D:** the Symmetry window draws mirror and glide planes, rotation and screw axes and inversion centres with their standard symbols, with a key that also appears in image and video exports.
+- **Video export:** Download ▸ Video… records a 360° turn or a free recording as MP4 or WebM.
+- **EOS fitting:** fit an equation of state to a series of relaxations or to a trajectory (Birch–Murnaghan 2nd and 3rd order, Vinet), with checks for bad points and phase changes. Fits can be saved and compared. Also in Python as `crysviz.eos`.
+- **Sync camera across tabs** (Visual ▸ Camera): tabs and windows turn and zoom together.
+- **ASE server:** `crysviz-mlip-server` runs any ASE calculator (MACE by default) for the Atomistic window. `examples/mlip_servers/` has ready-made servers for the common universal potentials.
+- **MCP server:** `crysviz-mcp` lets Claude and other AI assistants work in a CrysViz window you share with them. Every command is also a `crysviz.Viewer` method in Python.
+- **Faster PET-MAD:** up to 30× faster in the browser (in a worker, on several cores or on WebGPU), with exact forces. Fine-tuned PET models load from a link.
+- **Polyhedra:** much faster on large cells and MD, colour by distortion, volume, tilt or sublattice, shown in the Composition legend, and better at finding corners and cages.
+- **Large trajectories:** GB-sized `.xyz` and ASE `.traj` files load and play. MD uses about half the memory, asks before it goes over the memory limit, and records its settings (Files ▸ Parameters ▸ Run).
+- **Ray tracing:** less noise, correct shadows for see-through objects, and depth of field that can focus on an atom.
+- **Selections:** a click picks the nearest visible object, the selection bar has Atoms, Bonds and Polyhedra tabs, and selections can be saved.
+- **Accuracy warnings:** windows that compute with a potential say the results need checking against DFT. NEP warns at 5 GPa and above.
+
+### Other changes
+
+- Examples gallery (*Browse examples →*)
+- Histograms: group by Wyckoff site, CIF uncertainties, click a bar to highlight its atoms or bonds
+- Atom labels and charges in 3D; CIF uncertainties in Files ▸ Parameters
+- Sites with three or more species are shown correctly, and occupancies are saved
+- Cut Slab (h k l), a trajectory from a phonon mode, and an Extended XYZ download with all frames
+- Camera: lock rotation to an axis, look along a plane's normal, more ground positions
+- One font size for all plots; the Trajectory plot has one panel per quantity
+- Atomistic window: loading and progress bars, and Stop for relaxations
+- Arrows and colour bars: outlines, force arrows scaled by |F|, cleaner ticks
+- Search: type `2x2x2` to build a supercell, or `bonds off` to switch a setting
+- Faster start-up and about 1.4 MB less to download
+- Share links and sessions keep arrows, colour bars, planes and each frame's energy and stress
+- The Wyckoff lock moves nearly symmetric structures onto exact positions
+
+### Fixes
+
+- Jana2006 CIF files load
+- Apply with an empty supercell field no longer deletes all atoms
+- Editing colours or sizes, or measuring, no longer drops the selection highlight
+- A second click no longer starts a second relaxation or collapses the Relax or MD panel
+- PET-MAD no longer hangs on machines with more than 8 cores
+- Force and spin arrows stay on the right atoms during playback
+- The axes gizmo lines up with the Structure bar
+- Polyhedra: none left over after loading a session, no hatching on shared faces, no cut edges, no picking of hidden atoms
+- A saved EOS shows when its row is selected
+- Files over ~512 MB load through Python and MCP
+- The Modify Structure window no longer overwrites edits made elsewhere
+- Changes from scripts and MCP show at once
+- CHGCAR and ELFCAR files load in the background, and a WAVECAR adds to a structure's fields instead of replacing them
+- An atom changed to another element takes that element's colour, and the change is faster on large structures
+- Very fine grids no longer crash the isosurface
+
+
 ## 0.11.0
 
 ### Highlights

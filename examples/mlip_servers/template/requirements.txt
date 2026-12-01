@@ -1,0 +1,4 @@
+# The CrysViz MLIP server comes first, from the repository root: pip install -e '.[mlip-server]'
+# (or pip install 'crysviz[mlip-server]'). Add your model's package below, pinned to
+# the version you tested with.
+websocket-client     # for check_server.py

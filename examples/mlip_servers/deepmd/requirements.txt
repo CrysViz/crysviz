@@ -1,0 +1,7 @@
+# DeePMD-kit with its PyTorch backend (DPA-2/3/4). Checked against
+# deepmd-kit 3.2.0 (Nov 2026). The [torch] extra installs PyTorch; [cpu] or
+# [gpu] are the TensorFlow backend, not needed for the DPA models.
+# The CrysViz MLIP server comes first, from the repository root: pip install -e '.[mlip-server]'
+# (or pip install 'crysviz[mlip-server]'). This file adds the model's package.
+websocket-client     # for check_server.py
+deepmd-kit[torch]~=3.2.0

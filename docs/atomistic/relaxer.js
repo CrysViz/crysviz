@@ -213,9 +213,13 @@ function createFireState(atomStep, cellStep, nAtoms) {
   };
 }
 
-export function applyRelaxStep(structure, efs, fire, targetPressureEvA3 = 0, relaxCell = true) {
-  const activeForces = isWyckoffModeActive(fileBrowser.selectedStructure)
-    ? symmetrizeCartesianVectors(efs.forces, structure.lattice, fileBrowser.selectedStructure)
+// `symmetryStructure`: the structure whose symmetry constrains the step
+// (Wyckoff mode) — the relaxation's own, held by relaxUntilConverged, not
+// whatever row is selected by then.
+export function applyRelaxStep(structure, efs, fire, targetPressureEvA3 = 0, relaxCell = true,
+  symmetryStructure = fileBrowser.selectedStructure) {
+  const activeForces = isWyckoffModeActive(symmetryStructure)
+    ? symmetrizeCartesianVectors(efs.forces, structure.lattice, symmetryStructure)
     : efs.forces;
   const v = fire.velocities;
   const n = structure.positions.length;
@@ -282,8 +286,8 @@ export function applyRelaxStep(structure, efs, fire, targetPressureEvA3 = 0, rel
   const newLattice = M
     ? structure.lattice.map((row) => matVec(M, row))
     : structure.lattice.map((row) => [...row]);
-  if (isWyckoffModeActive(fileBrowser.selectedStructure)) {
-    newPositions = symmetrizeCartesianPositions(newPositions, newLattice, fileBrowser.selectedStructure);
+  if (isWyckoffModeActive(symmetryStructure)) {
+    newPositions = symmetrizeCartesianPositions(newPositions, newLattice, symmetryStructure);
   }
 
   return { lattice: newLattice, positions: newPositions, types: structure.types, keptIndices: structure.keptIndices };
@@ -298,6 +302,10 @@ export function applyStructureToViewer(nepStruct, structure = fileBrowser.select
   structure.atoms.forEach((atom, i) => {
     atom.position = [...frac[i]];
   });
+
+  // A run's working structure that is no longer the one on screen (another
+  // row was selected mid-run): moved, but not drawn over the shown one.
+  if (structure !== fileBrowser.selectedStructure) return;
 
   _viewerUpdateCount += 1;
   const strideDue = _viewerUpdateCount % BOND_TOPOLOGY_STRIDE === 0;
@@ -365,6 +373,9 @@ export async function relaxUntilConverged(nepRunner, initial, opts = {}) {
   // gets converged:false + stopped:true back instead of a half-true verdict.
   const shouldStop = opts.shouldStop ?? (() => false);
   const onStep = opts.onStep ?? (() => {});
+  // The structure whose symmetry constrains the steps, held for the whole
+  // run (see applyRelaxStep).
+  const symmetryStructure = opts.symmetryStructure ?? fileBrowser.selectedStructure;
   const timing = createTimingProfile('Relax');
   const totalStart = performance.now();
   // Run consecutive steps without yielding to the render loop until this many
@@ -411,7 +422,7 @@ export async function relaxUntilConverged(nepRunner, initial, opts = {}) {
     if (shouldStop()) { stopped = true; break; }
 
     t0 = performance.now();
-    current = applyRelaxStep(current, out, fire, targetPressureEvA3, relaxCell);
+    current = applyRelaxStep(current, out, fire, targetPressureEvA3, relaxCell, symmetryStructure);
     timing.updateMs += performance.now() - t0;
 
     if (performance.now() - lastYield >= FRAME_BUDGET_MS) {

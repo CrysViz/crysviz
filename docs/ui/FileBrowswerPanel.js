@@ -1,23 +1,28 @@
 import {app, general, structureShip, fileBrowser} from '../state/store.js';
-import {updateVisualization} from '../core/crystal-viewer.js';
+import { isDiskFrameStore } from '../io/diskFrameStore.js';
+import { filesTableBody, filesTableRows } from './filesTable.js';
+import { keepStatus, keptRowsRemoved } from '../state/keepState.js';
+import {updateVisualization, clearStructureView} from '../core/crystal-viewer.js';
 import { refreshActivePanels, refreshPanelAvailability, rebuildPanel, getPanelPref, setPanelPref } from './panels/PanelManager.js';
 import { swallowClickAfterDrag } from './panels/PanelWindow.js';
 import {createBondLengthControls} from './BondLengthPanel.js';
 import {updateSpins} from '../render/index.js';
 import {updateForces} from '../render/index.js';
+import { ensureArrowRanges } from './ArrowRange.js';
 import {fieldBrowser} from './FieldPanel.js';
-import { setActiveField, updateField, deleteField, disposeOverlayMeshes} from '../render/index.js';
+import { setActiveField, updateField, deleteField, disposeOverlayMeshes, atomLabelTexts} from '../render/index.js';
 import {updateLatticeComparisonPanel, removeLatticeComparisonPopup} from './LatticeComparisonPanel.js';
 import { syncPlanesForSelectedStructure } from './PlanesPanel.js';
-import {StructureContainer, TrajectoryContainer} from '../model/index.js';
+import {Atom, Structure, StructureContainer, TrajectoryContainer, FrameAverage, compositionMismatch, LARGE_DISPLACEMENT} from '../model/index.js';
 import { refreshBackendTheme } from './BackendPanel/BackendTheme.js';
 import { recenterCamera, captureCameraSnapshot, applyCameraSnapshot, fitCameraToCurrentStructure } from './WindowAndSceneControls.js';
 import { notifyActiveStructureChange } from '../state/structures.js';
 import { count as traceCount } from '../debug/debugTrace.js';
-import { generateID } from '../utils/index.js';
+import { generateID, releaseIDs } from '../utils/index.js';
 import { snapshotFeatureToggles, applyFeatureToggles, applyDefaultFeatureToggles } from './FeatureLockModule.js';
 import { captureContainerSizes, applyContainerSizes } from './SizePrefs.js';
-import { captureSelectionSnapshot, restoreSelectionSnapshot } from './SelectAndHighlightModule.js';
+import { captureSelectionSnapshot, restoreSelectionSnapshot, highlightAtomsIn3D } from './SelectAndHighlightModule.js';
+import { promptAverageMoves } from './AverageMovesModal.js';
 
 const rowObjects = new WeakMap();
 
@@ -27,13 +32,13 @@ export function getRowObject(row) {
 
 export function showError(message) {
   errorPanel.textContent = message;
-  errorPanel.style.display = "block";
-  setTimeout(() => (errorPanel.style.display = "none"), 2000);
+  errorPanel.hidden = false;
+  setTimeout(() => { errorPanel.hidden = true; }, 2000);
 }
 
 export function countChecked() {
-  return [...document.querySelectorAll('#objectTable tbody input[type="checkbox"]')]
-    .filter((cb) => cb.checked).length;
+  return [...(filesTableBody()?.querySelectorAll('input[type="checkbox"]') ?? [])]
+    .filter((cb) => /** @type {HTMLInputElement} */ (cb).checked).length;
 }
 
 /** Selection changed. The ≡ selection menu is always openable and each of
@@ -45,15 +50,20 @@ export function updateCombineButtonState() {}
 /** Check or uncheck every row, then re-derive the dependent UI (overlay /
  *  comparison) from the new selection. */
 function setAllRowsChecked(checked) {
-  document
-    .querySelectorAll('#objectTable tbody input[type="checkbox"]')
+  (filesTableBody()?.querySelectorAll('input[type="checkbox"]') ?? [])
     .forEach((cb) => { /** @type {HTMLInputElement} */ (cb).checked = checked; });
   updateCombineButtonState();
   syncOverlayFromCheckboxes();
 }
 
-/** Small centered modal asking for a name; calls onConfirm(name) if confirmed. */
-function openCombineNamePopup(onConfirm) {
+/** Default names of the rows the ≡ menu creates. */
+const COMBINE_DEFAULT_NAME = 'Combined Trajectory';
+const AVERAGE_DEFAULT_NAME = 'Average Structure';
+
+/** Small centered modal asking for a name; calls onConfirm(name) if
+ *  confirmed, else onCancel(). `prompt` labels the field, `defaultName`
+ *  fills it and `confirmLabel` names the confirm button. */
+export function openNamePopup({ prompt, defaultName, confirmLabel, onCancel = () => {} }, onConfirm) {
   const overlay = document.createElement('div');
   overlay.className = 'combine-name-popup-overlay';
 
@@ -61,19 +71,19 @@ function openCombineNamePopup(onConfirm) {
   popup.className = 'cv-fb-popup cv-fb-popup--modal';
 
   const label = document.createElement('div');
-  label.textContent = 'Name for the combined trajectory:';
+  label.textContent = prompt;
   label.className = 'cv-fb-popup-label';
 
   const input = document.createElement('input');
   input.type = 'text';
   input.className = 'combine-name-input cv-fb-popup-input';
-  input.value = 'Combined Trajectory';
+  input.value = defaultName;
 
   const buttonRow = document.createElement('div');
   buttonRow.className = 'cv-fb-popup-btn-row';
 
   const confirmButton = document.createElement('button');
-  confirmButton.textContent = 'Combine';
+  confirmButton.textContent = confirmLabel;
   confirmButton.className = 'cv-fb-popup-btn';
 
   const cancelButton = document.createElement('button');
@@ -92,51 +102,36 @@ function openCombineNamePopup(onConfirm) {
   input.select();
 
   const close = () => overlay.remove();
-  cancelButton.onclick = close;
-  overlay.addEventListener('click', (e) => { if (e.target === overlay) close(); });
+  const cancel = () => { close(); onCancel(); };
+  cancelButton.onclick = cancel;
+  overlay.addEventListener('click', (e) => { if (e.target === overlay) cancel(); });
   const confirm = () => { onConfirm(input.value); close(); };
   confirmButton.onclick = confirm;
   input.addEventListener('keydown', (e) => {
     if (e.key === 'Enter') confirm();
-    if (e.key === 'Escape') close();
+    if (e.key === 'Escape') cancel();
   });
 }
 
-/**
- * Concatenate every checked row's frames (in table order) into one new
- * store-backed trajectory row, appended after the existing rows (originals
- * are kept). Frames may differ in composition between the sources — the
- * per-frame store supports that.
- */
-async function combineCheckedRows(name) {
-  const tbody = document.querySelector('#objectTable tbody');
+/** The checked rows, in table order, and their containers — what the ≡
+ *  menu's Make Trajectory and Average Structure act on. */
+function checkedRowsAndContainers() {
+  const tbody = filesTableBody();
   const rows = tbody ? Array.from(tbody.querySelectorAll('tr')) : [];
   const checkedRows = rows.filter((r) => r.querySelector('input[type="checkbox"]')?.checked);
-  if (checkedRows.length < 2) return;
+  const containers = checkedRows.map((r) => structureShip.container[rows.indexOf(r)]).filter(Boolean);
+  return { tbody, checkedRows, containers };
+}
 
-  const combinedStructures = [];
-  for (const r of checkedRows) {
-    const idx = rows.indexOf(r);
-    const container = structureShip.container[idx];
-    if (!container) continue;
-    // framesSlice materialises store-backed trajectories (and may resolve
-    // asynchronously when frames come from disk). The combined trajectory is
-    // rebuilt from these frames below, so no cloning is needed — and unlike
-    // the old cloneStructure (which shared Atom objects between copies!),
-    // frames of the combined row are fully independent of their sources.
-    const frames = await Promise.resolve(container.framesSlice());
-    combinedStructures.push(...frames);
-  }
-  if (!combinedStructures.length) return;
-
-  const combinedName = (name && name.trim()) ? name.trim() : 'Combined Trajectory';
-  const newRow = createRow({ name: combinedName, traj: combinedStructures.length, step: 1 });
+/** Append `container` as a new row after the existing rows (the sources are
+ *  kept), uncheck the source rows, re-sync the UI derived from the checked
+ *  rows (overlay / comparison) and select the new row. */
+function appendResultRow(tbody, checkedRows, name, container) {
+  const newRow = createRow({ name, traj: container.frameCount, step: 1 });
   tbody.appendChild(newRow);
   structureShip.len += 1;
-  structureShip.container.push(TrajectoryContainer.fromStructures(combinedName, combinedStructures));
+  structureShip.container.push(container);
 
-  // Selected rows have been combined — uncheck them and re-sync the derived
-  // UI state (combine button enablement, comparison structure).
   checkedRows.forEach((r) => {
     const cb = r.querySelector('input[type="checkbox"]');
     if (cb) cb.checked = false;
@@ -147,18 +142,242 @@ async function combineCheckedRows(name) {
   selectRow(newRow);
 }
 
+/** Classic Comparison mode expects exactly one checked row; acting on 3+
+ *  rows while it's on would also trip its own "only one" error. Overlay mode
+ *  has no such limit, so this only guards Comparison. True (and says why)
+ *  when the action must not run. */
+function blockedByComparison(hint) {
+  if (countChecked() > 2 && general.compareModeOn) {
+    showError(`Comparison only supports one structure — turn off Comparison, or ${hint}.`);
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Concatenate every checked row's frames (in table order) into one new
+ * store-backed trajectory row, appended after the existing rows (originals
+ * are kept). Frames may differ in composition between the sources — the
+ * per-frame store supports that.
+ */
+async function combineCheckedRows(name) {
+  const { tbody, checkedRows, containers } = checkedRowsAndContainers();
+  if (checkedRows.length < 2) return;
+
+  const combinedStructures = [];
+  for (const container of containers) {
+    // framesSlice materialises store-backed trajectories (and may resolve
+    // asynchronously when frames come from disk). The combined trajectory is
+    // rebuilt from these frames below, so no cloning is needed — and unlike
+    // the old cloneStructure (which shared Atom objects between copies!),
+    // frames of the combined row are fully independent of their sources.
+    const frames = await Promise.resolve(container.framesSlice());
+    combinedStructures.push(...frames);
+  }
+  if (!combinedStructures.length) return;
+
+  const combinedName = (name && name.trim()) ? name.trim() : COMBINE_DEFAULT_NAME;
+  appendResultRow(tbody, checkedRows, combinedName,
+    TrajectoryContainer.fromStructures(combinedName, combinedStructures));
+}
+
 /** Prompt for a name and combine the checked rows into one trajectory. */
 function makeTrajectoryFromChecked() {
-  const count = countChecked();
-  if (count < 2) return; // guarded by the menu item's disabled state anyway
-  // Classic Comparison mode expects exactly one checked row; combining 3+
-  // rows while it's on would also trip its own "only one" error. Overlay
-  // mode has no such limit, so this only guards Comparison.
-  if (count > 2 && general.compareModeOn) {
-    showError('Comparison only supports one structure — turn off Comparison, or check only two rows to combine.');
+  if (countChecked() < 2) return; // guarded by the menu item's disabled state anyway
+  if (blockedByComparison('check only two rows to combine')) return;
+  openNamePopup({
+    prompt: 'Name for the combined trajectory:',
+    defaultName: COMBINE_DEFAULT_NAME,
+    confirmLabel: 'Combine',
+  }, (name) => combineCheckedRows(name));
+}
+
+/** Frame `i`'s per-atom elements when they are known without waiting, else
+ *  undefined (a frame source that reads from disk; averageCheckedRows then
+ *  checks it when it reads the frame). */
+function frameElementsNow(container, i) {
+  const store = container.store;
+  if (store && typeof store.getFramePhysics === 'function') {
+    const ph = store.getFramePhysics(i);
+    return ph && typeof ph.then !== 'function' ? ph.elements : undefined;
+  }
+  return container.structures[i]?.elements;
+}
+
+/**
+ * Whether the checked rows can be averaged: every frame of every checked row
+ * is pooled, so a single trajectory row is enough; it takes two frames or
+ * more, all with the same atoms in the same order (atoms are matched by
+ * index). Cheap: frames of one file share their elements array.
+ * @returns {{ frames: number, reason: string | null }} reason: why not, or null
+ */
+function averageAvailability(containers) {
+  let frames = 0;
+  let ref = null;
+  for (const container of containers) {
+    for (let i = 0; i < container.frameCount; i++) {
+      const elements = frameElementsNow(container, i);
+      if (!elements) continue;
+      if (!ref) ref = elements;
+      const why = compositionMismatch(ref, elements);
+      if (why) return { frames, reason: why };
+    }
+    frames += container.frameCount;
+  }
+  if (frames < 2) {
+    return { frames, reason: 'Check a trajectory, or two or more structures with the same atoms, to average them.' };
+  }
+  return { frames, reason: null };
+}
+
+/** A new Structure from a FrameAverage result: the mean positions and cell,
+ *  with the first frame's site occupancies. No forces, spins, energy or
+ *  stress — their mean is not the averaged structure's own. */
+function averagedStructure(mean) {
+  const atoms = mean.elements.map((element, i) => new Atom({
+    element,
+    position: mean.positions[i],
+    uuid: generateID([element]),
+    species: mean.species?.[i] ?? null,
+  }));
+  return new Structure({
+    elements: mean.elements,
+    uniqueElements: [...new Set(mean.elements)],
+    lattice: mean.lattice,
+    atoms,
+    periodic: { hash: 'None', wrapped: {} },
+    volumetricFields: null,
+  });
+}
+
+/**
+ * One pass over every frame of every checked row (in table order): the mean
+ * (fractional positions and cell, each position taken at its nearest
+ * periodic image of the first frame's, so an atom crossing a cell face is
+ * averaged about its site) and each atom's largest move, tagged with the row
+ * and step it happens in (model/averageFrames.js). Null, after saying why,
+ * when the frames cannot be averaged.
+ */
+async function averageOfChecked() {
+  const { tbody, checkedRows, containers } = checkedRowsAndContainers();
+  const average = new FrameAverage();
+  for (const container of containers) {
+    // Plain per-frame elements, cell and positions (an atom the user moved
+    // in a frame included) without building a Structure per frame; one row
+    // at a time, so the peak is one row's frames, not all of them.
+    const frames = await Promise.resolve(container.framePhysicsList());
+    for (let step = 0; step < frames.length; step++) {
+      const error = average.add(frames[step], { container, step });
+      if (error) {
+        showError(error);
+        return null;
+      }
+    }
+  }
+  const mean = average.result();
+  if (!mean || mean.frameCount < 2) {
+    // The menu item is greyed out for this; frames that could not be read
+    // when the menu opened end up here.
+    showError('Average Structure needs two frames or more: check a trajectory, or two or more structures.');
+    return null;
+  }
+  return { tbody, checkedRows, mean };
+}
+
+/** How many atoms the large-move warning names; the rest are counted. */
+const MOVES_LISTED = 20;
+
+/** "traj.xyz, frame 3" — a move's row (by its name now) and frame. */
+function describeMoveFrame(where) {
+  const container = where?.container;
+  if (!container) return '';
+  return container.frameCount > 1 ? `${container.fileName}, frame ${where.step + 1}` : container.fileName;
+}
+
+/**
+ * Some atoms move more than LARGE_DISPLACEMENT of a cell axis between frames:
+ * list them (ui/AverageMovesModal.js) and let the user look at each — its row
+ * shown at the frame where it is farthest, the atom glowing as a click on its
+ * row in the Structure window makes it glow. Closing the warning puts back
+ * the row, steps and camera that were shown before.
+ * @param {any} mean a FrameAverage result
+ * @param {string[]} names the atoms' names, as the Structure window gives them
+ * @returns {Promise<boolean>} true: average anyway
+ */
+function confirmLargeMoves(mean, names) {
+  const rowAt = (i) => filesTableRows()[i];
+  const stepBox = (row) => /** @type {HTMLInputElement | null} */ (row?.querySelector('input[type="number"]'));
+  /** What to put back: the row shown, the camera, and every row's step box touched. */
+  let before = null;
+  const show = (index) => {
+    const move = mean.moves[index];
+    const rowIndex = structureShip.container.indexOf(move.where?.container);
+    if (rowIndex < 0) return;
+    if (!before) {
+      before = { rowIndex: fileBrowser.selectedRowIndex, camera: captureCameraSnapshot(), steps: new Map() };
+      const shown = rowAt(before.rowIndex);
+      if (shown) before.steps.set(shown, stepBox(shown)?.value);
+    }
+    const row = rowAt(rowIndex);
+    if (row && !before.steps.has(row)) before.steps.set(row, stepBox(row)?.value);
+    selectStructure(rowIndex, move.where.step);
+    recenterCamera();
+    refreshActivePanels();
+    highlightAtomsIn3D([move.atom]);
+  };
+  const restore = () => {
+    if (!before) return;
+    const { rowIndex, camera, steps } = before;
+    before = null;
+    for (const [row, value] of steps) {
+      const box = stepBox(row);
+      if (box && value != null) box.value = value;
+    }
+    const shown = rowAt(rowIndex);
+    if (shown) selectStructure(rowIndex, (parseInt(stepBox(shown)?.value ?? '1', 10) || 1) - 1);
+    if (camera) applyCameraSnapshot(camera);
+    refreshActivePanels();
+  };
+  const items = mean.moves.map((move) => ({
+    name: names[move.atom] ?? `atom ${move.atom + 1}`,
+    distance: move.distance,
+    fraction: move.fraction,
+    axis: move.axis,
+    where: describeMoveFrame(move.where),
+  }));
+  return promptAverageMoves({
+    frameCount: mean.frameCount, threshold: LARGE_DISPLACEMENT, items, listed: MOVES_LISTED,
+    onShow: show, onClose: restore,
+  });
+}
+
+/**
+ * ≡ ▸ Average Structure: average every frame of every checked row into one
+ * new single-structure row, appended after the existing rows (originals are
+ * kept). Atoms that move far between frames are shown first and the user
+ * decides (confirmLargeMoves); then the name prompt, as for Make Trajectory.
+ */
+async function averageStructureFromChecked() {
+  if (blockedByComparison('check at most two rows to average')) return;
+  const computed = await averageOfChecked();
+  if (!computed) return;
+  const { tbody, checkedRows, mean } = computed;
+  const structure = averagedStructure(mean);
+  const discard = () => releaseIDs(structure.atoms);
+  if (mean.moves.length && !(await confirmLargeMoves(mean, atomLabelTexts(structure)))) {
+    discard();
     return;
   }
-  openCombineNamePopup((name) => combineCheckedRows(name));
+  openNamePopup({
+    prompt: `Name for the average of ${mean.frameCount} frames:`,
+    defaultName: AVERAGE_DEFAULT_NAME,
+    confirmLabel: 'Average',
+    onCancel: discard,
+  }, (name) => {
+    const averageName = (name && name.trim()) ? name.trim() : AVERAGE_DEFAULT_NAME;
+    appendResultRow(tbody, checkedRows, averageName,
+      new StructureContainer({ fileName: averageName, structures: [structure] }));
+  });
 }
 
 /** The currently open ≡ selection dropdown's close fn, or null. Lets a second
@@ -190,12 +409,13 @@ function openSelectionMenu(btn) {
   };
   const onKey = (ev) => { if (ev.key === 'Escape') close(); };
 
-  const addItem = (label, disabled, onSelect) => {
+  const addItem = (label, disabled, onSelect, title = '') => {
     const item = document.createElement('button');
     item.type = 'button';
     item.className = 'cv-panel-menu-item';
     item.textContent = label;
     item.disabled = disabled;
+    if (title) item.title = title;
     if (!disabled) {
       item.addEventListener('click', () => { close(); onSelect(); });
     }
@@ -211,6 +431,11 @@ function openSelectionMenu(btn) {
   addItem('Select all', false, () => setAllRowsChecked(true));
   addSep();
   addItem('Make Trajectory', checked < 2, makeTrajectoryFromChecked);
+  // Greyed out with the reason as its tooltip: fewer than two frames, or
+  // frames whose atoms differ (count or species order).
+  const average = averageAvailability(checkedRowsAndContainers().containers);
+  addItem('Average Structure', average.reason !== null, averageStructureFromChecked,
+    average.reason ?? `Mean atom positions and cell over the ${average.frames} frames of the checked rows`);
 
   document.body.appendChild(menu);
   // Anchor under the ≡ button, kept inside the viewport (measure after append).
@@ -245,7 +470,7 @@ export function initCombineTrajectoriesButton() {
 function nextCopyName(sourceName) {
   const suffix = `_${sourceName}`;
   let n = 0;
-  for (const el of document.querySelectorAll('#objectTable tbody tr .name-inner')) {
+  for (const el of filesTableBody()?.querySelectorAll('tr .name-inner') ?? []) {
     const name = el.textContent ?? '';
     if (!name.startsWith('copy_') || !name.endsWith(suffix)) continue;
     const index = name.slice('copy_'.length, name.length - suffix.length);
@@ -287,6 +512,17 @@ export function renameRow(row, name) {
   obj.name = trimmed;
   row.querySelector('.name-inner').textContent = trimmed;
   row.querySelector('.name-scroll').textContent = trimmed;
+  for (const fn of rowRenameListeners) {
+    try { fn(row, trimmed); } catch (err) { console.warn('row rename listener failed', err); }
+  }
+}
+
+const rowRenameListeners = new Set();
+/** Run fn(row, name) after a row of the Files table is renamed (panels that
+ *  show row names re-label). */
+export function onRowRename(fn) {
+  rowRenameListeners.add(fn);
+  return () => rowRenameListeners.delete(fn);
 }
 
 /** Inline rename: swap the name label for a text input until Enter/blur
@@ -573,16 +809,52 @@ row.querySelector(".copy").addEventListener("click", (e) => {
     e.stopPropagation();
     const rowIndex = Array.from(row.parentElement.children).indexOf(row);
     structureShip.len = structureShip.len - 1;
-    structureShip.container.splice(rowIndex, 1);
+    const [removed] = structureShip.container.splice(rowIndex, 1);
+    releaseContainerIDs(removed);
+    releaseContainerFrames(removed);
     row.remove();
     selectLastAddedRow();
+    // Rebuild the open panels for the new selection, as a row click does: the
+    // Trajectory panel's transport handlers close over the shown container, so
+    // left alone they kept driving (and kept alive) the deleted trajectory.
+    refreshActivePanels();
     // The removed row may have been checked — re-derive combine/comparison state.
     updateCombineButtonState();
     syncOverlayFromCheckboxes();
+    // Kept structures (ui/KeepStructures.js): the list without this row is
+    // written now, not a few seconds later.
+    keptRowsRemoved();
   });
 
   rowObjects.set(row, obj);
   return row;
+}
+
+/** Give a deleted row's registered atom and bond ids back to the global
+ *  usedIDs registry, which otherwise keeps every id ever minted. A store-backed
+ *  trajectory's frames are mostly unmaterialized holes; its live frame's atoms
+ *  carry unregistered ids (a no-op here) but its bonds are registered. */
+function releaseContainerIDs(container) {
+  if (!container) return;
+  const structures = [...(container.structures || [])];
+  if (container._live) structures.push(container._live);
+  for (const s of structures) {
+    if (!s) continue;
+    releaseIDs(s.atoms);
+    releaseIDs(s.bonds);
+  }
+}
+
+/** A deleted row's frames file on disk (io/diskFrameStore.js): closed, and
+ *  removed — unless structures are being kept (ui/KeepStructures.js), which
+ *  removes it once its list no longer names it. */
+function releaseContainerFrames(container) {
+  const store = container?.store;
+  if (!isDiskFrameStore(store)) return;
+  const keeping = keepStatus.enabled && keepStatus.available === true;
+  // Once closed, a file no kept list names is removed (a run's trajectory
+  // deleted while it ran was never in the list, so no list change would).
+  void store.dispose({ keep: keeping }).then(() => { if (keeping) keptRowsRemoved(); });
 }
 
 /** Select a specific row element (its current position in the table decides
@@ -590,6 +862,7 @@ row.querySelector(".copy").addEventListener("click", (e) => {
  *  e.g. a copy inserted right after its source row. */
 function selectRow(row) {
   if (!row) return;
+  const previous = fileBrowser.selectedRow;
   const rowIndex = Array.from(row.parentElement.children).indexOf(row);
   if (fileBrowser.selectedRow) fileBrowser.selectedRow.classList.remove("selected");
   row.classList.add("selected");
@@ -597,13 +870,28 @@ function selectRow(row) {
   row.dataset.index = String(rowIndex);
   fileBrowser.selectedRowIndex = rowIndex;
   updateStructureFromRowAndStep(rowIndex);
+  rebuildWindowsIfRowChanged(previous, row);
+}
+
+/** A selection made in code (a plot point of Lattice Analysis, EOS or the
+ *  phonon windows, the host's select_structure, Shift+↑/↓, a new copy) that
+ *  lands on another row rebuilds the windows for it, as a row click does:
+ *  the Trajectory player and the other rebuilt windows otherwise went on
+ *  showing the row selected before. A frame change within the same row
+ *  (playback, scrubbing, a plot point of the shown trajectory) rebuilds
+ *  nothing. */
+function rebuildWindowsIfRowChanged(previous, row) {
+  if (row !== previous) refreshActivePanels();
 }
 
 export function selectLastAddedRow() {
-  const tbody = document.querySelector("#objectTable tbody");
+  const tbody = filesTableBody();
   if (!tbody) return;
   const rows = tbody.querySelectorAll("tr");
-  if (rows.length === 0) return;
+  if (rows.length === 0) {
+    showNoStructure();
+    return;
+  }
   const row = rows[rows.length - 1];
   if (fileBrowser.selectedRow) fileBrowser.selectedRow.classList.remove("selected");
   row.classList.add("selected");
@@ -614,12 +902,33 @@ export function selectLastAddedRow() {
   updateStructureFromRowAndStep(rowIndex);
 }
 
+/** The last row was deleted: nothing is selected any more. The view, the
+ *  Structure window and the windows that follow the selection (EOS, Lattice
+ *  Analysis, ...) went on showing the deleted structure; now the view is
+ *  empty and they are told there is no active structure. The next structure
+ *  loaded is selected as usual. */
+function showNoStructure() {
+  if (fileBrowser.selectedRow) fileBrowser.selectedRow.classList.remove('selected');
+  fileBrowser.selectedRow = null;
+  fileBrowser.selectedRowIndex = 0;
+  fileBrowser.selectedStructure = null;
+  // As at start-up: no structure shown before the next one (it held on to
+  // the deleted one until another was shown).
+  lastActiveContainer = null;
+  ensureArrowRanges(null); // the force/spin colour ranges belong to no structure now
+  fieldBrowser.setCatalog(null);
+  deleteField();
+  clearStructureView();
+  refreshPanelAvailability();
+  notifyActiveStructureChange();
+}
+
 /** Select the row of `container`, wherever it sits in the table now (the
  *  user may have dragged rows while a run was filling it). Returns false
  *  when the container is not in the list. */
 export function selectContainer(container) {
   const index = structureShip.container.indexOf(container);
-  const row = document.querySelectorAll('#objectTable tbody tr')[index];
+  const row = filesTableRows()[index];
   if (index < 0 || !row) return false;
   selectRow(row);
   return true;
@@ -783,7 +1092,7 @@ export function overlayEntryLabel(entry) {
  * @returns {Array<{row: HTMLElement, rowIndex: number, name: string, step: number, steps: number}>}
  */
 export function tickedStructureRows() {
-  const rows = /** @type {HTMLElement[]} */ ([...document.querySelectorAll('#objectTable tbody tr')]);
+  const rows = /** @type {HTMLElement[]} */ (filesTableRows());
   return rows.map((row, rowIndex) => ({ row, rowIndex }))
     .filter(({ row }) => /** @type {HTMLInputElement|null} */ (row.querySelector('input[type="checkbox"]'))?.checked)
     .map(({ row, rowIndex }) => ({
@@ -837,7 +1146,7 @@ function setErrorText(elementId, text) {
   const el = document.getElementById(elementId);
   if (!el) return;
   el.textContent = text || '';
-  el.style.display = text ? 'block' : 'none';
+  el.hidden = !text;
 }
 
 /** Push the main structure's lattice + every overlay entry's lattice into the
@@ -961,7 +1270,7 @@ function reconcileOverlayEntries(checkedRows, defaultOpacity) {
  * would recurse back into rebuildPanel.
  */
 export function syncOverlayFromCheckboxes() {
-  const tbody = document.querySelector('#objectTable tbody');
+  const tbody = filesTableBody();
   const rows = tbody ? Array.from(tbody.querySelectorAll('tr')) : [];
   const checkedRows = rows.filter((r) => r.querySelector('input[type="checkbox"]')?.checked);
 
@@ -1104,7 +1413,7 @@ function applyRowStepChange(rowIndex) {
 
 // Function to update structure data from a row and its step input
 function updateStructureFromRowAndStep(rowIndex) {
-  const stepInput = document.querySelector(`#objectTable tbody tr:nth-child(${rowIndex + 1}) input[type="number"]`);
+  const stepInput = /** @type {HTMLInputElement} */ (filesTableRows()[rowIndex]?.querySelector('input[type="number"]'));
   const step = parseInt(stepInput.value, 10) - 1;
   const container = structureShip.container[rowIndex];
   fileBrowser.stepInput = step;
@@ -1162,10 +1471,10 @@ function finishFrameSwitch(container, step, structure, rowChanged) {
   if (container !== lastActiveContainer) applyContainerSizes(container);
   syncPlanesForSelectedStructure();
   refreshBackendTheme();
-  let spins = fileBrowser.selectedStructure.spins?.map(spin => spin.vector ?? null) ?? null;
-  if (spins != null && general.spinsActive) updateSpins();
-  let forces = fileBrowser.selectedStructure.forces?.map(forces => forces.vector ?? null) ?? null;
-  if (forces != null && general.forcesActive) updateForces();
+  // The colour ranges belong to this structure before anything is coloured
+  // (ui/ArrowRange.js): its stored range, else its Auto Range — not
+  // whatever the previous structure (or the default 0 .. 2) left behind.
+  ensureArrowRanges(structure);
   // Point the field browser at the newly selected structure's catalog. Going
   // through the catalog rather than the flat `fields` array matters for proxy
   // formats: a WAVECAR's `fields` is empty until a band is expanded, but the
@@ -1196,6 +1505,11 @@ function finishFrameSwitch(container, step, structure, rowChanged) {
   rebuildPanel('polyhedra');
   refreshOverlayLatticePlots(); // only updates if the lattice-overlay popup is on
   updateVisualization({reRenderAtoms: true, reRenderBonds: true, reRenderField: true, reRenderComposition: true});
+  // Arrows after updateVisualization, which computes this frame's atom
+  // positions (periodic.visibleWrapped): drawn before it, they sat where the
+  // atoms were in the previously shown step.
+  if (structure.spins?.length && general.spinsActive) updateSpins();
+  if (structure.forces?.length && general.forcesActive) updateForces();
 
   if (rowChanged) {
     if (!app.cameraLocked) {
@@ -1241,16 +1555,17 @@ function finishFrameSwitch(container, step, structure, rowChanged) {
  * file-browser row (and setting its step). `rowIndex` is the container index
  * (see getContainers()/getStructures()); `step` is the 0-based frame within it.
  * Updates the browser highlight + 3D view and fires the active-structure
- * change. Returns false if the row/step is out of range. Intended for addons
+ * change; on another row, the windows are rebuilt for it as on a row click.
+ * Returns false if the row/step is out of range. Intended for addons
  * that map their own UI (e.g. an EOS E–V point) to a loaded structure.
  */
 export function selectStructure(rowIndex, step = 0) {
-  const tbody = document.querySelector('#objectTable tbody');
-  const rows = tbody ? tbody.querySelectorAll('tr') : [];
+  const rows = filesTableRows();
   const container = structureShip.container[rowIndex];
   if (rowIndex < 0 || rowIndex >= rows.length || !container) return false;
   const clampedStep = Math.max(0, Math.min(step, container.structures.length - 1));
   const row = rows[rowIndex];
+  const previous = fileBrowser.selectedRow;
   const stepInput = row.querySelector('input[type="number"]');
   if (stepInput) stepInput.value = String(clampedStep + 1); // step is 1-based in the UI
   if (fileBrowser.selectedRow) fileBrowser.selectedRow.classList.remove('selected');
@@ -1259,6 +1574,7 @@ export function selectStructure(rowIndex, step = 0) {
   fileBrowser.selectedRow = row;
   fileBrowser.selectedRowIndex = rowIndex;
   updateStructureFromRowAndStep(rowIndex);
+  rebuildWindowsIfRowChanged(previous, row);
   return true;
 }
 
@@ -1269,8 +1585,7 @@ export function selectStructure(rowIndex, step = 0) {
  * Shift+Arrow keyboard shortcut. No-op if fewer than two structures are loaded.
  */
 export function selectAdjacentStructure(delta) {
-  const tbody = document.querySelector('#objectTable tbody');
-  const rows = tbody ? tbody.querySelectorAll('tr') : [];
+  const rows = filesTableRows();
   if (rows.length < 2) return false;
   const current = fileBrowser.selectedRowIndex ?? 0;
   const next = ((current + delta) % rows.length + rows.length) % rows.length;

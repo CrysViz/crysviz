@@ -13,6 +13,7 @@
 // in effect at a time. Enabling this one turns Overlay off, and vice versa.
 
 import { general, fileBrowser } from '../state/store.js';
+import { filesTableBody } from './filesTable.js';
 import { removeLatticeComparisonPopup } from './LatticeComparisonPanel.js';
 import { updateVisualization } from '../core/crystal-viewer.js';
 import { syncOverlayFromCheckboxes, refreshOverlayLatticePlots } from './FileBrowswerPanel.js';
@@ -55,17 +56,18 @@ export function addCompPanel(container) {
   const comparisonError = document.createElement("div");
   comparisonError.id = "comparisonErrorField";
   comparisonError.className = "cmp-comparison-error";
+  comparisonError.hidden = true;
   if (general.compareModeOn && fileBrowser.overlayEntries.length === 0) {
     // Distinguish "nothing checked" from "too many checked" the same way
     // syncOverlayFromCheckboxes does — both leave overlayEntries empty, so
     // that alone can't tell them apart (a rebuild right after a ">1 checked"
     // error would otherwise clobber it back to the generic "select a
     // structure" message).
-    const checkedCount = document.querySelectorAll('#objectTable tbody input[type="checkbox"]:checked').length;
+    const checkedCount = filesTableBody()?.querySelectorAll('input[type="checkbox"]:checked').length ?? 0;
     comparisonError.textContent = checkedCount > 1
       ? 'Only one structure can be selected for comparison.'
       : 'Please select a structure to compare to.';
-    comparisonError.style.display = 'block';
+    comparisonError.hidden = false;
   }
   container.appendChild(comparisonError);
 

@@ -1,4 +1,5 @@
-// EOS plots window ('eosPlots'): the E-V / P-V plot cards in their own
+// EOS plots window ('eosPlots'): the E-V / P-V plot cards (and, while
+// Compare EOS shows it, the ΔH vs P card) in their own
 // ordinary panel window, defaulting to the wide side dock. It is NOT opened
 // by hand — EOSPanel.js (the controls window in the main dock) opens it
 // whenever there is something to show (a dataset was loaded / re-fit) and
@@ -11,6 +12,7 @@
 
 import { togglePlotTheme, exportPlotAsPNG, resizePlot } from '../eos/eosPlots.js';
 import { expandSplitItem, closeExpandedSplitItem } from './panels/SideDock.js';
+import { getPanelPref, setPanelPref } from './panels/PanelManager.js';
 
 let redrawHandler = null; // (plotId) => Promise<void>
 let showErrorPlots = true; // the P-V card's "Show Error Plots" mini toggle
@@ -26,6 +28,17 @@ export function setRedrawHandler(fn) {
  *  EOSPanel.js's redraw() when building the P-V plot's context. */
 export function getShowErrorPlots() {
   return showErrorPlots;
+}
+
+/** Whether the P-V card is drawn flipped, as V(P) (its "V vs P" mini
+ *  toggle; remembered across reloads) — read by EOSPanel.js's redraw(). */
+export function getFlipPV() {
+  return !!getPanelPref('eosPlotFlipPV');
+}
+
+/** The P-V card's heading, by its orientation. */
+function pvHeading() {
+  return getFlipPV() ? 'V vs P' : 'P vs V';
 }
 
 /** Show/hide one plot's card (e.g. the E-V plot when a dataset has no energy
@@ -50,28 +63,47 @@ export function addEOSPlotsPanel(target = 'cvPanelBody-eosPlots') {
         <div id="ev-plot" class="split-item-body"></div>
         <button type="button" class="split-item-close-btn" data-split-action="close" title="Close expanded view">✕</button>
         <div class="split-item-actions">
-          <button type="button" class="split-item-action-btn" data-split-action="theme" data-split-item="ev-plot" title="Toggle light/dark">🌓︎</button>
-          <button type="button" class="split-item-action-btn" data-split-action="export" data-split-item="ev-plot" title="Export PNG">📥</button>
-          <button type="button" class="split-item-action-btn" data-split-action="expand" data-split-item="ev-plot" title="Expand">⛶</button>
+          <button type="button" class="split-item-action-btn" data-split-action="theme" data-split-item="ev-plot" title="Toggle light/dark"></button>
+          <button type="button" class="split-item-action-btn" data-split-action="export" data-split-item="ev-plot" title="Export PNG"></button>
+          <button type="button" class="split-item-action-btn" data-split-action="expand" data-split-item="ev-plot" title="Expand"></button>
         </div>
       </div>
       <div class="split-item" id="pv-plot-wrapper">
-        <h4>P vs V</h4>
+        <h4 class="eos-pv-heading">${pvHeading()}</h4>
         <div id="pv-plot" class="split-item-body"></div>
         <button type="button" class="split-item-close-btn" data-split-action="close" title="Close expanded view">✕</button>
         <div class="split-item-actions eos-plot-actions-split">
-          <label class="eos-mini-toggle toggle_row toggle_container">
-            <span class="toggle_switch">
-              <input type="checkbox" id="eosErrorPlotsToggleMini" data-split-action="toggle-error-plots" ${showErrorPlots ? 'checked' : ''}>
-              <span class="toggle_slider"></span>
-            </span>
-            <span class="toggle_text">Show Error Plots</span>
-          </label>
-          <div class="eos-plot-actions-right">
-            <button type="button" class="split-item-action-btn" data-split-action="theme" data-split-item="pv-plot" title="Toggle light/dark">🌓︎</button>
-            <button type="button" class="split-item-action-btn" data-split-action="export" data-split-item="pv-plot" title="Export PNG">📥</button>
-            <button type="button" class="split-item-action-btn" data-split-action="expand" data-split-item="pv-plot" title="Expand">⛶</button>
+          <div class="eos-plot-toggles">
+            <label class="eos-mini-toggle toggle_row toggle_container">
+              <span class="toggle_switch">
+                <input type="checkbox" id="eosErrorPlotsToggleMini" data-split-action="toggle-error-plots" ${showErrorPlots ? 'checked' : ''}>
+                <span class="toggle_slider"></span>
+              </span>
+              <span class="toggle_text">Show Error Plots</span>
+            </label>
+            <label class="eos-mini-toggle toggle_row toggle_container" title="Draw volume against pressure (pressure across) instead of pressure against volume">
+              <span class="toggle_switch">
+                <input type="checkbox" id="eosFlipPVToggle" data-split-action="toggle-flip-pv" ${getFlipPV() ? 'checked' : ''}>
+                <span class="toggle_slider"></span>
+              </span>
+              <span class="toggle_text">V vs P</span>
+            </label>
           </div>
+          <div class="eos-plot-actions-right">
+            <button type="button" class="split-item-action-btn" data-split-action="theme" data-split-item="pv-plot" title="Toggle light/dark"></button>
+            <button type="button" class="split-item-action-btn" data-split-action="export" data-split-item="pv-plot" title="Export PNG"></button>
+            <button type="button" class="split-item-action-btn" data-split-action="expand" data-split-item="pv-plot" title="Expand"></button>
+          </div>
+        </div>
+      </div>
+      <div class="split-item" id="dh-plot-wrapper" hidden>
+        <h4>ΔH vs P</h4>
+        <div id="dh-plot" class="split-item-body"></div>
+        <button type="button" class="split-item-close-btn" data-split-action="close" title="Close expanded view">✕</button>
+        <div class="split-item-actions">
+          <button type="button" class="split-item-action-btn" data-split-action="theme" data-split-item="dh-plot" title="Toggle light/dark"></button>
+          <button type="button" class="split-item-action-btn" data-split-action="export" data-split-item="dh-plot" title="Export PNG"></button>
+          <button type="button" class="split-item-action-btn" data-split-action="expand" data-split-item="dh-plot" title="Expand"></button>
         </div>
       </div>
     </div>
@@ -93,6 +125,11 @@ export function addEOSPlotsPanel(target = 'cvPanelBody-eosPlots') {
     } else if (action === 'toggle-error-plots') {
       showErrorPlots = /** @type {HTMLInputElement} */ (btn).checked;
       safeRedraw('pv-plot');
+    } else if (action === 'toggle-flip-pv') {
+      setPanelPref('eosPlotFlipPV', /** @type {HTMLInputElement} */ (btn).checked);
+      const heading = container.querySelector('.eos-pv-heading');
+      if (heading) heading.textContent = pvHeading();
+      safeRedraw('pv-plot');
     } else if (action === 'expand') {
       expandSplitItem(btn.closest('.split-item'));
       safeRedraw(itemId);
@@ -100,6 +137,7 @@ export function addEOSPlotsPanel(target = 'cvPanelBody-eosPlots') {
       closeExpandedSplitItem();
       safeRedraw('ev-plot');
       safeRedraw('pv-plot');
+      safeRedraw('dh-plot');
     }
   });
 
@@ -113,6 +151,7 @@ export function addEOSPlotsPanel(target = 'cvPanelBody-eosPlots') {
     resizeRaf = requestAnimationFrame(() => {
       resizePlot('ev-plot');
       resizePlot('pv-plot');
+      resizePlot('dh-plot');
     });
   });
   plotResizeObserver.observe(container.querySelector('.cv-plot-stack'));

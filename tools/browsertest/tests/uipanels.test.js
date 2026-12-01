@@ -63,15 +63,17 @@ async function expandPanel(page, id) {
   const { CRYSVIZ_VERSION } = await page.evaluate(() => import('./version.js'));
   H.check('About dialog shows the version from docs/version.js',
     aboutVersion === CRYSVIZ_VERSION, `${aboutVersion} vs ${CRYSVIZ_VERSION}`);
+  // The close hides the dialog after its 160 ms fade: wait for it, not a
+  // fixed time (a busy machine runs the timer late).
+  const aboutHidden = (hidden) => page.waitForFunction((hidden) =>
+    document.getElementById('aboutOverlay')?.hasAttribute('hidden') === hidden, hidden, { timeout: 3000 })
+    .then(() => true).catch(() => false);
   await page.keyboard.press('Escape');
-  await page.waitForTimeout(220);
-  H.check('Escape closes the About dialog', await page.evaluate(() =>
-    document.getElementById('aboutOverlay')?.hasAttribute('hidden')));
+  H.check('Escape closes the About dialog', await aboutHidden(true));
 
   await H.clickById(page, 'aboutTrigger');
   await page.waitForTimeout(100);
-  H.check('logo still opens the same About dialog', await page.evaluate(() =>
-    !document.getElementById('aboutOverlay')?.hasAttribute('hidden')));
+  H.check('logo still opens the same About dialog', await aboutHidden(false));
   await H.clickById(page, 'aboutClose');
   await page.waitForTimeout(220);
 
@@ -237,7 +239,7 @@ async function expandPanel(page, id) {
 
   // --- background picker toggle + in-panel swatch --------------------------------
   // The dot is off by default; the toggle must flip it either way and back.
-  const dotShown = () => page.evaluate(() => document.getElementById('backgroundDot').style.display !== 'none');
+  const dotShown = () => page.evaluate(() => !document.getElementById('backgroundDot').hidden);
   const dotBefore = await dotShown();
   await H.clickById(page, 'backgroundDotToggle');
   const dotFlipped = (await dotShown()) !== dotBefore;
@@ -324,12 +326,13 @@ async function expandPanel(page, id) {
   // The old "Lattice Parameters" (a/b/c/α/β/γ + Volume) section was removed —
   // that cell is now edited through the Modify Structure panel's lattice
   // inputs. "Order Structure" (build an ordered approximant of a disordered
-  // cell) was added by the fractional-occupation work, so the panel now reads
-  // Supercell/Vacuum/Order Structure/Transformation.
+  // cell) was added by the fractional-occupation work, and "Cut Slab (h k l)"
+  // (the slab cutter build_slab shares) beside Vacuum. Lattice Transformation
+  // follows Active Cell Boundary: both reshape the cell itself.
   H.check('Cell: flip-outs replaced by flat headlines',
     cell.flipouts === 0
       && JSON.stringify(cell.headlines)
-        === JSON.stringify(['Supercell', 'Active Cell Boundary', 'Vacuum', 'Order Structure', 'Lattice Transformation']),
+        === JSON.stringify(['Supercell', 'Active Cell Boundary', 'Lattice Transformation', 'Vacuum', 'Cut Slab (h k l)', 'Order Structure']),
     JSON.stringify(cell));
   H.check('Cell: remaining sections\' content visible',
     cell.supercellVisible && cell.transformVisible, JSON.stringify(cell));

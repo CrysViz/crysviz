@@ -1,4 +1,4 @@
-import { app, general, groups, measurements, fileBrowser, structureShip } from '../state/store.js';
+import { app, general, groups, measurements, fileBrowser, structureShip, capturePolyhedraColourState, applyPolyhedraColourState } from '../state/store.js';
 
 /** Deep copy of a sparse style-store object, or undefined when empty/absent
  *  (keeps captured sessions small). */
@@ -95,26 +95,29 @@ function captureFields(structure) {
   };
 }
 import * as THREE from '../external/three/three.module.js';
-import { parsePOSCAR, initializeUIOnLoad } from './StructureInputModule.js';
+import { initializeWithPOSCAR, initializeUIOnLoad } from './StructureInputModule.js';
 import { readPOSCAR } from '../io/ReadPOSCARModule.js';
 import {
-  StructureContainer, TrajectoryContainer, Field, FieldContainer, Force, Spin,
-  getIsosurfaceMaterialSettings, setIsosurfaceMaterialSettings,
+  StructureContainer, TrajectoryContainer, Field, FieldContainer, Force, Spin, Stress,
+  cleanDataSource, dataSourceOf, getIsosurfaceMaterialSettings, setIsosurfaceMaterialSettings,
   applyMaterialSettingsToStoredIsosurfaces,
 } from '../model/index.js';
 import { updateAtoms } from '../render/index.js';
-import { rebuildBonds, updatePolyhedra, setActivePipeline, updateGroundPlane, setActiveField, updateField, updateForces, updateSpins, removeForces, removeSpins, setCelOutlineColor } from '../render/index.js';
+import { rebuildBonds, updatePolyhedra, holdPolyhedra, releasePolyhedra, ensureActivePipeline, holdRendering, updateGroundPlane, setActiveField, updateField, updateForces, updateSpins, removeForces, removeSpins, setCelOutlineColor } from '../render/index.js';
 import { showTrajectoryFrame } from './TrajectoryPanel.js';
+import { cleanGroundDirection } from '../render/groundDirection.js';
 import { fieldBrowser } from './FieldPanel.js';
 import { addDistanceMeasurement, addAngleMeasurement, serializeMeasurementRef } from '../render/MeasurementModule.js';
 import { serializeCifErrors, restoreCifErrors } from '../model/cifErrors.js';
+import { siteSpeciesRecord, restoreSiteSpecies } from '../model/siteSpecies.js';
 import { createBondLengthControls } from './BondLengthPanel.js';
 import { rebuildRenderPipelineMenu } from './ColorPanel.js';
-import { sizeValueToSlider, ATOM_SIZE_RANGE, BOND_RADIUS_RANGE, GROUND_OFFSET_RANGE, GROUND_SIZE_RANGE } from './ControlsWiring.js';
-import { revealFeaturePanels, refreshPanelAvailability } from './panels/PanelManager.js';
+import { sizeValueToSlider, ATOM_SIZE_RANGE, BOND_RADIUS_RANGE, GROUND_OFFSET_RANGE, GROUND_SIZE_RANGE, dofApertureToSlider, DOF_DEPTH_RANGE } from './ControlsWiring.js';
+import { revealFeaturePanels, refreshPanelAvailability, openPanel } from './panels/PanelManager.js';
 import { fracToCart, cartToFractional, normalizeFractional } from '../math/index.js';
 import { updateAxesGizmoWidth, switchCameraType, resizeRenderer, applyCameraSnapshot } from './WindowAndSceneControls.js';
 import { getContrastingBorder } from './BackgroundPicker.js';
+import { syncSceneTone } from './SceneTone.js';
 import { showShareLink, promptSharePassword } from './ShareLinkModal.js';
 import {
   bytesToB64URL, b64URLToBytes, bytesToBase32, base32ToBytes,
@@ -124,6 +127,13 @@ import {
 import { encodeCompact, expandCompact, compactReference } from '../io/share/shareCodec.js';
 import { fetchAlexandriaStructure, fetchOptimadeStructure } from '../io/OptimadeModule.js';
 import { wasLaunchedByHost } from '../host/BrowserHost.js';
+import { setLoadStep, finishLoadProgress, nextPaint, isLoadProgressShown } from './BootProgress.js';
+import { listActiveColorBars } from './ColorBarRegistry.js';
+import { captureStructurePrefField, restoreStructurePrefField } from '../state/structurePrefs.js';
+import { getContainerForStructure } from '../state/structures.js';
+import { sanitizeEOSRecord } from '../eos/eosRecord.js';
+import { DiskFrameStore, isDiskFrameStore } from '../io/diskFrameStore.js';
+import { sanitizeRunRecords } from '../model/runRecords.js';
 
 // Share links carry their payload in the URL fragment, which browsers never
 // send to the server — so there is no server URL limit (crysviz.org answers 414
@@ -135,8 +145,254 @@ const URL_CONFIRM_CHARS = 64000;
 let lastRestorePromise = Promise.resolve();
 
 // ---------------------------------------------------------------------------
+// Colour bars (ColorBarWidget.js): Forces, Spins, the Atoms (by force) /
+// Bonds (by length) bars of the Colors window, and the Planes bar.
+// ---------------------------------------------------------------------------
+//
+// Each keeps its layout in `general` (store.js: <id>ColorBarOrientation,
+// …FlipSide, …Floating, …FloatPos — an anchor —, …Locked, <id>LegendText, and
+// the shared colorBarSize), which its window writes only when the bar is torn
+// down, so a capture reads the live bar first. Shared and saved as flat
+// display settings, as the share codec takes plain values and number maps
+// only: the floating position as {x, y, r, b}, offsets from #view's left or
+// right (r: 1) and top or bottom (b: 1) edge. A legend left at its default
+// text is saved as null. The Planes bar's legend, colour map and range belong
+// to each plane and travel with the planes (display.planes), so only its
+// layout is here (legend: false) — and, like the planes, only in .crysviz
+// sessions, not in share links.
+//
+// Restoring them never fails a load: a bar that cannot take the settings (a
+// stale cached widget, an older build) is skipped and logged.
+
+const COLOR_BARS = [
+  { id: 'force', legend: 'Force (eV/Å)' },
+  { id: 'spin', legend: 'Spin (\u03bcB)' },
+  { id: 'atom', legend: 'Atom Force (eV/Å)' },
+  { id: 'bond', legend: 'Bond Length (Å)' },
+  { id: 'plane', legend: false },
+];
+const MAX_LEGEND = 256;
+const MAX_ANCHOR_OFFSET = 20000;
+
+/** A bar's floating anchor (ColorBarDrag.js) as a number map, or null. */
+function anchorToShare(a) {
+  if (!a || !Number.isFinite(a.offsetX) || !Number.isFinite(a.offsetY)) return null;
+  return {
+    x: Math.round(a.offsetX), y: Math.round(a.offsetY),
+    r: a.edgeX === 'right' ? 1 : 0, b: a.edgeY === 'bottom' ? 1 : 0,
+  };
+}
+
+/** …and back (untrusted: bounded), or null. */
+function anchorFromShare(p) {
+  if (!p || typeof p !== 'object' || !Number.isFinite(p.x) || !Number.isFinite(p.y)) return null;
+  const clamp = (v) => Math.min(Math.max(v, -MAX_ANCHOR_OFFSET), MAX_ANCHOR_OFFSET);
+  return { edgeX: p.r ? 'right' : 'left', offsetX: clamp(p.x), edgeY: p.b ? 'bottom' : 'top', offsetY: clamp(p.y) };
+}
+
+/** The colour bars' display settings, for captureState(); the Planes bar
+ *  only for a .crysviz session (`planes`). */
+function captureColorBars({ planes = false } = {}) {
+  const live = new Map(listActiveColorBars().map((b) => [b.id, b.instance]));
+  /** @type {Record<string, any>} */
+  const out = {};
+  for (const { id, legend } of COLOR_BARS) {
+    if (id === 'plane' && !planes) continue;
+    const bar = live.get(id);
+    const s = bar?.getSettings();
+    const anchor = bar
+      ? (bar.isFloating() ? bar.getAnchor() : null)
+      : (general[`${id}ColorBarFloating`] ? general[`${id}ColorBarFloatPos`] : null);
+    const text = s ? s.legend : general[`${id}LegendText`];
+    out[`${id}ColorBarOrientation`] = (s ? s.orientation : general[`${id}ColorBarOrientation`]) === 'vertical' ? 'vertical' : 'horizontal';
+    out[`${id}ColorBarFlipSide`] = !!(s ? s.flipSide : general[`${id}ColorBarFlipSide`]);
+    if (legend !== false) out[`${id}LegendText`] = text == null || text === legend ? null : String(text).slice(0, MAX_LEGEND);
+    out[`${id}ColorBarFloatAt`] = anchorToShare(anchor);
+    out[`${id}ColorBarFloating`] = out[`${id}ColorBarFloatAt`] !== null;
+    out[`${id}ColorBarLocked`] = !!general[`${id}ColorBarLocked`];
+  }
+  // Resizing any bar resizes all; null until one was resized.
+  out.colorBarSize = Number.isFinite(general.colorBarSize) ? Math.round(general.colorBarSize) : null;
+  return out;
+}
+
+/** Put saved colour-bar settings back: into `general` for bars built later,
+ *  and onto any bar on screen now. Absent keys (older files) change nothing. */
+function applyColorBars(display) {
+  const has = (key) => display[key] !== undefined;
+  if (has('colorBarSize')) {
+    const size = display.colorBarSize;
+    general.colorBarSize = Number.isFinite(size) && size > 0 ? size : null;
+  }
+  const live = new Map(listActiveColorBars().map((b) => [b.id, b.instance]));
+  for (const { id, legend } of COLOR_BARS) {
+    const keys = [`${id}ColorBarOrientation`, `${id}ColorBarFlipSide`,
+      `${id}ColorBarFloating`, `${id}ColorBarFloatAt`, `${id}ColorBarLocked`];
+    if (legend !== false) keys.push(`${id}LegendText`);
+    if (!keys.some(has)) continue;
+    const orientation = display[`${id}ColorBarOrientation`] === 'vertical' ? 'vertical' : 'horizontal';
+    const flipSide = display[`${id}ColorBarFlipSide`] === true;
+    const rawText = display[`${id}LegendText`];
+    const text = typeof rawText === 'string' ? rawText.slice(0, MAX_LEGEND) : null;
+    const anchor = display[`${id}ColorBarFloating`] === true ? anchorFromShare(display[`${id}ColorBarFloatAt`]) : null;
+    general[`${id}ColorBarOrientation`] = orientation;
+    general[`${id}ColorBarFlipSide`] = flipSide;
+    if (legend !== false) general[`${id}LegendText`] = text;
+    general[`${id}ColorBarFloating`] = anchor !== null;
+    general[`${id}ColorBarFloatPos`] = anchor;
+    general[`${id}ColorBarLocked`] = display[`${id}ColorBarLocked`] === true;
+    const bar = live.get(id);
+    if (typeof bar?.applySettings !== 'function') continue; // built later: it reads general
+    try {
+      bar.applySettings({
+        floating: anchor !== null, anchor, orientation, flipSide,
+        legend: legend === false ? undefined : (text ?? legend), size: general.colorBarSize ?? undefined,
+      });
+    } catch (err) {
+      console.warn(`Restoring the ${id} colour bar failed`, err);
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Crystal planes (PlanesPanel.js): kept per structure in this browser through
+// state/structurePrefs.js, and through the same capture/restore saved in
+// .crysviz sessions (not in share links) — with each plane's field colour map,
+// range, scale and legend (the Planes colour bar's content).
+// ---------------------------------------------------------------------------
+
+const MAX_PLANES = 64;
+const PLANE_UNSAFE_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+/** Saved planes from a link or file (untrusted): plain records only —
+ *  numbers, booleans, short strings, small arrays and objects — each with
+ *  its params; the Planes window's restorer fills the rest from defaults. */
+function sanitizePlanes(list) {
+  if (!Array.isArray(list)) return null;
+  const clean = (v, depth = 0) => {
+    if (v === null || typeof v === 'boolean') return v;
+    if (typeof v === 'number') return Number.isFinite(v) ? v : undefined;
+    if (typeof v === 'string') return v.length <= 256 ? v : undefined;
+    if (depth >= 3) return undefined;
+    if (Array.isArray(v)) {
+      if (v.length > 64) return undefined;
+      const a = v.map((x) => clean(x, depth + 1));
+      return a.every((x) => x !== undefined) ? a : undefined;
+    }
+    if (typeof v === 'object') {
+      const out = {};
+      for (const [k, x] of Object.entries(v).slice(0, 32)) {
+        if (PLANE_UNSAFE_KEYS.has(k) || k.length > 64) continue;
+        const c = clean(x, depth + 1);
+        if (c !== undefined) out[k] = c;
+      }
+      return out;
+    }
+    return undefined;
+  };
+  return list.slice(0, MAX_PLANES).map((p) => clean(p))
+    .filter((p) => p && typeof p === 'object' && !Array.isArray(p)
+      && p.params && typeof p.params === 'object' && !Array.isArray(p.params));
+}
+
+/**
+ * A link or session that shows forces or spins, or a session with a plane
+ * coloured by a field, opens those windows: they hold the colour bars (and the
+ * controls), which a recipient whose sidebar lacks them would otherwise never
+ * see — arrows with no scale. The Planes window opens on that plane.
+ */
+function revealWindowsForSharedData(structure) {
+  const open = (id) => {
+    try { openPanel(id); } catch (err) { console.warn(`Opening the ${id} window failed`, err); }
+  };
+  if (general.forcesActive && structure?.forces?.length) open('forces');
+  if (general.spinsActive && structure?.spins?.length) open('spins');
+  if ((structure?.planes ?? []).some((p) => p?.visualization === 'Field' && p.field)) {
+    open('planes');
+    import('./PlanesPanel.js').then((m) => m.selectFirstFieldPlane()).catch((err) => console.warn('Selecting the field plane failed', err));
+  }
+}
+
+/** The Atoms (by force) and Bonds (by length) colour scales: range, scale,
+ *  colour map. The Forces/Spins ones are shared already (forceMin, …). */
+function captureColorScales() {
+  return {
+    atomColorMin: general.ForceMin,
+    atomColorMax: general.ForceMax,
+    atomColorScale: general.atomColorScale,
+    atomColorMap: general.atomColorMap ?? null,
+    bondColorMin: general.BondMin,
+    bondColorMax: general.BondMax,
+    bondColorScale: general.bondColorScale,
+    bondColorMap: general.bondsColorMap ?? null,
+  };
+}
+
+function applyColorScales(display) {
+  const num = (v) => (Number.isFinite(v) ? v : null);
+  const scale = (v) => (v === 'log' || v === 'linear' ? v : null);
+  const cmap = (v) => (typeof v === 'string' && /^[A-Za-z][A-Za-z0-9_-]{0,31}$/.test(v) ? v : undefined);
+  const set = (key, v) => { if (v != null) general[key] = v; };
+  set('ForceMin', num(display.atomColorMin));
+  set('ForceMax', num(display.atomColorMax));
+  set('atomColorScale', scale(display.atomColorScale));
+  if (display.atomColorMap === null) general.atomColorMap = null;
+  else set('atomColorMap', cmap(display.atomColorMap));
+  set('BondMin', num(display.bondColorMin));
+  set('BondMax', num(display.bondColorMax));
+  set('bondColorScale', scale(display.bondColorScale));
+  if (display.bondColorMap === null) general.bondsColorMap = null;
+  else set('bondsColorMap', cmap(display.bondColorMap));
+  const live = new Map(listActiveColorBars().map((b) => [b.id, b.instance]));
+  for (const [id, min, max, map, sc] of [
+    ['atom', general.ForceMin, general.ForceMax, general.atomColorMap, general.atomColorScale],
+    ['bond', general.BondMin, general.BondMax, general.bondsColorMap, general.bondColorScale],
+  ]) {
+    const bar = live.get(id);
+    try {
+      if (typeof bar?.setRange === 'function') bar.setRange(min, max);
+      if (typeof bar?.update === 'function') bar.update(map ?? 'heatmap', sc);
+    } catch (err) {
+      console.warn(`Restoring the ${id} colour scale failed`, err);
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Capture
 // ---------------------------------------------------------------------------
+
+/** Per-atom [vx, vy, vz] rows, one per atom. */
+function isVelocityList(list, atomCount) {
+  return Array.isArray(list) && list.length === atomCount && atomCount > 0
+    && list.every(v => Array.isArray(v) && v.length === 3 && v.every(Number.isFinite));
+}
+
+const MAX_PLOT_SERIES = 24;
+
+/**
+ * A container's plot series (TrajectoryPanel.js: step, temperatureK, etotEv,
+ * econsEv, pressure, ...) as plain data: arrays one value per frame, NaN as
+ * null. Null when there is none, or it does not line up with the frames.
+ * Also the reader's sanitizer: a session is outside input.
+ * @param {unknown} series
+ * @param {number} frameCount
+ * @param {{ fromSession?: boolean }} [opts] fromSession: null back to NaN
+ * @returns {Record<string, any[]> | null}
+ */
+function sanitizePlotSeries(series, frameCount, { fromSession = false } = {}) {
+  if (!series || typeof series !== 'object' || Array.isArray(series) || !(frameCount > 0)) return null;
+  /** @type {Record<string, any[]>} */
+  const out = {};
+  let any = false;
+  for (const [key, values] of Object.entries(series).slice(0, MAX_PLOT_SERIES)) {
+    if (!/^[A-Za-z][A-Za-z0-9_]{0,39}$/.test(key) || !Array.isArray(values) || values.length !== frameCount) continue;
+    const clean = values.map(v => (Number.isFinite(v) ? v : (fromSession ? NaN : null)));
+    if (clean.some(Number.isFinite)) any = true;
+    out[key] = clean;
+  }
+  return any ? out : null;
+}
 
 /**
  * Collect the full visual state (structure, colors, display settings, style,
@@ -144,8 +400,14 @@ let lastRestorePromise = Promise.resolve();
  * the panel system's own localStorage. Shared by the Share-URL feature and
  * the .crysviz file download (SavePanel).
  */
-export function captureState({ includeFrames = false, includeFields = false } = {}) {
-  const structure = fileBrowser.selectedStructure;
+export function captureState({
+  includeFrames = false, includeFields = false, structure: shown = null, container = null, includeMeasurements = true,
+  physicsList: givenPhysics = null, diskFramesByReference = false,
+} = {}) {
+  // Another row than the selected one (ui/KeepStructures.js keeps every row):
+  // `structure` is the frame it shows and `container` the row's container.
+  // The measurements on screen belong to the selected row only.
+  const structure = shown ?? fileBrowser.selectedStructure;
   if (!structure) return null;
 
   // Volumetric fields are embedded ONLY in the .crysviz file save (includeFields):
@@ -177,7 +439,7 @@ export function captureState({ includeFrames = false, includeFields = false } = 
   });
 
   // Measurements — labels carry the authoritative userData
-  const measurementData = measurements.measureLabels
+  const measurementData = !includeMeasurements ? [] : measurements.measureLabels
     .map((l) => {
       const data = l.userData;
       if (!data?.type) return null;
@@ -210,15 +472,36 @@ export function captureState({ includeFrames = false, includeFields = false } = 
   // frame (issue #53), and `selectedFrameIndex` records which one is on screen.
   let frames;
   let selectedFrameIndex;
+  let containerSource = null;
+  let eosRecord = null;
+  let containerRuns = /** @type {object[]} */ ([]);
+  let containerSeries = null;
+  let diskFrames = null;
   if (includeFrames) {
-    const activeContainer = structureShip.container?.[fileBrowser.selectedRowIndex];
+    const activeContainer = container ?? structureShip.container?.[fileBrowser.selectedRowIndex];
+    // A trajectory whose frames are in a file on disk (io/diskFrameStore.js),
+    // kept in this browser (ui/KeepStructures.js): the session names the file
+    // instead of copying every frame into it.
+    const byReference = diskFramesByReference && isDiskFrameStore(activeContainer?.store);
     // Through the container seam: a store-backed trajectory serves frame
     // physics from its typed arrays without materialising Structures. The
     // entries carry Spin/Force objects or plain {vector, scaling} records —
     // serializeArrows reads the same fields off both. (A container whose
     // frames live on disk returns a Promise here; the .crysviz save is not
     // wired for that yet and such containers are not constructed today.)
-    const physicsList = activeContainer ? activeContainer.framePhysicsList() : null;
+    const physicsList = byReference ? [] : (givenPhysics ?? (activeContainer ? activeContainer.framePhysicsList() : null));
+    if (physicsList && typeof (/** @type {any} */ (physicsList)).then === 'function') {
+      throw new Error('This trajectory\'s frames are on disk: capture it with captureStateAsync.');
+    }
+    if (byReference) {
+      const last = activeContainer.frameCount - 1;
+      const velocities = activeContainer.frameVelocities?.(last) ?? null;
+      diskFrames = {
+        ...activeContainer.store.describe(),
+        ...(isVelocityList(velocities, activeContainer.store.elementsTable?.[activeContainer.store.meta[last]?.e]?.length ?? -1)
+          ? { velocities: { step: last, values: velocities } } : {}),
+      };
+    }
     const entries = Array.isArray(physicsList) && physicsList.length
       ? physicsList
       : [{
@@ -227,25 +510,78 @@ export function captureState({ includeFrames = false, includeFields = false } = 
         positions: structure.atoms.map(a => [...a.position]),
         forces: structure.forces?.length ? structure.forces : null,
         spins: structure.spins?.length ? structure.spins : null,
+        species: siteSpeciesRecord(structure.atoms.map(a => a.species)),
+        energy: structure.energy,
+        stress: structure.stress?.tensor ?? null,
+        dataSource: dataSourceOf(structure),
+        velocities: structure.velocities ?? null,
       }];
-    frames = entries.map(frame => ({
+    const lastFrame = entries.length - 1;
+    frames = entries.map((frame, i) => ({
       elements: frame.elements,
       lattice: frame.lattice,
       positions: frame.positions,
+      // Mixed / partially occupied sites (model/siteSpecies.js): sparse,
+      // only when the frame has any.
+      ...(frame.species ? { species: frame.species } : {}),
       ...(frame.forces?.length ? { forces: serializeArrows(frame.forces) } : {}),
       ...(frame.spins?.length ? { spins: serializeArrows(frame.spins, true) } : {}),
+      // The frame's energy (eV) and stress (eV/Å³, compression positive,
+      // model/Stress.js — the pressure is its trace/3), when it has them, and
+      // the frame's own source when a computation in the app gave them
+      // (the file's is `dataSource` below).
+      ...(Number.isFinite(frame.energy) ? { energy: frame.energy } : {}),
+      ...(isStressTensor(frame.stress) ? { stress: frame.stress.map(r => [...r]) } : {}),
+      ...(cleanDataSource(frame.dataSource) ? { dataSource: cleanDataSource(frame.dataSource) } : {}),
+      // The MD velocities (Å/fs) of the last frame, so "Continue MD" can go on
+      // from it after the session is opened again (state v2.17+). Only the
+      // last frame: every frame of an MD run has them, and only the tip is
+      // ever continued.
+      ...(i === lastFrame && isVelocityList(frame.velocities, frame.positions.length)
+        ? { velocities: frame.velocities.map(v => [...v]) } : {}),
     }));
+    if (byReference) frames = [];
     selectedFrameIndex = Math.max(0, activeContainer ? activeContainer.frameIndexOf(structure) : 0);
+    // Where the file's energies, forces and stress came from ("VASP").
+    containerSource = cleanDataSource(activeContainer?.dataSource);
+    // What an MD run or relaxation in the app ran with: time step, ensemble,
+    // thermostat, steps, target pressure, potential, ... (model/runRecords.js).
+    containerRuns = sanitizeRunRecords(activeContainer?.runs);
+    // An EOS trajectory's fit (eos/eosRecord.js), when it still matches the
+    // frames being saved.
+    eosRecord = sanitizeEOSRecord(activeContainer?.eos, frames.length);
+    // The trajectory plot's per-frame series of an MD run or relaxation
+    // (temperature, conserved energy, ...; state v2.17+), which the frames
+    // alone cannot give back.
+    containerSeries = sanitizePlotSeries(activeContainer?.plotSeries, byReference ? activeContainer.frameCount : frames.length);
   }
 
   // The errors read from a CIF (model/cifErrors.js), for the viewed
   // structure, aligned with its atoms (`frames[selectedFrameIndex]` or
   // `structure`). Sparse: only when there are any.
   const cifErrors = serializeCifErrors(structure);
+  // Site occupancies of the viewed structure for the frame-less capture (the
+  // frames carry their own).
+  const viewedSpecies = frames ? null : siteSpeciesRecord(structure.atoms.map(a => a.species));
+  const polyhedraColour = capturePolyhedraColourState();
 
   return {
-    version: '2.16',
+    version: '2.18',
     ...(frames ? { frames, selectedFrameIndex } : {}),
+    // Kept trajectories only (never a downloaded file): the frames file.
+    ...(diskFrames ? { diskFrames } : {}),
+    ...(containerSource ? { dataSource: containerSource } : {}),
+    // Optional, .crysviz only: the EOS fit an EOS trajectory carries. Older
+    // versions ignore the key and load the frames.
+    ...(eosRecord ? { eos: eosRecord } : {}),
+    // Optional: Polyhedra ▸ Colour by ▸ Sublattice with its palette, rest,
+    // edges and pick (only while it is on; older versions ignore the key).
+    ...(polyhedraColour ? { polyhedraColor: polyhedraColour } : {}),
+    // State v2.17+: the trajectory plot's series (NaN gaps saved as null).
+    ...(containerSeries ? { plotSeries: containerSeries } : {}),
+    // State v2.18+: the trajectory's run records (settings and outcome of each
+    // MD run or relaxation that made it). Absent = none, or an older state.
+    ...(containerRuns.length ? { runs: containerRuns } : {}),
     ...(cifErrors ? { cifErrors } : {}),
     ...(fields ? { fields } : {}),
     // The viewed frame lives in `frames[selectedFrameIndex]` when frames are
@@ -256,6 +592,12 @@ export function captureState({ includeFrames = false, includeFields = false } = 
         elements: [...structure.elements],
         lattice: structure.lattice.map(r => [...r]),
         positions: structure.atoms.map(a => [...a.position]),
+        ...(viewedSpecies ? { species: viewedSpecies } : {}),
+        // The force and spin arrows on screen, as each .crysviz frame carries
+        // them: a share link opens with them drawn (it had only their display
+        // settings, so it showed none).
+        ...(structure.forces?.length ? { forces: serializeArrows(structure.forces) } : {}),
+        ...(structure.spins?.length ? { spins: serializeArrows(structure.spins, true) } : {}),
       },
     }),
     colors: {
@@ -272,6 +614,7 @@ export function captureState({ includeFrames = false, includeFields = false } = 
       bondCategoryStyles: nonEmptyDeepCopy(structure.bondCategoryStyles),
       polyhedraUserStyles: nonEmptyDeepCopy(structure.polyhedraUserStyles),
       polyhedraCategoryStyles: nonEmptyDeepCopy(structure.polyhedraCategoryStyles),
+      polyhedraElementStyles: nonEmptyDeepCopy(structure.polyhedraElementStyles),
       // Ray/path-tracing materials: per-species + per-atom overrides (bond/
       // poly materials ride in their user/category stores above).
       atomMaterials: nonEmptyDeepCopy(structure.atomMaterials),
@@ -305,6 +648,7 @@ export function captureState({ includeFrames = false, includeFields = false } = 
       bondVisibility: { ...general.bondVisibility },
       atomVisibility: { ...general.atomVisibility },
       focusRegions: nonEmptyDeepCopy(structure.focusRegions),
+      selectionGroups: nonEmptyDeepCopy(structure.selectionGroups), // saved selections (StructureInfoPanel/SelectionGroups.js)
       bondCutImmunity: { ...general.bondCutImmunity },
       // Force / spin arrow display (issue #53). Only the values ForceModule/
       // SpinModule read to draw the arrows are persisted — not panel widget
@@ -327,11 +671,18 @@ export function captureState({ includeFrames = false, includeFields = false } = 
       spinLengthLogScale: general.spinLengthLogScale,
       spinColorMap: general.spinColorMap,
       spinSpeciesVisibility: nonEmptyDeepCopy(general.speciesVisibility),
+      // The colour bars' layout and legends, and the Atoms/Bonds colour scales.
+      ...captureColorBars({ planes: includeFrames }),
+      ...captureColorScales(),
+      // The crystal planes (with their colour maps and legends), when any —
+      // in a .crysviz session only (includeFrames), not in a share link.
+      ...(includeFrames ? { planes: nonEmptyDeepCopy(captureStructurePrefField('planes', structure)) } : {}),
     },
     style: {
       renderStyle: general.renderStyle,
       renderPipeline: general.renderPipeline,
       depthPeelLayers: general.depthPeelLayers,
+      depthPeelMotionLayers: general.depthPeelMotionLayers,
       rtResolutionScale: general.rtResolutionScale,
       rtTiledRender: general.rtTiledRender,
       rtRasterPreview: general.rtRasterPreview,
@@ -342,6 +693,7 @@ export function captureState({ includeFrames = false, includeFields = false } = 
       ptLightSoftness: general.ptLightSoftness,
       rtDofAperture: general.rtDofAperture,
       rtDofFocus: general.rtDofFocus,
+      rtDofDepth: general.rtDofDepth,
       rtGroundPlane: general.rtGroundPlane,
       rtGroundPattern: general.rtGroundPattern,
       rtGroundColor1: general.rtGroundColor1,
@@ -350,6 +702,7 @@ export function captureState({ includeFrames = false, includeFields = false } = 
       rtGroundOffset: general.rtGroundOffset,
       rtGroundSize: general.rtGroundSize,
       rtGroundReflect: general.rtGroundReflect,
+      rtGroundDirection: general.rtGroundDirection,
       rtLightIntensity: general.rtLightIntensity,
       rtAmbient: general.rtAmbient,
       rtSaturation: general.rtSaturation,
@@ -384,6 +737,22 @@ export function captureState({ includeFrames = false, includeFields = false } = 
     },
     measurements: measurementData,
   };
+}
+
+/**
+ * captureState for a row whose frames may be read from a file on disk
+ * (io/diskFrameStore.js): reads them all first. The .crysviz download uses it.
+ * @param {Parameters<typeof captureState>[0]} [opts]
+ */
+export async function captureStateAsync(opts = {}) {
+  let physicsList = null;
+  if (opts.includeFrames) {
+    const container = opts.container ?? structureShip.container?.[fileBrowser.selectedRowIndex];
+    const byReference = opts.diskFramesByReference && isDiskFrameStore(container?.store);
+    if (byReference) await container.store.flush();
+    else physicsList = container ? await container.framePhysicsList() : null;
+  }
+  return captureState({ ...opts, physicsList });
 }
 
 // ---------------------------------------------------------------------------
@@ -687,6 +1056,9 @@ function applyDisplaySettings(display) {
   setGen('spinLengthLogScale', display.spinLengthLogScale);
   setGen('spinColorMap', display.spinColorMap);
   if (display.spinSpeciesVisibility) general.speciesVisibility = { ...display.spinSpeciesVisibility };
+  // Never fail a load over a colour bar (see COLOR_BARS above).
+  try { applyColorBars(display); } catch (err) { console.warn('Restoring the colour bars failed', err); }
+  try { applyColorScales(display); } catch (err) { console.warn('Restoring the colour scales failed', err); }
   if (display.forcesActive != null) { general.forcesActive = display.forcesActive; setToggle('showForcesToggle', display.forcesActive); }
   if (display.spinsActive != null) { general.spinsActive = display.spinsActive; setToggle('showSpinsToggle', display.spinsActive); }
 }
@@ -701,8 +1073,9 @@ function applyStyleSettings(style) {
   };
   if (style.renderStyle) { general.renderStyle = style.renderStyle; setSelect('renderStyleMenu', style.renderStyle); }
   if (style.renderPipeline) {
-    // Unknown ids fall back to 'forward' inside setActivePipeline.
-    setActivePipeline(style.renderPipeline);
+    // Unknown ids fall back to 'forward' inside setActivePipeline; the active
+    // pipeline is kept when it is the one restored (no rebuild, no redraw).
+    ensureActivePipeline(style.renderPipeline);
     // A restored id may be a hidden pipeline (superseded split/sorted) with no
     // dropdown option — rebuild the option list first so the select can hold it.
     rebuildRenderPipelineMenu();
@@ -711,6 +1084,10 @@ function applyStyleSettings(style) {
   if (style.depthPeelLayers != null) {
     general.depthPeelLayers = style.depthPeelLayers;
     setSelect('depthPeelLayersSlider', style.depthPeelLayers);
+  }
+  if (style.depthPeelMotionLayers != null) {
+    general.depthPeelMotionLayers = style.depthPeelMotionLayers;
+    setSelect('depthPeelMotionLayersSlider', style.depthPeelMotionLayers);
   }
   if (style.rtResolutionScale != null) {
     general.rtResolutionScale = style.rtResolutionScale;
@@ -755,13 +1132,19 @@ function applyStyleSettings(style) {
     general.ptLightSoftness = style.ptLightSoftness;
     setSelect('ptLightSoftness', style.ptLightSoftness);
   }
+  // DoF aperture (quadratic in the lens radius) and focus depth are mapped
+  // sliders: the ELEMENT holds a [0,1] position (see ColorPanel makeTracerSliderRow).
   if (style.rtDofAperture != null) {
     general.rtDofAperture = style.rtDofAperture;
-    setSelect('rtDofAperture', style.rtDofAperture);
+    setSelect('rtDofAperture', dofApertureToSlider(style.rtDofAperture));
   }
   if (style.rtDofFocus != null) {
     general.rtDofFocus = style.rtDofFocus;
     setSelect('rtDofFocus', style.rtDofFocus);
+  }
+  if (style.rtDofDepth != null) {
+    general.rtDofDepth = style.rtDofDepth;
+    setSelect('rtDofDepth', sizeValueToSlider(style.rtDofDepth, DOF_DEPTH_RANGE));
   }
   if (style.rtGroundPlane != null) {
     general.rtGroundPlane = style.rtGroundPlane;
@@ -772,6 +1155,12 @@ function applyStyleSettings(style) {
     }
   }
   if (style.rtGroundPattern != null) { general.rtGroundPattern = style.rtGroundPattern; setSelect('rtGroundPattern', style.rtGroundPattern); }
+  // Which side the ground lies on (render/groundDirection.js); older links and
+  // sessions have none and keep today's.
+  if (style.rtGroundDirection != null) {
+    general.rtGroundDirection = cleanGroundDirection(style.rtGroundDirection);
+    setSelect('rtGroundDirection', general.rtGroundDirection);
+  }
   if (style.rtGroundColor1 !== undefined) {
     general.rtGroundColor1 = style.rtGroundColor1;
     if (style.rtGroundColor1) setSelect('rtGroundColor1', style.rtGroundColor1);
@@ -808,7 +1197,7 @@ function applyStyleSettings(style) {
     setSelect('celOutlineColorMenu', style.celOutlineColorMode);
     const customBlock = /** @type {any} */ (document.getElementById('celOutlineCustomColorBlock'));
     if (customBlock) {
-      customBlock.style.display = style.celOutlineColorMode === 'custom' ? 'block' : 'none';
+      customBlock.hidden = style.celOutlineColorMode !== 'custom';
       // Sync the inline picker's swatch/inputs to the restored custom color.
       if (style.celOutlineColor) customBlock.setHex?.(style.celOutlineColor);
     }
@@ -824,6 +1213,7 @@ function applyStyleSettings(style) {
     // Keep the lattice readable against the restored background, like the
     // background picker does (the lattice is built after this runs).
     general.currentLatticeColor = getContrastingBorder(style.background);
+    syncSceneTone();
   }
   // Refresh any existing hull outline materials for the restored color mode /
   // background ('auto' depends on the background just applied above).
@@ -887,7 +1277,7 @@ function applyAtomColors(colors, structure) {
   // (see applySharedState), so the wrapped-index bondUserStyles keys match the
   // corrected atom order when the caller's rebuildBonds() re-applies them;
   // stale keys are silently ignored by the stores' element/geometry checks.
-  for (const k of ['bondUserStyles', 'bondCategoryStyles', 'polyhedraUserStyles', 'polyhedraCategoryStyles', 'atomMaterials', 'atomUserMaterials', 'spinCategoryStyles', 'forceCategoryStyles', 'fieldMaterial']) {
+  for (const k of ['bondUserStyles', 'bondCategoryStyles', 'polyhedraUserStyles', 'polyhedraCategoryStyles', 'polyhedraElementStyles', 'atomMaterials', 'atomUserMaterials', 'spinCategoryStyles', 'forceCategoryStyles', 'fieldMaterial']) {
     if (colors[k]) structure[k] = JSON.parse(JSON.stringify(colors[k]));
   }
 }
@@ -900,6 +1290,17 @@ function atomKey(element, position) {
     element,
     ...position.map(v => normalizeFractional(Number(v)).toFixed(8)),
   ].join('|');
+}
+
+/** Put the saved site occupancies (model/siteSpecies.js) back on a freshly
+ *  read structure. The record is aligned with the saved atoms; each atom is
+ *  matched by element and position first, so an atom the POSCAR round trip
+ *  moved or reordered is left alone rather than given another site's species. */
+function applySiteSpecies(saved, structure) {
+  if (!saved?.species || !structure?.atoms?.length) return;
+  restoreSiteSpecies(structure.atoms, saved.species, (i) => (
+    Array.isArray(saved.positions?.[i]) && structure.elements[i] === saved.elements?.[i]
+    && atomKey(structure.elements[i], structure.atoms[i].position) === atomKey(saved.elements[i], saved.positions[i])));
 }
 
 /** Put the loaded atoms in the saved order; false when it could not (the
@@ -937,6 +1338,80 @@ function restoreAtomOrder(savedStructure, loadedStructure) {
   loadedStructure.elements = reorderedElements;
   loadedStructure.uniqueElements = [...new Set(reorderedElements)];
   return true;
+}
+
+/** No atom of the structure has a colour, opacity or size of its own. */
+function atomsLookAsLoaded(structure) {
+  return structure.atoms.every((a) => a.color === a.defaultColor && a.elementColor === a.defaultColor
+    && (a.opacity ?? 1) === 1 && (a.elementOpacity ?? 1) === 1 && (a.radiusScale ?? 1) === 1);
+}
+
+/** A lattice: three rows of three finite numbers. */
+function isLattice(l) {
+  return Array.isArray(l) && l.length === 3
+    && l.every((row) => Array.isArray(row) && row.length === 3 && row.every(Number.isFinite));
+}
+
+/**
+ * A session's frames as store physics, when every frame is plain: elements,
+ * a lattice, fractional positions, and at most forces without per-arrow
+ * styles, energy, stress, source and (last frame) velocities. Null when one
+ * is not (spins, mixed sites, styled arrows, anything malformed): those take
+ * the full path through Structures.
+ * @param {any[]} frames
+ * @returns {{frames: import('../model/TrajectoryFrameStore.js').FramePhysics[], velocities: Map<number, number[][]>} | null}
+ */
+function plainFramePhysics(frames) {
+  const out = [];
+  const velocities = new Map();
+  for (let i = 0; i < frames.length; i++) {
+    const f = frames[i];
+    const n = Array.isArray(f?.elements) ? f.elements.length : -1;
+    if (n <= 0 || !f.elements.every((e) => typeof e === 'string' && e)) return null;
+    if (!Array.isArray(f.positions) || f.positions.length !== n || !isLattice(f.lattice)) return null;
+    if (f.species || (Array.isArray(f.spins) && f.spins.length)) return null;
+    const positions = new Float64Array(n * 3);
+    for (let a = 0; a < n; a++) {
+      const p = f.positions[a];
+      if (!Array.isArray(p) || p.length !== 3 || !p.every(Number.isFinite)) return null;
+      positions[a * 3] = p[0]; positions[a * 3 + 1] = p[1]; positions[a * 3 + 2] = p[2];
+    }
+    let forces = null;
+    if (Array.isArray(f.forces) && f.forces.length) {
+      if (f.forces.length !== n) return null;
+      forces = new Float64Array(n * 3);
+      for (let a = 0; a < n; a++) {
+        const force = f.forces[a];
+        const v = force?.vector;
+        if (!Array.isArray(v) || v.length !== 3 || !v.every(Number.isFinite)) return null;
+        if (force.color || force.hidden || force.material || (force.scaling != null && force.scaling !== 1)) return null;
+        forces[a * 3] = v[0]; forces[a * 3 + 1] = v[1]; forces[a * 3 + 2] = v[2];
+      }
+    }
+    const source = cleanDataSource(f.dataSource);
+    out.push({
+      elements: f.elements.slice(),
+      spinFrame: { fileSaxis: [0, 0, 1] },
+      lattice: f.lattice.map((row) => [...row]),
+      positions,
+      forces,
+      spinVectors: null,
+      spinRaw: null,
+      energy: Number.isFinite(f.energy) ? f.energy : null,
+      stress: isStressTensor(f.stress) ? f.stress.map((row) => [...row]) : null,
+      ...(source ? { dataSource: source } : {}),
+    });
+    if (isVelocityList(f.velocities, n)) velocities.set(i, f.velocities.map((v) => [...v]));
+  }
+  return { frames: out, velocities };
+}
+
+/** A saved frame's MD velocities (v2.17+, the last frame only), on the
+ *  structure once its atoms are back in the saved order. */
+function applyVelocities(saved, structure) {
+  if (isVelocityList(saved?.velocities, structure.atoms.length)) {
+    structure.velocities = saved.velocities.map((v) => [...v]);
+  }
 }
 
 /** Rebuild the Force/Spin arrow objects saved in a .crysviz frame and attach
@@ -1258,29 +1733,70 @@ export async function openShareLink(urlString) {
   const found = findSharePayload(urlString);
   if (!found) return false;
 
-  let state;
+  // Progress over the 3D view for every step (ui/BootProgress.js): a large
+  // styled link spends seconds building the structure, polyhedra and
+  // measurements on the main thread, so each step is painted before it runs.
+  // At start-up the bar is already most of the way (ui/BootProgress.js).
+  const progress = shareProgressScale();
+  setLoadStep('Opening the shared structure…', { fraction: progress(0.15) });
+  await nextPaint();
   try {
-    state = await decodeSharePayload(found);
-  } catch (e) {
-    const invalidChars = [...found.value].filter(c => !/[A-Za-z0-9\-_+/= ]/.test(c));
-    console.error('Failed to decode shared state:', e,
-      'kind:', found.kind, 'length:', found.value.length,
-      'invalid chars:', invalidChars.slice(0, 10));
-    throw new Error(`Failed to decode shared state: ${e.message}`);
-  }
-  if (state === null) return false; // password prompt cancelled
+    let state;
+    try {
+      state = await decodeSharePayload(found);
+    } catch (e) {
+      const invalidChars = [...found.value].filter(c => !/[A-Za-z0-9\-_+/= ]/.test(c));
+      console.error('Failed to decode shared state:', e,
+        'kind:', found.kind, 'length:', found.value.length,
+        'invalid chars:', invalidChars.slice(0, 10));
+      throw new Error(`Failed to decode shared state: ${e.message}`);
+    }
+    if (state === null) return false; // password prompt cancelled
 
-  const warnings = Array.isArray(state.shareWarnings) ? state.shareWarnings : [];
-  if (!applySharedState(state, 'shared.vasp')) {
-    throw new Error('Shared state could not be applied.');
+    const warnings = Array.isArray(state.shareWarnings) ? state.shareWarnings : [];
+    await applySharedStateWithProgress(state, 'shared.vasp', 'Shared state could not be applied.', progress);
+    general.sharedStructureLoaded = true;
+    if (warnings.length) {
+      console.warn('Share link:', warnings.join(' '));
+      setShareStatus(warnings.join(' '));
+    }
+    return true;
+  } finally {
+    finishLoadProgress();
   }
-  await waitForStateRestoration();
-  general.sharedStructureLoaded = true;
-  if (warnings.length) {
-    console.warn('Share link:', warnings.join(' '));
-    setShareStatus(warnings.join(' '));
+}
+
+/** Map a share load's own progress (0–1) onto the bar: the whole bar when it
+ *  opens on its own (Paste Text, a .crysviz file), its last stretch when it is
+ *  the last step of start-up. */
+function shareProgressScale() {
+  const base = isLoadProgressShown() ? 0.8 : 0;
+  return (f) => base + (1 - base) * f;
+}
+
+/** applySharedState + waitForStateRestoration, each step shown on the
+ *  progress overlay first. Throws `failMessage` when the state cannot be
+ *  applied. */
+async function applySharedStateWithProgress(state, fileName, failMessage, progress = shareProgressScale(), diskStore = null) {
+  // The view is drawn once, when everything is in (render/AnimateModule.js
+  // holdRendering): not after each step, and not the old scene again.
+  const releaseRendering = holdRendering();
+  try {
+    const viewed = state.structure ?? (Array.isArray(state.frames) ? state.frames[state.selectedFrameIndex ?? 0] : null);
+    const atoms = viewed?.elements?.length ?? 0;
+    setLoadStep(`Building the structure${atoms ? ` (${atoms.toLocaleString('en-US')} atoms)` : ''}…`, { fraction: progress(0.45) });
+    await nextPaint();
+    if (!applySharedState(state, fileName, { diskStore })) throw new Error(failMessage);
+    const extras = [
+      (general.showPolyhedra || general.completePolyhedra) && 'polyhedra',
+      state.measurements?.length && 'measurements',
+    ].filter(Boolean);
+    setLoadStep(extras.length ? `Drawing the ${extras.join(' and ')}…` : 'Drawing…', { fraction: progress(0.8) });
+    await nextPaint();
+    await waitForStateRestoration();
+  } finally {
+    releaseRendering();
   }
-  return true;
 }
 
 /** Boot-time loader for a share link in the page's own URL. */
@@ -1296,13 +1812,47 @@ export async function loadSharedStructure() {
   return true;
 }
 
+/** A 3×3 tensor of finite numbers (a stored stress, model/Stress.js). */
+function isStressTensor(t) {
+  return Array.isArray(t) && t.length === 3
+    && t.every((row) => Array.isArray(row) && row.length === 3 && row.every((v) => Number.isFinite(v)));
+}
+
+/**
+ * A saved frame's energy, stress and source onto its rebuilt structure
+ * (.crysviz sessions; older ones and links carry none, which leaves the
+ * structure without them as before).
+ * @param {any} frame the saved frame
+ * @param {import('../model/Structure.js').Structure} structure
+ * @param {unknown} [fallbackSource] the session's file-wide source
+ */
+function applyFrameScalars(frame, structure, fallbackSource = null) {
+  structure.energy = Number.isFinite(frame?.energy) ? frame.energy : null;
+  structure.stress = isStressTensor(frame?.stress) ? new Stress({ tensor: frame.stress.map((r) => [...r]) }) : null;
+  structure.dataSource = cleanDataSource(frame?.dataSource) ?? cleanDataSource(fallbackSource);
+}
+
 /**
  * Apply a captured state (see captureState): load its structure and restore
  * colors, display/style settings, camera and measurements. Shared by the
  * ?state= share-URL loader and the .crysviz file loader.
  * @returns {boolean} whether the state was applied
  */
-export function applySharedState(state, fileName = 'shared.vasp') {
+export function applySharedState(state, fileName = 'shared.vasp', { diskStore = null } = {}) {
+  // Polyhedra wait for the restored atom order and styles (one compute, not
+  // two: render/PolyhedraModule.js holdPolyhedra). On a failed restore any
+  // held request still runs, so the view is not left with stale polyhedra.
+  holdPolyhedra();
+  let applied = false;
+  try {
+    applied = applySharedStateHeld(state, fileName, diskStore);
+    return applied;
+  } finally {
+    if (releasePolyhedra() && !applied) updatePolyhedra();
+  }
+}
+
+function applySharedStateHeld(state, fileName, diskStore = null) {
   if (!state?.version?.startsWith('2')) {
     console.warn('State version not supported:', state?.version);
     return false;
@@ -1311,17 +1861,27 @@ export function applySharedState(state, fileName = 'shared.vasp') {
   // Apply display/style settings before loading so parsePOSCAR renders with them
   applyDisplaySettings(state.display);
   applyStyleSettings(state.style);
+  // Colour by ▸ Sublattice (a session saved with it on): set before the
+  // polyhedra are built, so the first build draws it. Without the key the
+  // window's Colour by stays as it is.
+  applyPolyhedraColourState(state.polyhedraColor);
 
   // A saved trajectory carries every frame in `frames`; older single-frame
   // files (and the share-URL) carry only `structure`. New .crysviz files omit
   // the redundant top-level `structure` entirely (issue #53) — the viewed frame
   // is frames[selectedFrameIndex]; `viewed` resolves either form.
-  const frames = Array.isArray(state.frames) ? state.frames : null;
-  const multiFrame = !!(frames && frames.length > 1);
+  // A kept trajectory whose frames are in a file on disk, opened by
+  // loadCrysvizFile for ui/KeepStructures.js only (a file or link from
+  // elsewhere never names files in this browser).
+  const disk = diskStore;
+  const frames = disk
+    ? Array.from({ length: disk.frameCount }, () => null)
+    : (Array.isArray(state.frames) ? state.frames : null);
+  const multiFrame = !!disk || !!(frames && frames.length > 1);
   const selectedFrameIndex = frames
     ? Math.min(Math.max(state.selectedFrameIndex ?? 0, 0), frames.length - 1)
     : 0;
-  const viewed = state.structure ?? (frames ? frames[selectedFrameIndex] : null);
+  const viewed = state.structure ?? (disk ? {} : (frames ? frames[selectedFrameIndex] : null));
   if (!viewed) {
     console.warn('State has neither frames nor a structure to load.');
     return false;
@@ -1333,15 +1893,33 @@ export function applySharedState(state, fileName = 'shared.vasp') {
 
   // Load structure (synchronous — triggers updateVisualization internally)
   try {
-    if (multiFrame) {
+    const plain = multiFrame && !disk ? plainFramePhysics(frames) : null;
+    if (disk) {
+      trajectoryContainer = TrajectoryContainer.onStore(fileName, disk);
+      const v = state.diskFrames.velocities;
+      if (v && Number.isInteger(v.step) && v.step >= 0 && v.step < disk.frameCount
+        && isVelocityList(v.values, disk.elementsTable[disk.meta[v.step].e].length)) {
+        trajectoryContainer.setFrameVelocities(v.step, v.values.map((row) => [...row]));
+      }
+      viewedOrdered = true;
+    } else if (plain) {
+      // Plain frames (no spins, mixed sites or styled arrows — an MD run, a
+      // relaxation, most trajectories) go straight into the store, in their
+      // own atom order and full precision; no Structure is built per frame.
+      trajectoryContainer = TrajectoryContainer.fromPhysics(fileName, plain.frames, plain.velocities);
+      viewedOrdered = true;
+    } else if (multiFrame) {
       // Rebuild each frame's Structure, restoring its native atom order (buildPOSCAR
       // groups by element) so per-atom indices stay stable across the trajectory,
       // then re-attach that frame's force/spin arrows (index-aligned to atoms).
       const structures = frames.map((f, i) => {
         const s = readPOSCAR(buildPOSCAR({ structure: f }), fileName);
+        applySiteSpecies(f, s);
+        applyFrameScalars(f, s);
         const ordered = restoreAtomOrder(f, s);
         if (i === selectedFrameIndex) viewedOrdered = ordered;
         applyArrows(f, s);
+        if (ordered) applyVelocities(f, s);
         return s;
       });
       // Multi-frame sessions restore as store-backed trajectories, same as a
@@ -1349,6 +1927,12 @@ export function applySharedState(state, fileName = 'shared.vasp') {
       trajectoryContainer = structures.length > 1
         ? TrajectoryContainer.fromStructures(fileName, structures)
         : new StructureContainer({ fileName, structures });
+    }
+    if (multiFrame) {
+      trajectoryContainer.dataSource = cleanDataSource(state.dataSource);
+      // What the runs that made it were run with (v2.18+; model/runRecords.js).
+      const runs = sanitizeRunRecords(state.runs);
+      if (runs.length) trajectoryContainer.runs = runs;
       // Optional per-frame cell-kind labels (altermagnets DB precomputes
       // loaded/conventional/primitive as frames). Order-aligned with `frames`;
       // stashed for widget mode to read. Ignored everywhere else. Validate
@@ -1358,13 +1942,25 @@ export function applySharedState(state, fileName = 'shared.vasp') {
         && state.frameKinds.every((k) => typeof k === 'string')) {
         trajectoryContainer.frameKinds = state.frameKinds.slice();
       }
+      // An EOS trajectory's fit (eos/eosRecord.js); dropped unless it matches
+      // the frames. loadCrysvizFile shows it in the EOS window.
+      const eosRecord = sanitizeEOSRecord(state.eos, frames.length);
+      if (eosRecord) trajectoryContainer.eos = eosRecord;
       initializeUIOnLoad(trajectoryContainer, { restoreStoredPrefs: false });
       // Land on the frame the user was viewing before colors/fields are applied,
       // so `structure` below is that frame (also draws its arrows via the gated
       // updateForces/updateSpins in updateStructureFromFrame).
       showTrajectoryFrame(selectedFrameIndex, trajectoryContainer);
     } else {
-      parsePOSCAR(buildPOSCAR({ structure: viewed }), fileName, { restoreStoredPrefs: false });
+      // The occupancies go on before the first render, so the composition,
+      // the wedges and the disorder warnings see the mixed sites from the start.
+      const s = readPOSCAR(buildPOSCAR({ structure: viewed }), fileName);
+      applySiteSpecies(viewed, s);
+      // Energy, stress and source before the first render (the Parameters
+      // section shows them); the session's file-wide source goes on the
+      // structure here, as there is no trajectory to hold it.
+      applyFrameScalars(viewed, s, state.dataSource);
+      initializeWithPOSCAR(s, fileName, { restoreStoredPrefs: false });
     }
   } catch (e) {
     console.error('Failed to load structure from state:', e);
@@ -1377,6 +1973,17 @@ export function applySharedState(state, fileName = 'shared.vasp') {
   if (Array.isArray(state.display?.focusRegions)) {
     structure.focusRegions = JSON.parse(JSON.stringify(state.display.focusRegions));
   }
+  if (Array.isArray(state.display?.selectionGroups)) {
+    structure.selectionGroups = state.display.selectionGroups
+      .filter((g) => g && typeof g === 'object' && Array.isArray(g.atoms))
+      .map((g) => ({
+        name: String(g.name ?? 'Selection').slice(0, 60),
+        tab: ['atoms', 'bonds', 'polyhedra'].includes(g.tab) ? g.tab : 'atoms',
+        atoms: g.atoms.filter((a) => Array.isArray(a) && Number.isInteger(a[0]) && Number.isInteger(a[1])).map((a) => [a[0], a[1]]),
+        bonds: Array.isArray(g.bonds) ? g.bonds.filter((k) => typeof k === 'string') : [],
+        polyhedra: Array.isArray(g.polyhedra) ? g.polyhedra.filter((k) => typeof k === 'string') : [],
+      }));
+  }
 
   // Single-frame: buildPOSCAR() groups atoms by element, so restore the saved
   // atom ordering before applying any per-atom state that relies on stable
@@ -1385,7 +1992,12 @@ export function applySharedState(state, fileName = 'shared.vasp') {
   if (!multiFrame) {
     viewedOrdered = restoreAtomOrder(viewed, structure);
     applyArrows(viewed, structure);
+    if (viewedOrdered) applyVelocities(viewed, structure);
   }
+  // The trajectory plot's series of an MD run or relaxation (v2.17+).
+  const loadedContainer = trajectoryContainer ?? getContainerForStructure(structure);
+  const series = sanitizePlotSeries(state.plotSeries, loadedContainer?.frameCount ?? 0, { fromSession: true });
+  if (series && loadedContainer) loadedContainer.plotSeries = series;
 
   // The errors read from a CIF, back on their atoms before the measurements
   // below are rebuilt (their labels carry them).
@@ -1403,7 +2015,8 @@ export function applySharedState(state, fileName = 'shared.vasp') {
   applyAtomColors(state.colors, structure);
   // Propagate the restored colors to every other frame so scrubbing the
   // trajectory keeps the saved appearance (indices align — all frames restored).
-  if (multiFrame) trajectoryContainer.flushColorToAllStructures(structure);
+  // (Skipped when the session changed no atom's look: it builds every frame.)
+  if (multiFrame && !atomsLookAsLoaded(structure)) trajectoryContainer.flushColorToAllStructures(structure);
   updateAtoms();
 
   // Volumetric fields embedded in a .crysviz: rebuild + re-attach after the
@@ -1411,6 +2024,12 @@ export function applySharedState(state, fileName = 'shared.vasp') {
   // (that sets structure.fieldMaterial, consumed per-primitive by the tracer
   // SceneEncoder), so the two compose on the next trace.
   if (state.fields) restoreFields(state.fields, structure);
+
+  // Crystal planes (.crysviz sessions), after the fields (a plane shows a field
+  // by its label; one whose field comes later binds to it then: PlanesPanel.js
+  // resolvePendingPlaneFields). Links and older files have none.
+  const planes = sanitizePlanes(state.display?.planes);
+  if (planes?.length) restoreStructurePrefField('planes', getContainerForStructure(structure), planes, structure);
 
   // Rebuild bonds to reflect any bondLength / bondVisibility changes
   rebuildBonds();
@@ -1435,12 +2054,13 @@ export function applySharedState(state, fileName = 'shared.vasp') {
     else removeSpins();
   }
 
-  // parsePOSCAR's updateVisualization kicked off the (async) polyhedra compute
-  // BEFORE restoreAtomOrder and the style-store restore above; re-run it so
-  // keys derive from the corrected atom order and restored styles render.
-  // (updatePolyhedra coalesces with any in-flight compute.)
+  revealWindowsForSharedData(structure);
+
+  // Polyhedra, once: requests made while the structure was being built were
+  // held (applySharedState) until the atom order and styles above are restored.
   const restorationTasks = [restoreCamera(state.camera), restoreMeasurements(state.measurements)];
-  if (general.showPolyhedra || general.completePolyhedra) restorationTasks.push(updatePolyhedra());
+  const heldPolyhedra = releasePolyhedra();
+  if (heldPolyhedra || general.showPolyhedra || general.completePolyhedra) restorationTasks.push(updatePolyhedra());
   lastRestorePromise = Promise.all(restorationTasks).then(() => undefined);
   // Legacy synchronous callers still receive the boolean below; the async
   // loaders await this same promise. Mark the rejection handled here so a
@@ -1473,10 +2093,60 @@ export async function waitForStateRestoration() {
 }
 
 // ---------------------------------------------------------------------------
+// The view on its own (ui/KeepStructures.js): the global display and style
+// settings, the camera and the measurements on screen, apart from any row.
+// ---------------------------------------------------------------------------
+
+/** The view as it is now: display, style, camera and measurements; null
+ *  when nothing is shown. */
+export function captureViewState() {
+  const state = captureState();
+  if (!state) return null;
+  const { display, style, camera, measurements: measured } = state;
+  return { display, style, camera, measurements: measured };
+}
+
+/**
+ * Bring a captured view back: the display and style settings first, then
+ * `showRow()` (which selects and draws the row the view belongs to), then the
+ * camera and the measurements on that row. Never throws: a view that cannot
+ * be applied leaves the defaults.
+ * @param {any} view from captureViewState
+ * @param {() => void} showRow
+ */
+export async function applyViewState(view, showRow) {
+  const valid = view && typeof view === 'object';
+  try {
+    if (valid) {
+      applyDisplaySettings(view.display);
+      applyStyleSettings(view.style);
+    }
+  } catch (err) { console.warn('Restoring the view settings failed', err); }
+  showRow();
+  if (!valid) return;
+  try {
+    await Promise.all([restoreCamera(view.camera), restoreMeasurements(view.measurements)]);
+  } catch (err) { console.warn('Restoring the camera or measurements failed', err); }
+  // As applySharedState: re-fire the style menus so their dependent controls follow.
+  if (view.style?.renderStyle === 'cel') {
+    document.getElementById('renderStyleMenu')?.dispatchEvent(new Event('change'));
+  }
+  if (view.style?.renderPipeline) {
+    document.getElementById('renderPipelineMenu')?.dispatchEvent(new Event('change'));
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Load from a .crysviz file (the Download menu's save format)
 // ---------------------------------------------------------------------------
 
-export async function loadCrysvizFile(content, fileName = 'file.crysviz') {
+/**
+ * @param {any} content the session's JSON text
+ * @param {string} [fileName]
+ * @param {{ keptFrames?: boolean }} [opts] keptFrames: a session from
+ *   ui/KeepStructures.js, whose trajectory may name its frames file on disk
+ */
+export async function loadCrysvizFile(content, fileName = 'file.crysviz', { keptFrames = false } = {}) {
   const initialContainerCount = structureShip.container.length;
   let state;
   try {
@@ -1487,10 +2157,25 @@ export async function loadCrysvizFile(content, fileName = 'file.crysviz') {
   if (state?.format !== 'crysviz') {
     throw new Error(`${fileName} is not a CrysViz state file.`);
   }
-  if (!applySharedState(state, fileName)) {
-    throw new Error(`Could not apply the state in ${fileName} (unsupported version?).`);
+  // The frames file of a kept trajectory: open it, and read the shown frame
+  // first, so the restore can show it at once.
+  let diskStore = null;
+  if (keptFrames && state.diskFrames) {
+    diskStore = DiskFrameStore.restore(state.diskFrames);
+    try {
+      const shown = Math.min(Math.max(Number(state.selectedFrameIndex) || 0, 0), diskStore.frameCount - 1);
+      await diskStore.getFramePhysics(shown);
+    } catch (error) {
+      await diskStore.dispose({ keep: true });
+      throw new Error(`The frames of ${fileName} could not be read back (${error.message}).`);
+    }
   }
-  await waitForStateRestoration();
+  try {
+    await applySharedStateWithProgress(state, fileName,
+      `Could not apply the state in ${fileName} (unsupported version?).`, undefined, diskStore);
+  } finally {
+    finishLoadProgress();
+  }
   const container = structureShip.container.length > initialContainerCount
     ? structureShip.container.at(-1)
     : null;
@@ -1505,6 +2190,14 @@ export async function loadCrysvizFile(content, fileName = 'file.crysviz') {
   container.cameraRestored = !!(state.camera?.position && state.camera?.target);
   // Optional embedder-supplied menu links (widget mode only; full app ignores).
   container.menuLinks = validateMenuLinks(state.menuLinks);
+  // An EOS trajectory: its fit opens in the EOS window (not in widget mode,
+  // which has no windows, nor for kept rows restored at start-up, which must
+  // not take the window from what was opened: Show saved EOS brings it).
+  if (container.eos && !keptFrames && !document.body.classList.contains('widget-mode')) {
+    import('./EOSPanel.js')
+      .then((m) => m.showStoredEOS(container))
+      .catch((error) => console.error('Could not show the saved EOS:', error));
+  }
   return container;
 }
 
@@ -1543,7 +2236,7 @@ export function createShareButton() {
   // so a failure surfaces in the console rather than as an unhandled rejection.
   shareBtn.onclick = () => { shareStructure().catch(e => console.error('Share failed:', e)); };
 
-  // The Share button joins the Upload / Paste Text / Download action row in
+  // The Share button joins the Open / Paste Text / Download action row in
   // the Files window (#uploadSection exists from startup, so this works even
   // before the panel windows are built).
   const container =

@@ -1,11 +1,15 @@
 import { general } from '../state/store.js';
 import {loadStructure} from '../core/crystal-viewer.js';
 import { receivedSession, startSessionReceiver } from './SessionReceiver.js';
+import { setLoadStep, nextPaint } from '../ui/BootProgress.js';
+import { openExample } from './ExampleCatalog.js';
 
 // Structures named by the location hash:
 //
 //   #load-file=<filename>|<base64 content>   the file itself, in the URL
 //   #load-url=<url>[|<filename>]             fetched from <url> (CORS; no cookies)
+//   #example=<id>                            an example from the catalogue
+//                                            (io/ExampleCatalog.js)
 //   #load-message                            posted by the embedding page
 //   #load-opener                             posted by the window that opened us
 //
@@ -13,7 +17,7 @@ import { receivedSession, startSessionReceiver } from './SessionReceiver.js';
 // (getLaunchSource) so the widget's "Open in CrysViz" can hand the same data to
 // the full app without squeezing it into a URL.
 
-/** @type {{kind:'file'|'url'|'message'|'opener', name:string, data:any, format:string, origin?:string}|null} */
+/** @type {{kind:'file'|'url'|'message'|'opener'|'example', name:string, data:any, format:string, origin?:string}|null} */
 let launchSource = null;
 
 /** What the hash loaded, or null (nothing loaded from the hash yet). */
@@ -23,6 +27,12 @@ export function getLaunchSource() {
 
 /** Returned by loadFromFilePath() when the user cancels a load dialog (distinct from `false`, "nothing to load"). */
 export const LOAD_CANCELLED = 'cancelled';
+
+/** Returned by loadFromFilePath() for an `#example=` that could not be opened
+ *  (an id the catalogue does not list, a failed download): the error dialog
+ *  is up, and the start-up goes on as if there had been no hash. A mistyped
+ *  example link should still leave a working viewer, not a boot error. */
+export const LOAD_FELL_BACK = 'fell-back';
 
 /** Optional ?cubePeriodic=true|false (search, not hash, so the hash payloads
  *  are untouched): answers the cube "Periodic / Not periodic" question up
@@ -76,9 +86,37 @@ async function fetchUrlHash(raw) {
   return { name: name || 'structure', data: await response.arrayBuffer(), format: '' };
 }
 
-/** @returns {Promise<boolean | typeof LOAD_CANCELLED>} true loaded, false no load hash, LOAD_CANCELLED user cancelled */
+/** Drop the load hash (and ?cubePeriodic) from the address: a reload or a
+ *  later share link must not carry it. */
+function clearLoadHash() {
+  const url = new URL(window.location.href);
+  url.hash = '';
+  url.searchParams.delete('cubePeriodic'); // later share links must not carry it
+  window.history.replaceState({}, document.title, url.toString());
+}
+
+/** `#example=<id>`: open that example from the catalogue (io/ExampleCatalog.js). */
+async function loadExampleHash(raw) {
+  let id = raw;
+  try { id = decodeURIComponent(raw); } catch { /* keep it as typed */ }
+  const opened = await openExample(id.trim());
+  clearLoadHash();
+  if (!opened.ok) return opened.cancelled ? LOAD_CANCELLED : LOAD_FELL_BACK;
+  // Kept like a #load-url= file, so the widget's "Open in CrysViz" hands the
+  // same session to the full app.
+  launchSource = { kind: 'example', name: opened.name, data: opened.data, format: '' };
+  general.sharedStructureLoaded = true;
+  return true;
+}
+
+/** @returns {Promise<boolean | typeof LOAD_CANCELLED | typeof LOAD_FELL_BACK>} true loaded, false no load hash,
+ *  LOAD_CANCELLED user cancelled, LOAD_FELL_BACK an example that could not be opened (error shown) */
 export async function loadFromFilePath() {
   const hash = window.location.hash;
+  // `#example=` with no id too: LOAD_HASH_RE sends it here, and it gets the
+  // same "no such example" message as a mistyped one, not a boot error.
+  const example = hash.match(/^#example=(.*)/);
+  if (example) return loadExampleHash(example[1]);
   /** @type {NonNullable<typeof launchSource>} */
   let source;
   let match;
@@ -95,11 +133,10 @@ export async function loadFromFilePath() {
     return false;
   }
 
+  setLoadStep(`Opening ${source.name || 'the structure'}…`, { fraction: 0.9 });
+  await nextPaint();
   const result = await loadStructure(source.data, source.name, false, source.format, cubePeriodicOption());
-  const url = new URL(window.location.href);
-  url.hash = '';
-  url.searchParams.delete('cubePeriodic'); // later share links must not carry it
-  window.history.replaceState({}, document.title, url.toString());
+  clearLoadHash();
   if (result?.cancelled) return LOAD_CANCELLED;
   launchSource = source;
   general.sharedStructureLoaded = true;

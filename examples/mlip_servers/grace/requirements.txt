@@ -1,0 +1,9 @@
+# GRACE (tensorpotential, TensorFlow). Checked against tensorpotential 0.6.2.1
+# (Nov 2026). On Linux it installs tensorflow[and-cuda]<=2.20, several GB of
+# NVIDIA libraries; TensorFlow does not share an environment well with the
+# PyTorch-based examples. Python 3.10-3.12 are the safe choice for TensorFlow.
+# Without a GPU, README.md has a CPU-only install (2.3 GB).
+# The CrysViz MLIP server comes first, from the repository root: pip install -e '.[mlip-server]'
+# (or pip install 'crysviz[mlip-server]'). This file adds the model's package.
+websocket-client     # for check_server.py
+tensorpotential~=0.6.2
