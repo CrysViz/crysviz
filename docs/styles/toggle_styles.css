@@ -298,6 +298,34 @@ body.cv-busy * {
   font-size: var(--fs-sm);
 }
 
+/* Polyhedra ▸ Colour by ▸ Sublattice: the legend, one row per colour (its
+   swatch is the data colour, set from PolyhedraColorControls.js). */
+.cv-polyhedra-sublattice-legend {
+  display: grid;
+  gap: var(--sp-1);
+  margin-top: var(--sp-2);
+}
+
+.cv-polyhedra-sublattice-row {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  font-size: var(--fs-sm);
+}
+
+.cv-polyhedra-sublattice-swatch {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-3);
+}
+
+.cv-polyhedra-sublattice-count {
+  margin-left: auto;
+  color: var(--fg-2);
+}
+
 /* Polyhedra ▸ Colour ▸ Tilt axes: Matrix. Column (a, b, c) and row
    (Axis 1..3) headings, and the computed third axis. */
 .cv-polyhedra-matrix-head {

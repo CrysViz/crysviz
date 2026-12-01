@@ -587,8 +587,11 @@ export const general = {
   // style colour). Edges of the coloured polyhedra: 'grey' | 'property' (the
   // face's colour) | 'style'. Colour by, axes, matrix, map, grey and edges
   // persist in this browser (savePolyhedraColorPrefs below), not in share
-  // links or sessions.
+  // links or sessions. 'sublattice' is categorical, not a property: face-
+  // sharing polyhedra in different colours (model/polyhedraSublattice.js),
+  // from the palette polyhedraSublatticePalette.
   polyhedraColor:'style',
+  polyhedraSublatticePalette:'twoHues', // 'twoHues' | 'earth' | 'okabeIto'
   polyhedraTiltFrame:'auto', // 'auto' | 'cell' | 'matrix'
   polyhedraTiltMatrix:[[1, 0, 0], [0, 1, 0], [0, 0, 1]],
   polyhedraColorMap:'auto',
@@ -778,7 +781,8 @@ export function saveBondBreakPrefs() {
 // ---- polyhedra colouring persistence (Polyhedra window ▸ Colour by) — the
 // same convention as the search prefs above.
 const POLY_COLOR_PREFS_KEY = 'crysvizPolyhedraColor';
-const POLY_COLOR_IDS = ['style', 'bld', 'angleVariance', 'quadraticElongation', 'volume', 'tiltA', 'tiltB', 'tiltC', 'rotation'];
+const POLY_COLOR_IDS = ['style', 'sublattice', 'bld', 'angleVariance', 'quadraticElongation', 'volume', 'tiltA', 'tiltB', 'tiltC', 'rotation'];
+const POLY_SUBLATTICE_PALETTES = ['twoHues', 'earth', 'okabeIto'];
 const POLY_TILT_FRAMES = ['auto', 'cell', 'matrix'];
 const POLY_EDGE_MODES = ['grey', 'property', 'style'];
 try {
@@ -794,6 +798,7 @@ try {
     if (typeof parsed?.colorMap === 'string') general.polyhedraColorMap = parsed.colorMap;
     if (typeof parsed?.greyOthers === 'boolean') general.polyhedraColorGreyOthers = parsed.greyOthers;
     if (POLY_EDGE_MODES.includes(parsed?.edges)) general.polyhedraColorEdges = parsed.edges;
+    if (POLY_SUBLATTICE_PALETTES.includes(parsed?.palette)) general.polyhedraSublatticePalette = parsed.palette;
   }
 } catch { /* corrupted/missing -> defaults */ }
 
@@ -807,6 +812,7 @@ export function savePolyhedraColorPrefs() {
       colorMap: general.polyhedraColorMap,
       greyOthers: general.polyhedraColorGreyOthers,
       edges: general.polyhedraColorEdges,
+      palette: general.polyhedraSublatticePalette,
     }));
   } catch { /* storage unavailable */ }
 }

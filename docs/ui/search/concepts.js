@@ -173,7 +173,8 @@ export const CONCEPTS = [
   { to: { control: 'polyhedraColorBy' }, phrases: [
     'colour polyhedra', 'color polyhedra by', 'polyhedra distortion colour', 'distortion index', 'bond length distortion',
     'octahedral tilt colour', 'tilt angle', 'tilt axes', 'pseudo-cubic axes', 'octahedral rotation', 'total rotation', 'bond angle variance',
-    'quadratic elongation', 'polyhedron volume colour', 'glazer tilt'] },
+    'quadratic elongation', 'polyhedron volume colour', 'glazer tilt',
+    'sublattice colours', 'colour by sublattice', 'every other polyhedron', 'face-sharing polyhedra colours', 'clathrate cages colours'] },
   { to: { panel: 'focusRegions' }, phrases: [
     'highlight defect', 'focus on molecule', 'focus on defect', 'fade surroundings', 'dim the rest',
     'transparent surroundings', 'region of interest', 'local environment', 'dopant', 'impurity', 'adsorbate',

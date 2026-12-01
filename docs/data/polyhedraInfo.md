@@ -18,6 +18,16 @@ opposite colours; *Cell axes* uses a, b, c; *Matrix* takes two axes typed as row
 c, and the third is their cross product (always right-handed). Changing the axes, or editing the
 matrix, fits the colour range again.
 
+**Colour by ▸ Sublattice** colours by where a polyhedron sits instead: polyhedra that share a face
+never get the same colour, in as few colours as the crystal allows. The colours are the crystal's
+sublattices, found from its own translations, so the cell the file uses does not matter: the
+H32 cages of LaH10 get its four fcc sublattices (corner first) in the primitive cell, the
+conventional cell and any supercell. Polyhedra with different centre elements (or cage types)
+keep separate colours. **Colours** picks the palette: *Two hues* (a dark and a light shade per
+hue, so a layer of two sublattices is a checkerboard of one hue), *Earth tones* or *Okabe–Ito*.
+The legend lists each colour with the number of polyhedra on screen in it. Polyhedra sharing
+only corners or edges count as apart (a perovskite's octahedra are all one colour).
+
 While frames play (a trajectory, a relaxation, an MD run) a polyhedron corner follows its bond: a
 corner breaks off only once its bond is longer than the cutoff by the **Bond breaking tolerance**
 (Polyhedra window, 10 % by default), and comes back within the cutoff, so a vibrating bond does not

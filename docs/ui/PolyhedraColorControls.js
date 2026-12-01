@@ -18,6 +18,7 @@
 import { general, savePolyhedraColorPrefs } from '../state/store.js';
 import {
   updatePolyhedraColors, polyhedraTiltFrameInfo, polyhedraColorMapName, polyhedraColorRangeInfo,
+  SUBLATTICE_PALETTES, polyhedraSublatticeInfo,
 } from '../render/index.js';
 import { getPolyhedraProperty, isOrientationProperty } from '../model/polyhedraProperties.js';
 import { createColorBar } from './ColorBarWidget.js';
@@ -33,6 +34,10 @@ const FLOATING_ID = 'polyhedraColorBarFloating';
 // Inspector show.
 const COLOR_BY = [
   { value: 'style', text: 'Style', title: 'The category colours (per centre element and coordination)' },
+  {
+    value: 'sublattice', text: 'Sublattice',
+    title: "Polyhedra that share a face never share a colour, in as few colours as the crystal allows: its sublattices (LaH10's four fcc sublattices)",
+  },
   ...['bld', 'angleVariance', 'quadraticElongation', 'volume', 'tiltA', 'tiltB', 'tiltC', 'rotation'].map((id) => {
     const def = /** @type {NonNullable<ReturnType<typeof getPolyhedraProperty>>} */ (getPolyhedraProperty(id));
     return { value: id, text: def.label, title: def.description };
@@ -54,6 +59,7 @@ const EDGE_MODES = [
   { value: 'property', text: 'Property', title: "Each polyhedron's edges in its face colour" },
   { value: 'style', text: 'Style', title: 'The edge colours of the polyhedra styles' },
 ];
+const SUBLATTICE_PALETTE_OPTIONS = Object.entries(SUBLATTICE_PALETTES).map(([value, p]) => ({ value, text: p.label }));
 const TILT_FRAMES = [
   { value: 'auto', text: 'Automatic', title: 'Per polyhedron type, the mean orientation of its polyhedra (the untilted pseudo-cubic axes in any cell setting)' },
   { value: 'cell', text: 'Cell axes', title: "a, b made orthogonal to a (b'), and c' = a × b'" },
@@ -64,7 +70,7 @@ let colorBar = null;
 let barProperty = null;
 /** @type {{ root: HTMLElement, select: HTMLSelectElement, mapRow: HTMLElement, greyRow: HTMLElement,
  *   edgesRow: HTMLElement, tiltRow: HTMLElement, matrix: HTMLElement, info: HTMLElement,
- *   barHost: HTMLElement, rangeNote: HTMLElement } | null} */
+ *   barHost: HTMLElement, rangeNote: HTMLElement, paletteRow: HTMLElement, legend: HTMLElement } | null} */
 let ui = null;
 
 registerColorBarSource('polyhedra', 'Polyhedra', () => colorBar);
@@ -210,16 +216,61 @@ function describeAutoFrame() {
   return `Pseudo-cubic axes ${parts.join(' · ')}`;
 }
 
+/** The Sublattice legend: a row per colour (swatch, kind and number, how
+ *  many polyhedra on screen have it) and a line on what was found. */
+function syncSublatticeLegend() {
+  if (!ui) return;
+  const legend = ui.legend;
+  legend.replaceChildren();
+  const info = polyhedraSublatticeInfo();
+  const note = document.createElement('div');
+  note.className = 'cv-polyhedra-mode-note';
+  if (!info) {
+    note.textContent = 'Shown once polyhedra are drawn.';
+    legend.appendChild(note);
+    return;
+  }
+  const perKind = new Map();
+  info.colours.forEach((c) => {
+    const k = (perKind.get(c.kind) ?? 0) + 1;
+    perKind.set(c.kind, k);
+    const row = document.createElement('div');
+    row.className = 'cv-polyhedra-sublattice-row';
+    const sw = document.createElement('span');
+    sw.className = 'cv-polyhedra-sublattice-swatch';
+    sw.style.background = c.hex;
+    const label = document.createElement('span');
+    label.textContent = `${c.kind} ${k}`;
+    const count = document.createElement('span');
+    count.className = 'cv-polyhedra-sublattice-count';
+    count.textContent = String(c.count);
+    count.title = 'Polyhedra on screen in this colour';
+    row.append(sw, label, count);
+    legend.appendChild(row);
+  });
+  const n = info.colours.length;
+  note.textContent = !info.links
+    ? 'No polyhedra share a face: one colour per kind.'
+    : info.regular
+      ? `${n} colours: polyhedra sharing a face never share one (sublattices of the crystal lattice).`
+      : `${n} colours: polyhedra sharing a face never share one. The structure repeats only with its cell, so the colours follow the polyhedra of the cell.`;
+  legend.appendChild(note);
+}
+
 function syncInfo() {
   if (!ui) return;
   const id = general.polyhedraColor;
-  const property = id && id !== 'style';
+  const sublattice = id === 'sublattice';
+  const property = id && id !== 'style' && !sublattice;
   // display, not [hidden]: .control-row sets display: grid, which wins
   // over the attribute.
   const show = (el, on) => { el.style.display = on ? '' : 'none'; };
   show(ui.mapRow, property);
   show(ui.greyRow, property);
-  show(ui.edgesRow, property);
+  show(ui.edgesRow, property || sublattice);
+  show(ui.paletteRow, sublattice);
+  show(ui.legend, sublattice);
+  if (sublattice) syncSublatticeLegend();
   const tilt = property && isOrientationProperty(id);
   show(ui.tiltRow, tilt);
   show(ui.matrix, tilt && general.polyhedraTiltFrame === 'matrix');
@@ -375,8 +426,20 @@ export function buildPolyhedraColorControls(container) {
     savePolyhedraColorPrefs();
     recolor();
   });
-  edgesRow.title = 'Edge colour of the polyhedra coloured by the property';
+  edgesRow.title = 'Edge colour of the coloured polyhedra';
   root.appendChild(edgesRow);
+  const paletteRow = selectRow('polyhedraSublatticePalette', 'Colours', SUBLATTICE_PALETTE_OPTIONS,
+    general.polyhedraSublatticePalette || 'twoHues', (value) => {
+      general.polyhedraSublatticePalette = value;
+      savePolyhedraColorPrefs();
+      recolor();
+    });
+  paletteRow.title = 'The colours of the sublattices. Two hues: a dark and a light shade per hue, so a layer of two sublattices is a checkerboard of one hue';
+  root.appendChild(paletteRow);
+  const legend = document.createElement('div');
+  legend.id = 'polyhedraSublatticeLegend';
+  legend.className = 'cv-polyhedra-sublattice-legend';
+  root.appendChild(legend);
   const tiltRow = selectRow('polyhedraTiltFrame', 'Tilt axes', TILT_FRAMES, general.polyhedraTiltFrame, (value) => {
     general.polyhedraTiltFrame = value;
     general.polyhedraColorMin = null;
@@ -401,7 +464,7 @@ export function buildPolyhedraColorControls(container) {
   root.appendChild(rangeNote);
   container.appendChild(root);
   const select = /** @type {HTMLSelectElement} */ (byRow.querySelector('select'));
-  ui = { root, select, mapRow, greyRow, edgesRow, tiltRow, matrix, info, barHost, rangeNote };
+  ui = { root, select, mapRow, greyRow, edgesRow, tiltRow, matrix, info, barHost, rangeNote, paletteRow, legend };
   syncInfo();
 }
 
