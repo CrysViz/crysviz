@@ -101,7 +101,9 @@ be fitted again elsewhere. A single value still copies, unrounded, with a click 
 one (made with **Create EOS trajectory…**, or opened from a .crysviz session) is listed with its
 equation of state, atoms and points. Tick a row to draw its points (open circles) and its curve on
 both plots in its own colour; the table below lists V₀, K₀, K₀′ and E₀ of the fit shown and of
-each ticked one, and its **⧉** copies the table (space-separated, the name last).
+each ticked one, and its **⧉** copies the table (space-separated, the name last). The row whose
+saved EOS *is* the fit shown is tagged **shown** and cannot be ticked: it is drawn once, as the
+fit.
 
 - **Volumes and energies** *Per cell* or *Per atom*: per atom divides volumes, energies and E₀/V₀
   by the atoms per cell, so phases with different cells compare directly. It switches to per atom
@@ -127,8 +129,10 @@ saves the row as a .crysviz session with all of that in it (under the key `eos`,
 
 Opening such a session restores the trajectory and shows its fit in this window straight away, as
 saved, with its reference data (the line under Reference data names them); picking another
-equation of state refits its points. **Show saved EOS** (under From loaded
-structures) brings the saved fit back whenever an EOS trajectory is the selected row. Older CrysViz
+equation of state refits its points. Selecting a row with a saved EOS shows its fit again — also
+when this window is opened later — unless the window shows a fit of your own (a data file, loaded
+structures, a computed scan): that one stays, and the status line offers **Show <row>'s saved EOS**
+in one click. **Show saved EOS** (under From loaded structures) brings it back as well. Older CrysViz
 versions open the same file as a plain trajectory. A fit of a data file has no structures, so it
 cannot become a trajectory.
 

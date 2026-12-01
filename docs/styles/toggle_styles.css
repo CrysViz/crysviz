@@ -298,6 +298,85 @@ body.cv-busy * {
   font-size: var(--fs-sm);
 }
 
+/* Polyhedra ▸ Colour by ▸ Sublattice: the legend, one row per colour. The
+   swatch (the data colour, set from PolyhedraColorControls.js) opens the
+   colour picker; the name picks the sublattice (pressed), the rows not
+   picked are dimmed. */
+.cv-polyhedra-sublattice-legend {
+  display: grid;
+  gap: var(--sp-1);
+  margin-top: var(--sp-2);
+}
+
+.cv-polyhedra-sublattice-row {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  font-size: var(--fs-sm);
+}
+
+.cv-polyhedra-sublattice-swatch {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-3);
+  cursor: pointer;
+}
+
+.cv-polyhedra-sublattice-swatch:hover,
+.cv-polyhedra-sublattice-swatch:focus-visible {
+  outline: 1px solid var(--accent-color);
+  outline-offset: 1px;
+}
+
+.cv-polyhedra-sublattice-pick {
+  padding: 1px var(--sp-2);
+  border: 1px solid transparent;
+  border-radius: var(--radius-3);
+  background: transparent;
+  color: var(--fg-1);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.cv-polyhedra-sublattice-pick:hover,
+.cv-polyhedra-sublattice-pick:focus-visible {
+  border-color: var(--line-2);
+  background: var(--wash-2);
+  outline: none;
+}
+
+.cv-polyhedra-sublattice-pick[aria-pressed="true"] {
+  border-color: var(--accent-color);
+  background: var(--accent-color);
+}
+
+/* Colour by ▸ Sublattice: From selection / Show all under the legend. */
+.cv-polyhedra-pick-actions {
+  display: flex;
+  gap: var(--sp-2);
+  margin-top: var(--sp-2);
+}
+
+/* The rest's Faces / Lines sliders: as wide as the menus above them (a
+   range input is content-box, so its padding would overflow the column). */
+.cv-polyhedra-percent-row > input[type="range"] {
+  box-sizing: border-box;
+}
+
+.cv-polyhedra-sublattice-row.is-rest .cv-polyhedra-sublattice-pick,
+.cv-polyhedra-sublattice-row.is-rest .cv-polyhedra-sublattice-count {
+  color: var(--fg-50);
+}
+
+.cv-polyhedra-sublattice-count {
+  margin-left: auto;
+  color: var(--fg-2);
+}
+
 /* Polyhedra ▸ Colour ▸ Tilt axes: Matrix. Column (a, b, c) and row
    (Axis 1..3) headings, and the computed third axis. */
 .cv-polyhedra-matrix-head {

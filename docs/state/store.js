@@ -586,9 +586,30 @@ export const general = {
   // polyhedra the property does not apply to are drawn grey (else in their
   // style colour). Edges of the coloured polyhedra: 'grey' | 'property' (the
   // face's colour) | 'style'. Colour by, axes, matrix, map, grey and edges
-  // persist in this browser (savePolyhedraColorPrefs below), not in share
-  // links or sessions.
+  // persist in this browser (savePolyhedraColorPrefs below); share links and
+  // sessions keep Colour by ▸ Sublattice only (capturePolyhedraColourState,
+  // with its palette, rest, edges and pick). 'sublattice' is categorical, not a property: face-
+  // sharing polyhedra in different colours (model/polyhedraSublattice.js),
+  // from the palette polyhedraSublatticePalette. 'custom' is the palette a
+  // legend swatch was changed in: polyhedraSublatticeCustom, copied from the
+  // palette polyhedraSublatticeCustomFrom (Reset goes back to its colour).
+  // Pick: the colours (indices) shown as they are; the other sublattices
+  // drawn light ('tinted' towards white or 'grey') at their own face and line
+  // opacity, on top of focus regions. PickKeys: single polyhedra picked from
+  // the selection (From selection), also kept as they are. The pick is per
+  // structure, not saved.
   polyhedraColor:'style',
+  polyhedraSublatticePalette:'twoHues', // 'twoHues' | 'earth' | 'okabeIto' | 'map:<colour map>' | 'custom'
+  polyhedraSublatticeCustom:null, // hex colours, one per sublattice colour, or null before a swatch was changed
+  polyhedraSublatticeCustomFrom:'twoHues',
+  polyhedraSublatticePick:[],
+  polyhedraSublatticePickKeys:[], // single polyhedra picked (Pick ▸ From selection), by key
+  polyhedraSublatticeRest:'tinted', // 'tinted' | 'grey'
+  polyhedraSublatticeRestFaces:0.2,
+  polyhedraSublatticeRestLines:0.5,
+  // Edges of Colour by ▸ Sublattice, apart from a property's (polyhedraColorEdges):
+  // the style's (black by default) read best between the flat sublattice colours.
+  polyhedraSublatticeEdges:'style', // 'grey' | 'property' (the sublattice colour) | 'style'
   polyhedraTiltFrame:'auto', // 'auto' | 'cell' | 'matrix'
   polyhedraTiltMatrix:[[1, 0, 0], [0, 1, 0], [0, 0, 1]],
   polyhedraColorMap:'auto',
@@ -778,7 +799,14 @@ export function saveBondBreakPrefs() {
 // ---- polyhedra colouring persistence (Polyhedra window ▸ Colour by) — the
 // same convention as the search prefs above.
 const POLY_COLOR_PREFS_KEY = 'crysvizPolyhedraColor';
-const POLY_COLOR_IDS = ['style', 'bld', 'angleVariance', 'quadraticElongation', 'volume', 'tiltA', 'tiltB', 'tiltC', 'rotation'];
+const POLY_COLOR_IDS = ['style', 'sublattice', 'bld', 'angleVariance', 'quadraticElongation', 'volume', 'tiltA', 'tiltB', 'tiltC', 'rotation'];
+const POLY_SUBLATTICE_PALETTES = ['twoHues', 'earth', 'okabeIto', 'custom'];
+const POLY_SUBLATTICE_MAPS = ['viridis', 'batlow', 'managua', 'spectralR', 'hawaii', 'plasma', 'heatmap', 'jet'];
+const isSublatticePalette = (id) => POLY_SUBLATTICE_PALETTES.includes(id)
+  || (typeof id === 'string' && id.startsWith('map:') && POLY_SUBLATTICE_MAPS.includes(id.slice(4)));
+const POLY_SUBLATTICE_RESTS = ['tinted', 'grey'];
+const isHex = (h) => typeof h === 'string' && /^#[0-9a-f]{6}$/i.test(h);
+const isUnit = (x) => Number.isFinite(x) && x >= 0 && x <= 1;
 const POLY_TILT_FRAMES = ['auto', 'cell', 'matrix'];
 const POLY_EDGE_MODES = ['grey', 'property', 'style'];
 try {
@@ -794,6 +822,20 @@ try {
     if (typeof parsed?.colorMap === 'string') general.polyhedraColorMap = parsed.colorMap;
     if (typeof parsed?.greyOthers === 'boolean') general.polyhedraColorGreyOthers = parsed.greyOthers;
     if (POLY_EDGE_MODES.includes(parsed?.edges)) general.polyhedraColorEdges = parsed.edges;
+    if (isSublatticePalette(parsed?.palette)) general.polyhedraSublatticePalette = parsed.palette;
+    if (Array.isArray(parsed?.custom) && parsed.custom.length >= 1 && parsed.custom.length <= 256 && parsed.custom.every(isHex)) {
+      general.polyhedraSublatticeCustom = parsed.custom;
+    }
+    if (isSublatticePalette(parsed?.customFrom) && parsed.customFrom !== 'custom') {
+      general.polyhedraSublatticeCustomFrom = parsed.customFrom;
+    }
+    if (general.polyhedraSublatticePalette === 'custom' && !general.polyhedraSublatticeCustom) {
+      general.polyhedraSublatticePalette = 'twoHues';
+    }
+    if (POLY_SUBLATTICE_RESTS.includes(parsed?.rest)) general.polyhedraSublatticeRest = parsed.rest;
+    if (POLY_EDGE_MODES.includes(parsed?.subEdges)) general.polyhedraSublatticeEdges = parsed.subEdges;
+    if (isUnit(parsed?.restFaces)) general.polyhedraSublatticeRestFaces = parsed.restFaces;
+    if (isUnit(parsed?.restLines)) general.polyhedraSublatticeRestLines = parsed.restLines;
   }
 } catch { /* corrupted/missing -> defaults */ }
 
@@ -807,8 +849,60 @@ export function savePolyhedraColorPrefs() {
       colorMap: general.polyhedraColorMap,
       greyOthers: general.polyhedraColorGreyOthers,
       edges: general.polyhedraColorEdges,
+      palette: general.polyhedraSublatticePalette,
+      custom: general.polyhedraSublatticeCustom,
+      customFrom: general.polyhedraSublatticeCustomFrom,
+      rest: general.polyhedraSublatticeRest,
+      restFaces: general.polyhedraSublatticeRestFaces,
+      restLines: general.polyhedraSublatticeRestLines,
+      subEdges: general.polyhedraSublatticeEdges,
     }));
   } catch { /* storage unavailable */ }
+}
+
+/**
+ * Colour by ▸ Sublattice for a .crysviz session or share link: the mode,
+ * its palette (Custom colours included), the rest's settings, its edges and
+ * the pick (sublattices by colour, single polyhedra by key). null while
+ * Colour by is anything else (sessions keep no other Colour by).
+ */
+export function capturePolyhedraColourState() {
+  if (general.polyhedraColor !== 'sublattice') return null;
+  return {
+    colorBy: 'sublattice',
+    palette: general.polyhedraSublatticePalette,
+    ...(Array.isArray(general.polyhedraSublatticeCustom) ? { custom: general.polyhedraSublatticeCustom.slice() } : {}),
+    customFrom: general.polyhedraSublatticeCustomFrom,
+    rest: general.polyhedraSublatticeRest,
+    restFaces: general.polyhedraSublatticeRestFaces,
+    restLines: general.polyhedraSublatticeRestLines,
+    edges: general.polyhedraSublatticeEdges,
+    pick: [...(general.polyhedraSublatticePick ?? [])],
+    pickKeys: [...(general.polyhedraSublatticePickKeys ?? [])],
+  };
+}
+
+/** Apply a session's capturePolyhedraColourState() (checked field by field;
+ *  a missing or bad block changes nothing). True when applied. */
+export function applyPolyhedraColourState(block) {
+  if (!block || typeof block !== 'object' || block.colorBy !== 'sublattice') return false;
+  general.polyhedraColor = 'sublattice';
+  if (Array.isArray(block.custom) && block.custom.length && block.custom.length <= 256 && block.custom.every(isHex)) {
+    general.polyhedraSublatticeCustom = block.custom.slice();
+  }
+  if (isSublatticePalette(block.palette) && (block.palette !== 'custom' || general.polyhedraSublatticeCustom)) {
+    general.polyhedraSublatticePalette = block.palette;
+  }
+  if (isSublatticePalette(block.customFrom) && block.customFrom !== 'custom') general.polyhedraSublatticeCustomFrom = block.customFrom;
+  if (POLY_SUBLATTICE_RESTS.includes(block.rest)) general.polyhedraSublatticeRest = block.rest;
+  if (isUnit(block.restFaces)) general.polyhedraSublatticeRestFaces = block.restFaces;
+  if (isUnit(block.restLines)) general.polyhedraSublatticeRestLines = block.restLines;
+  if (POLY_EDGE_MODES.includes(block.edges)) general.polyhedraSublatticeEdges = block.edges;
+  general.polyhedraSublatticePick = Array.isArray(block.pick)
+    ? block.pick.filter((c) => Number.isInteger(c) && c >= 0 && c < 256) : [];
+  general.polyhedraSublatticePickKeys = Array.isArray(block.pickKeys)
+    ? block.pickKeys.filter((k) => typeof k === 'string' && k.length < 200).slice(0, 100000) : [];
+  return true;
 }
 
 export const mode = {

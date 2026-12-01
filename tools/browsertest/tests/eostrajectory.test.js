@@ -116,6 +116,15 @@ const NAMES = { 36: 'relax_a', 38: 'relax_b', 40: 'relax_c', 42: 'relax_d', 44: 
       await page.waitForTimeout(300);
     }
   };
+  const until = async (fn, pred, timeout = 30000) => {
+    const deadline = Date.now() + timeout;
+    let last;
+    for (;;) {
+      last = await fn();
+      if (pred(last) || Date.now() > deadline) return last;
+      await page.waitForTimeout(300);
+    }
+  };
   const setChecked = (names, on) => page.evaluate(({ names, on }) => {
     for (const row of document.querySelectorAll('#objectTable tbody tr')) {
       const box = row.querySelector('input[type="checkbox"]');
@@ -326,6 +335,81 @@ const NAMES = { 36: 'relax_a', 38: 'relax_b', 40: 'relax_c', 42: 'relax_d', 44: 
     JSON.stringify(again.ev));
   const formNow = await page.evaluate(() => document.getElementById('eosForm').value);
   H.check('and the select follows the saved form', formNow === 'bm2', formNow);
+
+  // ---- 5b. a selected row with a saved EOS shows it ----------------------------------------
+  // Rows carrying one now: the EOS trajectory made in 2. (first), the host's
+  // build_eos_trajectory row, and the session loaded in 4. (last). The
+  // Compare list lists them in that order.
+  const savedIdx = await page.evaluate(async () => {
+    const { structureShip } = await import('./state/store.js');
+    return structureShip.container.map((c, i) => (c?.eos ? i : -1)).filter((i) => i >= 0);
+  });
+  const selectIdx = (i) => page.evaluate(async (i) => (await import('./ui/FileBrowswerPanel.js')).selectStructure(i, 0), i);
+  const shownMark = () => page.evaluate(() => [...document.querySelectorAll('#cvPanelBody-eos .eos-compare-row')]
+    .findIndex((r) => r.querySelector('.eos-compare-shown')));
+  // every status line from here on (a refit would show "Fitting with SciPy…")
+  await page.evaluate(() => {
+    window.__eosStatuses = [];
+    new MutationObserver(() => {
+      const t = document.querySelector('#cvPanelBody-eos .eos-status')?.textContent ?? '';
+      if (window.__eosStatuses.at(-1) !== t) window.__eosStatuses.push(t);
+    }).observe(document.getElementById('cvPanelBody-eos'), { subtree: true, childList: true, characterData: true });
+  });
+  const statuses = () => page.evaluate(() => window.__eosStatuses.splice(0));
+  const savedShown = (r) => /^Saved Birch–Murnaghan \(2nd order\) fit shown/.test(r.status) && r.shown && r.ev.K0PText === '4 (fixed)';
+  const madeIdx = savedIdx[0], loadedIdx = savedIdx.at(-1);
+  const madeMark = 0, loadedMark = savedIdx.length - 1;
+  H.check('the rows with a saved EOS: the trajectory made, the host\'s, the session loaded', savedIdx.length === 3, JSON.stringify(savedIdx));
+
+  await selectRow('relax_a');
+  await page.waitForTimeout(900);
+  await selectIdx(loadedIdx);
+  const backAgain = await settled(savedShown);
+  const backMark = await until(shownMark, (m) => m === loadedMark);
+  const backStatuses = await statuses();
+  H.check('the session\'s EOS row, another row, then it again: its fit is shown, no refit',
+    savedShown(backAgain) && backMark === loadedMark && backAgain.info.startsWith('eos_test.crysviz:')
+      && !backStatuses.some((t) => /Fitting/.test(t)), JSON.stringify({ status: backAgain.status, info: backAgain.info, backMark, backStatuses }));
+
+  await selectIdx(madeIdx);
+  const other = await settled((r) => savedShown(r) && r.info.startsWith('eos_test:'));
+  const otherMark = await until(shownMark, (m) => m === madeMark);
+  H.check('selecting the other saved row replaces the saved fit shown at once (its own, no refit)',
+    savedShown(other) && otherMark === madeMark && !(await statuses()).some((t) => /Fitting/.test(t)), JSON.stringify({ info: other.info, otherMark }));
+
+  // the window closed: a selected saved row waits; opening the window shows it
+  await page.evaluate(async () => (await import('./ui/panels/PanelManager.js')).getPanel('eos').collapse());
+  await page.waitForTimeout(300);
+  await selectIdx(loadedIdx);
+  await page.waitForTimeout(1200);
+  const whileClosed = await shownMark();
+  await page.evaluate(async () => (await import('./ui/panels/PanelManager.js')).getPanel('eos').expand());
+  const opened = await until(shownMark, (m) => m === loadedMark);
+  H.check('a saved row selected while the EOS window is closed: its fit shows when the window opens',
+    whileClosed === madeMark && opened === loadedMark && savedShown(await read()), JSON.stringify({ whileClosed, opened }));
+
+  // a fit of the user's own stays: the status offers the saved EOS
+  await page.evaluate(({ text }) => {
+    const input = document.getElementById('eosFileInput');
+    const dt = new DataTransfer();
+    dt.items.add(new File([text], 'mine.dat'));
+    input.files = dt.files;
+    input.dispatchEvent(new Event('change'));
+  }, { text: ['# V E P', ...VOLUMES.map((V) => `${V} ${bmE(V)} ${bmP(V)}`)].join('\n') });
+  await settled((r) => r.shown && /mine\.dat/.test(r.info) && /^Fit complete/.test(r.status));
+  await selectIdx(madeIdx);
+  const offered = await until(() => page.evaluate(() => ({
+    info: document.querySelector('#cvPanelBody-eos .eos-column-info').textContent,
+    status: document.querySelector('#cvPanelBody-eos .eos-status').textContent,
+    offer: document.getElementById('eosShowOfferedBtn')?.textContent ?? '',
+    mark: [...document.querySelectorAll('#cvPanelBody-eos .eos-compare-row')].findIndex((r) => r.querySelector('.eos-compare-shown')),
+  })), (o) => !!o.offer);
+  H.check('a data-file fit shown, a saved row selected: the data-file fit stays and the status offers the saved EOS',
+    /mine\.dat/.test(offered.info) && /has a saved EOS; the fit shown stays/.test(offered.status)
+      && offered.offer === 'Show eos_test\'s saved EOS' && offered.mark === -1, JSON.stringify(offered));
+  await H.clickById(page, 'eosShowOfferedBtn');
+  const taken = await settled((r) => savedShown(r) && r.info.startsWith('eos_test:'));
+  H.check('one click shows it', savedShown(taken) && (await shownMark()) === madeMark, JSON.stringify({ status: taken.status, info: taken.info }));
 
   // ---- 6. robustness and compatibility ---------------------------------------------------
   const compat = await page.evaluate(async ({ text }) => {

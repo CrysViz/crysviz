@@ -28,7 +28,7 @@ import { addLatticeAndSupercellPanel, removeLatticeAndSupercellPanel } from '../
 import { addPolyhedraPanel, removePolyhedraPanel } from '../PolyhedraPanel.js';
 import { createPolyhedraSearchRow } from '../PolyhedraSearchControl.js';
 import { addMoyoPanel } from '../BackendPanel/MoyoWASM.js';
-import { addEOSPanel, removeEOSPanel } from '../EOSPanel.js';
+import { addEOSPanel, removeEOSPanel, eosWindowOpened } from '../EOSPanel.js';
 import { addEOSPlotsPanel, removeEOSPlotsPanel } from '../EOSPlotsPanel.js';
 import { addLatticeAnalysisPanel, removeLatticeAnalysisPanel, latticeAnalysisAvailable } from '../LatticeAnalysisPanel.js';
 import { addLatticePlotsPanel, removeLatticePlotsPanel } from '../LatticePlotsPanel.js';
@@ -847,6 +847,8 @@ export function registerDefaultPanels() {
     available() { return true; },
     buildContent(body) { addEOSPanel(body.id); },
     onDestroyContent() { removeEOSPanel(); },
+    // Opened on a row with a saved EOS: its fit shows (EOSPanel.js).
+    onExpand() { eosWindowOpened(); },
     defaults: { dock: 'left', order: 92, collapsed: true },
   });
 

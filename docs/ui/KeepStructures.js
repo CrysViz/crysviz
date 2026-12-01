@@ -131,6 +131,20 @@ let running = /** @type {Promise<void> | null} */ (null);
 let installed = false;
 let restoreDone = false;
 let restoring = false;
+/** The row the start-up restore selected (the front kept structure), or
+ *  null: it was not the user's pick (EOSPanel.js: its saved EOS does not take
+ *  the window until the selection moves). */
+let restoreSelection = null;
+
+/** Whether kept structures are being restored right now. */
+export function isRestoringKeptStructures() {
+  return restoring;
+}
+
+/** The container the start-up restore selected, or null. */
+export function keptRestoreSelection() {
+  return restoreSelection;
+}
 let passes = 0;
 let othersDirty = true;
 /** A row left the list, or its frames file was closed: look for frames files no list names. */
@@ -1152,6 +1166,7 @@ async function restoreRows(loadStructure, sources, { behind = false } = {}) {
     // Its measurements never left the screen (they are not the rows'): only
     // the display, style and camera go back to what it had.
     const { measurements: _measured, ...view } = front.view ?? {};
+    restoreSelection = front.container;
     await applyViewState(view, () => { selectStructure(structureShip.container.indexOf(front.container), front.step); });
   } else if (restored.length && !front) {
     const newest = sources.reduce((a, b) => ((Number(b.savedAt) || 0) >= (Number(a?.savedAt) || 0) ? b : a), null);
@@ -1159,6 +1174,7 @@ async function restoreRows(loadStructure, sources, { behind = false } = {}) {
     const pick = restored.find((r) => r.row === chosen) ?? restored[restored.length - 1];
     const rowIndex = Math.max(0, structureShip.container.indexOf(pick.entry.container));
     const frame = pick.row === chosen ? Math.max(0, Number(newest.frame) || 0) : 0;
+    restoreSelection = structureShip.container[rowIndex] ?? null;
     await applyViewState(newest?.view, () => { selectStructure(rowIndex, frame); });
   }
   // As stored: the rows' fingerprints now are what the files hold.

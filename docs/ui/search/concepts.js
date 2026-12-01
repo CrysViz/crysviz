@@ -173,7 +173,10 @@ export const CONCEPTS = [
   { to: { control: 'polyhedraColorBy' }, phrases: [
     'colour polyhedra', 'color polyhedra by', 'polyhedra distortion colour', 'distortion index', 'bond length distortion',
     'octahedral tilt colour', 'tilt angle', 'tilt axes', 'pseudo-cubic axes', 'octahedral rotation', 'total rotation', 'bond angle variance',
-    'quadratic elongation', 'polyhedron volume colour', 'glazer tilt'] },
+    'quadratic elongation', 'polyhedron volume colour', 'glazer tilt',
+    'sublattice colours', 'colour by sublattice', 'every other polyhedron', 'face-sharing polyhedra colours', 'clathrate cages colours',
+    'pick a sublattice', 'one sublattice in colour', 'custom sublattice colours', 'change sublattice colour',
+    'one polyhedron in colour', 'polyhedra from selection'] },
   { to: { panel: 'focusRegions' }, phrases: [
     'highlight defect', 'focus on molecule', 'focus on defect', 'fade surroundings', 'dim the rest',
     'transparent surroundings', 'region of interest', 'local environment', 'dopant', 'impurity', 'adsorbate',
@@ -316,7 +319,8 @@ export const CONCEPTS = [
     'custom bond distances', 'periodic table', 'import settings', 'export settings', 'my settings', 'preferences file',
     'custom shortcuts', 'change shortcuts', 'rebind keys', 'hotkeys',
   ] },
-  { to: { control: 'compositionLegendButton' }, phrases: ['legend', 'colour legend', 'element legend', 'composition legend'] },
+  { to: { control: 'compositionLegendButton' }, phrases: ['legend', 'colour legend', 'element legend', 'composition legend',
+    'polyhedra legend', 'legend with polyhedra', 'sublattice legend'] },
   { to: { control: 'chargeBadgesButton' }, phrases: ['charge badges', 'charges on atoms', 'oxidation state labels'] },
   { to: { control: 'atomLabelsButton' }, phrases: ['atom labels', 'atom names', 'site labels', 'label atoms', 'atom numbers', 'show labels'] },
   { to: { control: 'atomLabelSize' }, phrases: ['atom label size', 'label font size', 'bigger labels', 'smaller labels'] },

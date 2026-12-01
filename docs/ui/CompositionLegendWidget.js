@@ -1,6 +1,10 @@
 // Composition Display: a movable legend mapping each atom colour in the scene
 // to its element — one row per distinct site kind, a 3D sphere swatch plus a
-// label. Meant to be dropped next to the structure for figure-making, so the
+// label — and, chosen in its long-press menu (Show…: Atoms / Polyhedra /
+// Both), each polyhedron colour to its polyhedron: one row per kind and
+// drawn colour, with a flat symbol of the shape (ui/PolyhedronSymbol.js; no
+// atoms, which at legend size only blur the shape). Under Colour by ▸
+// Sublattice the polyhedron rows are the sublattices (La 1, La 2, …). Meant to be dropped next to the structure for figure-making, so the
 // swatches don't approximate the atoms: they are rendered with the SAME
 // material factory (MaterialStyles.createStyledMaterial + getAtomVisSettings),
 // lighting rig and renderer colour pipeline as the main view (the
@@ -40,6 +44,10 @@ import { createStyledMaterial } from '../render/MaterialStyles.js';
 import { getAtomVisSettings } from '../defaults/color_texture_defaults.js';
 import { wedgeDataForAtom } from '../render/WedgeAtoms.js';
 import { fileBrowser, general } from '../state/store.js';
+import { polyhedraTable, POLYHEDRA_SHOWN_COLORS } from '../render/PolyhedraModule.js';
+import { polyhedraSublatticeInfo } from '../render/PolyhedraFrameModule.js';
+import { getPolyhedraProperty } from '../model/polyhedraProperties.js';
+import { polyhedronSymbolShape, drawPolyhedronSymbol, drawPolyhedronSymbolStrip, OCTAHEDRON_POINTS } from './PolyhedronSymbol.js';
 
 const FLOATING_ID = 'compositionLegendFloating';
 const SWATCH_PX = 30;   // on-screen swatch size at scale 1
@@ -57,10 +65,17 @@ const MAX_SCALE = 5;
 /** @type {{ renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.PerspectiveCamera, size: number } | null} */
 let gl = null;
 
-/** What each live swatch canvas was painted from, so the PNG export can
- *  repaint it at the output's resolution instead of upscaling a 30px sphere. */
-/** @type {WeakMap<HTMLCanvasElement, Array<{color: number, fraction: number}>>} */
-const swatchSlices = new WeakMap();
+/** How each live swatch canvas is painted (a sphere, or a polyhedron
+ *  symbol), so the PNG export can repaint it at the output's resolution
+ *  instead of upscaling a 30px swatch. */
+/** @type {WeakMap<HTMLCanvasElement, (canvas: HTMLCanvasElement) => void>} */
+const swatchPainters = new WeakMap();
+
+/** Paint a swatch canvas and remember how, for the export's repaint. */
+function paintSwatch(canvas, painter) {
+  swatchPainters.set(canvas, painter);
+  painter(canvas);
+}
 
 /** The one offscreen renderer, grown (never shrunk) to whatever the largest
  *  swatch asked for — the PNG export repaints at its own output resolution,
@@ -115,7 +130,6 @@ function disposeGL() {
  * @param {Array<{color: number, fraction: number}>} slices
  */
 function renderSwatchInto(canvas, slices) {
-  swatchSlices.set(canvas, slices);
   const { renderer, scene, camera } = ensureGL(canvas.width);
   const group = new THREE.Group();
   let phi = 0;
@@ -164,18 +178,18 @@ export function repaintSwatchesForExport(px) {
   const size = Math.min(MAX_RENDER_PX, Math.max(8, Math.round(px)));
   for (const canvas of document.querySelectorAll('.comp-legend-swatch')) {
     const el = /** @type {HTMLCanvasElement} */ (canvas);
-    const slices = swatchSlices.get(el);
-    if (!slices || el.width >= size) continue;
+    const painter = swatchPainters.get(el);
+    if (!painter || el.width >= size) continue;
     previous.push({ canvas: el, w: el.width, h: el.height });
     el.width = size;
     el.height = size;
-    renderSwatchInto(el, slices);
+    painter(el);
   }
   return () => {
     for (const { canvas, w, h } of previous) {
       canvas.width = w;
       canvas.height = h;
-      renderSwatchInto(canvas, swatchSlices.get(canvas) ?? []);
+      swatchPainters.get(canvas)?.(canvas);
     }
   };
 }
@@ -223,6 +237,156 @@ function collectEntries(structure) {
     }
   }
   return [...entries.values()];
+}
+
+// The symbol colour while a property's colour map colours the polyhedra:
+// they have no one colour then (the colour bar is their legend).
+const POLY_SYMBOL_NEUTRAL = '#9AA4AE';
+
+const SUBSCRIPT_DIGITS = '₀₁₂₃₄₅₆₇₈₉';
+/** A formula's counts as subscripts (SN6 → SN₆, LaH32 → LaH₃₂): digits right
+ *  after a letter or bracket only, so "La 1" and "CN 32" stay. Unicode
+ *  subscripts, not markup: the labels are plain editable text, and the
+ *  image export draws them as they read. */
+export function formulaSubscripts(text) {
+  return String(text).replace(/([A-Za-z)\]])(\d+)/g, (_, a, d) => a + [...d].map((c) => SUBSCRIPT_DIGITS[Number(c)]).join(''));
+}
+
+/** Which rows the legend shows: 'atoms' | 'polyhedra' | 'both'. */
+function legendContent() {
+  const v = getPanelPref('legendContent');
+  return v === 'polyhedra' || v === 'both' ? v : 'atoms';
+}
+
+/**
+ * One entry per polyhedron kind (category) and drawn colour, from the drawn
+ * polyhedra table: what is on screen, Colour by included. Under Sublattice
+ * the entries are named by sublattice (La 1, La 2, …; light rest sublattices
+ * drawn alike share a row), the category below. Hidden polyhedra (category
+ * off, cut away) are left out.
+ * @returns {Array<{key: string, kind: 'polyhedron', label: string, sub: string | null,
+ *   hex: string, alpha: number, points: Array<[number, number, number]>, order: number}>}
+ */
+function collectPolyhedraEntries(structure) {
+  const table = polyhedraTable();
+  if (!table || general.showPolyhedra === false) return [];
+  const polys = (table.topo?.model ?? structure?.polyhedra)?.polyhedra ?? [];
+  const sub = polyhedraSublatticeInfo();
+  const subColour = sub ? table.topo?.sublattice?.colour : null;
+  const subRest = sub?.picking ? table.topo?.sublattice?.rest : null;
+  /** @type {string[]} */
+  const names = [];
+  if (sub) {
+    const perKind = new Map();
+    for (const c of sub.colours) {
+      const k = (perKind.get(c.kind) ?? 0) + 1;
+      perKind.set(c.kind, k);
+      names.push(`${c.kind} ${k}`);
+    }
+  }
+  const id = general.polyhedraColor;
+  const prop = !sub && id && id !== 'style' ? getPolyhedraProperty(id) : null;
+  const c3 = new THREE.Color();
+  const entries = new Map();
+  // One symbol shape per kind: every row of it is drawn alike (its first
+  // polyhedron's corners), only the colour differs.
+  const kindPoints = new Map();
+  for (let i = 0; i < table.n; i++) {
+    if (!table.faceCount[i] || !table.visible[i] || table.topo?.hidden?.[i]) continue;
+    const poly = polys[i];
+    const hex = prop ? POLY_SYMBOL_NEUTRAL
+      : `#${c3.setRGB(table.color[3 * i], table.color[3 * i + 1], table.color[3 * i + 2]).getHexString()}`;
+    const f = table.focus[i];
+    const alpha = f > 0 ? table.opacity[i] / f : table.baseOpacity[i];
+    const catKey = table.catKey[i] ?? poly?.catKey ?? '';
+    // drawn as the light rest of a Sublattice pick (by name or From selection)
+    const isRest = !!subRest?.[i];
+    const key = `poly:${catKey}:${hex}:${alpha.toFixed(2)}${isRest ? ':rest' : ''}`;
+    let entry = entries.get(key);
+    if (!entry) {
+      let points = kindPoints.get(catKey);
+      if (!points) {
+        points = [];
+        for (let k = 0; k < table.cn[i]; k++) {
+          const v = 3 * (table.vertStart[i] + k);
+          points.push(/** @type {[number, number, number]} */ ([table.vertXYZ[v], table.vertXYZ[v + 1], table.vertXYZ[v + 2]]));
+        }
+        kindPoints.set(catKey, points);
+      }
+      entry = {
+        key, kind: /** @type {'polyhedron'} */ ('polyhedron'), label: formulaSubscripts(poly?.catLabel ?? 'Polyhedron'),
+        sub: prop ? `Coloured by ${prop.label}` : null, hex, alpha, points, order: i, names: new Set(), rest: isRest,
+      };
+      entries.set(key, entry);
+    }
+    const c = subColour?.[i];
+    if (c != null && c >= 0) entry.names.add(c);
+  }
+  const out = [...entries.values()];
+  for (const e of out) {
+    if (!e.names.size) continue;
+    // the picked first, then the rest, each in sublattice order
+    e.order = Math.min(...e.names) + (e.rest ? 1000 : 0);
+    e.sub = e.rest ? `${e.label} · rest` : e.label;
+    e.label = [...e.names].sort((a, b) => a - b).map((c) => names[c]).join(', ');
+  }
+  if (sub) out.sort((a, b) => a.order - b.order);
+  const rows = out.map(({ names: _n, ...e }) => ({ ...e, hexes: [e.hex] }));
+  return getPanelPref('legendMergeColours') ? mergeSimilarColours(rows) : rows;
+}
+
+/** Hue (degrees), saturation and lightness (0..1) of an sRGB hex. */
+function hslOf(hex) {
+  const v = parseInt(String(hex).slice(1), 16) || 0;
+  const [r, g, b] = [(v >> 16) & 255, (v >> 8) & 255, v & 255].map((x) => x / 255);
+  const max = Math.max(r, g, b), min = Math.min(r, g, b), l = (max + min) / 2, d = max - min;
+  if (d < 1e-6) return { h: 0, s: 0, l, chroma: 0 };
+  const s = d / (1 - Math.abs(2 * l - 1));
+  const h = max === r ? 60 * (((g - b) / d) % 6) : max === g ? 60 * ((b - r) / d + 2) : 60 * ((r - g) / d + 4);
+  return { h: (h + 360) % 360, s, l, chroma: d };
+}
+
+/** Whether two polyhedron rows' colours count as one family: the light
+ *  rest of a pick together; greys of a like lightness; otherwise hues within
+ *  30°. */
+function similarColours(a, b) {
+  if (a.rest || b.rest) return a.rest && b.rest;
+  const p = hslOf(a.hex), q = hslOf(b.hex);
+  const grey = (c) => c.s < 0.15 || c.chroma < 0.06;
+  if (grey(p) || grey(q)) return grey(p) && grey(q) && Math.abs(p.l - q.l) < 0.3;
+  const dh = Math.abs(p.h - q.h);
+  return Math.min(dh, 360 - dh) <= 30;
+}
+
+/**
+ * Show… ▸ Merge similar colours: the rows of one kind whose colours are one
+ * family share a row — named after all of them, the symbol in the
+ * strongest colour over a strip of every colour (the rest of a pick: its
+ * light tints, "· rest" below). Fewer rows when a palette or a tinted rest
+ * gives many shades.
+ */
+function mergeSimilarColours(rows) {
+  /** @type {Array<{kind: string, members: any[]}>} */
+  const groups = [];
+  for (const r of rows) {
+    const kind = r.key.replace(/:rest$/, '').split(':').slice(1, -2).join(':'); // poly:<catKey>:<hex>:<alpha>[:rest]
+    const g = groups.find((x) => x.kind === kind && x.members.every((m) => similarColours(m, r)));
+    if (g) g.members.push(r);
+    else groups.push({ kind, members: [r] });
+  }
+  return groups.map(({ members }) => {
+    if (members.length === 1) return members[0];
+    const strongest = [...members].sort((a, b) => hslOf(b.hex).chroma - hslOf(a.hex).chroma)[0];
+    const hexes = [strongest.hex, ...members.filter((m) => m !== strongest).map((m) => m.hex)];
+    const first = members[0];
+    const labels = [...new Set(members.map((m) => m.label))];
+    const sub = first.sub && members.every((m) => m.sub === first.sub) ? first.sub : null;
+    return {
+      ...first, key: `${first.key}+${members.length}`, label: labels.join(', '),
+      sub,
+      hex: strongest.hex, alpha: strongest.alpha, hexes, merged: members.length,
+    };
+  });
 }
 
 // ---- widget -----------------------------------------------------------------
@@ -278,11 +442,16 @@ function wireEditable(el, key, field, defaultText) {
 function renderRows(list) {
   list.innerHTML = '';
   const structure = fileBrowser.selectedStructure;
-  const entries = collectEntries(structure);
+  const content = legendContent();
+  const atomEntries = content !== 'polyhedra' ? collectEntries(structure) : [];
+  const polyEntries = content !== 'atoms' && structure ? collectPolyhedraEntries(structure) : [];
+  /** @type {Array<any>} */
+  const entries = [...atomEntries, ...polyEntries];
   if (!entries.length) {
     const empty = document.createElement('div');
     empty.className = 'comp-legend-empty';
-    empty.textContent = 'No structure loaded.';
+    empty.textContent = !structure?.atoms?.length ? 'No structure loaded.'
+      : 'No polyhedra shown. Long-press the legend: Show…';
     list.appendChild(empty);
     return;
   }
@@ -293,12 +462,29 @@ function renderRows(list) {
   for (const entry of entries) {
     const row = document.createElement('div');
     row.className = 'comp-legend-row';
+    // a little space between the atoms and the polyhedra
+    if (entry === polyEntries[0] && atomEntries.length) row.classList.add('comp-legend-row-group');
 
     const canvas = document.createElement('canvas');
     canvas.className = 'comp-legend-swatch';
     canvas.width = px;
     canvas.height = px;
-    renderSwatchInto(canvas, entry.slices);
+    if (entry.kind === 'polyhedron') {
+      canvas.classList.add('comp-legend-symbol');
+      canvas.dataset.polyKey = entry.key;
+      const shape = polyhedronSymbolShape(entry.points);
+      // the faces at their drawn opacity, lifted a little: a 50 % cage
+      // still reads as its colour next to the text, a light rest as light
+      const faceAlpha = 0.35 + 0.65 * Math.min(1, Math.max(0, entry.alpha));
+      if (entry.hexes?.length > 1) {
+        canvas.dataset.colours = entry.hexes.join(' ');
+        paintSwatch(canvas, (c) => drawPolyhedronSymbolStrip(c, shape, entry.hexes, { alpha: faceAlpha }));
+      } else {
+        paintSwatch(canvas, (c) => drawPolyhedronSymbol(c, shape, entry.hex, { alpha: faceAlpha }));
+      }
+    } else {
+      paintSwatch(canvas, (c) => renderSwatchInto(c, entry.slices));
+    }
     row.appendChild(canvas);
 
     const text = document.createElement('div');
@@ -337,11 +523,124 @@ function applyTransparent(on) {
   widget?.wrapper.classList.toggle('comp-legend-transparent', !!on);
 }
 
+const CONTENT_CHOICES = [
+  { value: 'atoms', text: 'Atoms', icons: ['atom'] },
+  { value: 'polyhedra', text: 'Polyhedra', icons: ['polyhedron'] },
+  { value: 'both', text: 'Both', icons: ['atom', 'polyhedron'] },
+];
+// The chooser's icons: a grey sphere as the atom swatches are drawn, and an
+// octahedron symbol as the polyhedron rows are.
+const CHOOSER_SPHERE = 0xb4bcc4;
+const CHOOSER_POLY = '#7FA6C9';
+
+/** Where the long-press menu was opened: the Show… chooser opens there. */
+let menuPoint = { x: 0, y: 0 };
+/** The open Show… chooser, or null. */
+let chooser = null;
+
+function closeContentChooser() {
+  chooser?.close();
+  chooser = null;
+}
+
+/** Show… : a small popup with a picture tile per choice (Atoms, Polyhedra,
+ *  Both); a click switches the rows and closes it. */
+function openContentChooser(x, y) {
+  closeContentChooser();
+  const host = document.createElement('div');
+  host.className = 'cv-colorbar-menu-host';
+  const panel = document.createElement('div');
+  panel.className = 'cv-colorbar-menu cv-colorbar-menu-open comp-legend-chooser';
+  panel.id = 'compositionLegendChooser';
+  panel.setAttribute('role', 'dialog');
+  panel.setAttribute('aria-label', 'What the legend shows');
+  const title = document.createElement('div');
+  title.className = 'comp-legend-chooser-title';
+  title.textContent = 'The legend shows';
+  const tiles = document.createElement('div');
+  tiles.className = 'comp-legend-chooser-tiles';
+  const current = legendContent();
+  const octahedron = polyhedronSymbolShape(OCTAHEDRON_POINTS);
+  for (const choice of CONTENT_CHOICES) {
+    const tile = document.createElement('button');
+    tile.type = 'button';
+    tile.className = 'comp-legend-chooser-tile';
+    tile.dataset.content = choice.value;
+    tile.setAttribute('aria-pressed', String(choice.value === current));
+    const icons = document.createElement('span');
+    icons.className = 'comp-legend-chooser-icons';
+    for (const icon of choice.icons) {
+      const canvas = document.createElement('canvas');
+      canvas.className = 'comp-legend-chooser-icon';
+      canvas.width = 64;
+      canvas.height = 64;
+      if (icon === 'atom') renderSwatchInto(canvas, [{ color: CHOOSER_SPHERE, fraction: 1 }]);
+      else drawPolyhedronSymbol(canvas, octahedron, CHOOSER_POLY);
+      icons.appendChild(canvas);
+    }
+    const text = document.createElement('span');
+    text.textContent = choice.text;
+    tile.append(icons, text);
+    tile.addEventListener('click', (event) => {
+      event.stopPropagation();
+      setPanelPref('legendContent', choice.value);
+      closeContentChooser();
+      if (widget) {
+        renderRows(widget.list);
+        widget.drag.recaptureAnchor();
+      }
+    });
+    tiles.appendChild(tile);
+  }
+  // the polyhedron rows: one per colour, or similar colours merged
+  const merge = document.createElement('label');
+  merge.className = 'comp-legend-chooser-option';
+  merge.title = 'Polyhedra of one kind whose colours are one family (shades of a hue, the light rest of a pick) share a row, with a strip of their colours';
+  const mergeBox = document.createElement('input');
+  mergeBox.type = 'checkbox';
+  mergeBox.id = 'compositionLegendMerge';
+  mergeBox.checked = !!getPanelPref('legendMergeColours');
+  mergeBox.disabled = current === 'atoms';
+  mergeBox.addEventListener('change', () => {
+    setPanelPref('legendMergeColours', mergeBox.checked);
+    if (widget) {
+      renderRows(widget.list);
+      widget.drag.recaptureAnchor();
+    }
+  });
+  merge.append(mergeBox, document.createTextNode(' Merge similar colours'));
+  panel.append(title, tiles, merge);
+  host.appendChild(panel);
+  document.body.appendChild(host);
+  const view = document.getElementById('view')?.getBoundingClientRect();
+  const rect = panel.getBoundingClientRect();
+  host.style.left = `${view ? Math.min(Math.max(x, view.left + 4), view.right - rect.width - 4) : x}px`;
+  host.style.top = `${view ? Math.min(Math.max(y, view.top + 4), view.bottom - rect.height - 4) : y}px`;
+  const onOutside = (event) => { if (!host.contains(/** @type {Node} */ (event.target))) closeContentChooser(); };
+  const onEscape = (event) => { if (event.key === 'Escape') closeContentChooser(); };
+  host.addEventListener('pointerdown', (event) => event.stopPropagation());
+  setTimeout(() => document.addEventListener('pointerdown', onOutside), 0);
+  document.addEventListener('keydown', onEscape);
+  chooser = {
+    close() {
+      document.removeEventListener('pointerdown', onOutside);
+      document.removeEventListener('keydown', onEscape);
+      host.remove();
+    },
+  };
+  /** @type {HTMLElement | null} */ (tiles.querySelector('[aria-pressed="true"]'))?.focus();
+}
+
 /** The dropdown is opened by long press on the legend. */
 function buildControls(onLockChange = () => {}) {
-  const controls = buildLegendMenu({ beforeOpen: () => syncLock() });
+  const controls = buildLegendMenu({ beforeOpen: () => { syncLock(); syncShow(); } });
   const { item } = controls;
 
+  const showItem = item('Show: Atoms…', () => openContentChooser(menuPoint.x, menuPoint.y));
+  const syncShow = () => {
+    const text = CONTENT_CHOICES.find((c) => c.value === legendContent())?.text ?? 'Atoms';
+    showItem.textContent = `Show: ${text}…`;
+  };
   item('Transparent background', () => applyTransparent(!getPanelPref('legendTransparent')));
   item('Reset text edits', () => {
     customText.clear();
@@ -436,7 +735,10 @@ function openCompositionLegend() {
     drag.abortAll?.();
     resizeController.abortPointer();
   };
-  const disposeLongPress = wireLongPress(wrapper, ({ clientX, clientY }) => openAt(clientX, clientY), {
+  const disposeLongPress = wireLongPress(wrapper, ({ clientX, clientY }) => {
+    menuPoint = { x: clientX, y: clientY };
+    openAt(clientX, clientY);
+  }, {
     ignoreSelector: '.cv-colorbar-resize-handle',
     onFire: ({ pointerId }) => {
       drag.abortPointer(pointerId);
@@ -445,6 +747,12 @@ function openCompositionLegend() {
   });
   document.addEventListener('crysviz:colors-changed', refresh);
   document.addEventListener('crysviz:atoms-changed', refresh);
+  // the polyhedron rows: a rebuild, and the drawn polyhedra colours (sent
+  // once they are written — crysviz:colors-changed goes out before — and at
+  // most once a frame, so a colour picker drag does not rebuild per move)
+  const refreshPolyhedra = () => { if (legendContent() !== 'atoms') refresh(); };
+  document.addEventListener('crysviz:polyhedra-rebuilt', refreshPolyhedra);
+  document.addEventListener(POLYHEDRA_SHOWN_COLORS, refreshPolyhedra);
 
   let stopContrastSync = () => {};
   widget = {
@@ -456,6 +764,9 @@ function openCompositionLegend() {
     destroy() {
       document.removeEventListener('crysviz:colors-changed', refresh);
       document.removeEventListener('crysviz:atoms-changed', refresh);
+      document.removeEventListener('crysviz:polyhedra-rebuilt', refreshPolyhedra);
+      document.removeEventListener(POLYHEDRA_SHOWN_COLORS, refreshPolyhedra);
+      closeContentChooser();
       stopContrastSync();
       disposeLongPress();
       disposeControls();

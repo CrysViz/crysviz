@@ -100,6 +100,8 @@ const panelPrefDefaults = {
   collapsePotentialCaveat: false, // the potentials' accuracy warning folded to its ⚠ (atomistic/potentialNotice.js)
   releaseNoteSeen: '', // id of the newest release note dismissed for good (ui/ReleaseNote.js)
   legendTransparent: false, // Composition Display: no window chrome, swatches+text only
+  legendContent: 'atoms', // Composition Display rows: 'atoms' | 'polyhedra' | 'both'
+  legendMergeColours: false, // Composition Display: polyhedron rows of similar colours share one
   // Symmetry window ▸ Symmetry elements: the key's open/closed state (open
   // the first time), the single-element list's (closed), and the legend on
   // the scene and in exports (ui/SymmetryLegendWidget.js), off until asked for.

@@ -20,7 +20,7 @@ import {
   clearAtomImageStylesForAtom, setAtomImageStyle, clearAtomImageStyle,
   getAtomImageStyle, getAtomImageColor, updateSingleAtomImageColor,
 } from '../../render/AtomsFracUpdateModule.js';
-import { setSpeciesColorBulk, updatePolyhedraColors, scheduleBondRebuild, polyhedraTable, polyhedronInfo } from '../../render/index.js';
+import { setSpeciesColorBulk, updatePolyhedraColors, scheduleBondRebuild, polyhedraTable, polyhedronInfo, POLYHEDRA_SHOWN_COLORS } from '../../render/index.js';
 import { updateMeasurementMarkers } from '../../render/MeasurementModule.js';
 import { refreshGhostAtoms } from '../../render/GhostAtomsModule.js';
 import { syncBondHalvesToImageColor } from '../ColorPanel.js';
@@ -414,8 +414,22 @@ function buildLabeledSlider(labelText, min, max, step, value, onInput) {
   row.appendChild(label);
   row.appendChild(slider);
   row.appendChild(box);
+  // Show a value set from elsewhere — unless the user is on this very
+  // control (a drag or typing must not be overwritten under them).
+  /** @type {any} */ (row)._show = (v) => {
+    if (document.activeElement === slider || document.activeElement === box) return;
+    slider.value = String(v);
+    box.value = Number(v).toFixed(2);
+  };
   return row;
 }
+
+// The Polyhedra view's controls, kept up with the polyhedra as drawn: a
+// Colour by change (Sublattice's pick, its rest's Faces slider, a palette)
+// changes the selected polyhedra's colour and alpha without touching the
+// selection. null while another view (or none) is shown.
+/** @type {null | (() => void)} */
+let syncPolyhedraView = null;
 
 // Rebuild the bar's contents from the current selection. Empty selection -> the
 // container collapses (display:none) so it takes no room when unused.
@@ -531,6 +545,10 @@ function buildColorRow({ colors, hex, onPick, onReset, swatchTitle, resetTitle }
   dot.classList.add('si-selbar-dot'); // .cv-pie-dot.si-selbar-dot drops the border: the button draws one
   swatch.appendChild(dot);
   const refreshDot = () => updatePieDot(dot, colors());
+  /** @type {any} */ (colorRow)._refresh = () => {
+    refreshDot();
+    swatch.dataset.hex = colors()[0] ?? swatch.dataset.hex;
+  };
   let highlightSuppressed = false;
   swatch.onclick = () => {
     if (!highlightSuppressed) { suppressSelectionHighlightFor3D(); highlightSuppressed = true; }
@@ -637,19 +655,34 @@ function buildPolyhedraView(container) {
     }
     return seen;
   };
-  const firstAlpha = structure?.polyhedraUserStyles?.[table.key[rows[0]]]?.alpha ?? table.baseOpacity[rows[0]];
-  container.appendChild(buildColorRow({
+  // the alpha as drawn (Colour by ▸ Sublattice's light rest included; an
+  // own alpha wins over it, so an edit here shows), before focus regions
+  const r0 = rows[0];
+  const shownAlpha = () => {
+    const t = polyhedraTable();
+    if (!t || !(r0 < t.n)) return 1;
+    return structure?.polyhedraUserStyles?.[t.key[r0]]?.alpha
+      ?? (t.focus[r0] > 0 ? t.opacity[r0] / t.focus[r0] : t.baseOpacity[r0]);
+  };
+  const colorRow = buildColorRow({
     colors, hex: colors()[0] ?? '#808080',
     onPick: (hex) => applyBulkPolyStyle(rows, { color: hex }),
     onReset: () => resetBulkPolyStyle(rows),
     swatchTitle: 'Apply a face color to every polyhedron of the selected atoms',
     resetTitle: 'Reset color and alpha of these polyhedra to their category style',
-  }));
-  container.appendChild(buildLabeledSlider('Alpha', 0, 1, 0.01, clampOpacity(firstAlpha), (raw) => {
+  });
+  container.appendChild(colorRow);
+  const alphaRow = buildLabeledSlider('Alpha', 0, 1, 0.01, clampOpacity(shownAlpha()), (raw) => {
     const v = clampOpacity(raw);
     applyBulkPolyStyle(rows, { alpha: v });
     return v;
-  }));
+  });
+  container.appendChild(alphaRow);
+  syncPolyhedraView = () => {
+    if (!alphaRow.isConnected) { syncPolyhedraView = null; return; }
+    /** @type {any} */ (colorRow)._refresh();
+    /** @type {any} */ (alphaRow)._show(clampOpacity(shownAlpha()));
+  };
 }
 
 /** Atoms | Bonds | Polyhedra — which set of the selection glows and is edited. */
@@ -800,6 +833,7 @@ function buildGroupsRow(hasSelection) {
 
 function refreshSelectionActionBar() {
   const container = document.getElementById(BAR_ID);
+  syncPolyhedraView = null;
   if (!container) return;
 
   const selected = getSelectedAtoms();
@@ -1002,6 +1036,8 @@ export function renderSelectionActionBarInto(parent) {
     subscribeToAtomSelection(onSelectionChanged);
     document.addEventListener(SELECTION_VIEW_CHANGED, () => refreshSelectionActionBar());
     document.addEventListener(SELECTION_GROUPS_CHANGED, () => refreshSelectionActionBar());
+    // the polyhedra as drawn changed (Colour by, its rest, a style edit)
+    document.addEventListener(POLYHEDRA_SHOWN_COLORS, () => syncPolyhedraView?.());
     subscribed = true;
   }
   // The panel was rebuilt (a structure change or a bond/polyhedra rebuild):
