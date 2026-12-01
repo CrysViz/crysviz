@@ -6,18 +6,7 @@ Version {{version}} Beta
 
 Source code and issues: [github.com/CrysViz/crysviz](https://github.com/CrysViz/crysviz)
 
-Copyright (C) 2025-2026 Florian Trybel, Abhijith S Parackal, Oscar Bulancea-Lindvall, Henricus R.A. ten Eikelder and Rickard Armiento
-
-This project is licensed under the GNU Affero General Public License v3.0 (AGPL-3.0).
-
-CrysViz is a standalone visualisation tool built on top of Three.js. Paste a POSCAR/OUTCAR/CIF snippet, drop a local file (POSCAR, OUTCAR, CIF or QE input/output), or grab a structure by its OPTIMADE URL (Materials Project and other providers) or its Alexandria ID (`agm…`). Your crystal structures will NOT leave your device!
-
-This program is free software: you can redistribute it and/or modify it under the terms of the GNU Affero General Public License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version.
-
-This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General Public License for more details.
-
-You should have received a copy of the GNU Affero General Public License along with this program. If not, see https://www.gnu.org/licenses/.
-
+Manual: [crysviz.github.io/manual](https://crysviz.github.io/manual/#home)
 
 ## Maintainers
 - **[Florian Trybel](https://github.com/ftrybel)** - Project lead
@@ -83,3 +72,31 @@ Software used in our projects, e.g., as part of this website, and otherwise for 
 
 - CrysViz use some color maps from the [Scientific colour maps by Fabio Crameri](https://doi.org/10.5281/zenodo.1243862) (Version 8).
 - [OPTIMADE](https://www.optimade.org/) compatible structure providers including Materials Project and Alexandria.
+
+## How to cite
+
+If you use CrysViz in your work, please cite our preprint: A. S. Parackal, O. Bulancea-Lindvall, H. R. A. ten Eikelder, R. Armiento and F. Trybel, *CrysViz: A Portable, Browser-Based Tool for Crystal Structure Visualisation and Analysis*, [arXiv:2611.41613](https://arxiv.org/abs/2611.41613) (2026).
+
+```
+@misc{parackal2026crysviz,
+  title         = {{CrysViz}: A Portable, Browser-Based Tool for Crystal Structure Visualisation and Analysis},
+  author        = {Parackal, Abhijith S. and Bulancea-Lindvall, Oscar and ten Eikelder, Henricus R. A. and Armiento, Rickard and Trybel, Florian},
+  year          = {2026},
+  eprint        = {2611.41613},
+  archivePrefix = {arXiv},
+  primaryClass  = {cond-mat.mtrl-sci},
+  url           = {https://arxiv.org/abs/2611.41613}
+}
+```
+
+Copyright (C) 2025-2026 Florian Trybel, Abhijith S Parackal, Oscar Bulancea-Lindvall, Henricus R.A. ten Eikelder and Rickard Armiento
+
+This project is licensed under the GNU Affero General Public License v3.0 (AGPL-3.0).
+
+CrysViz is a standalone visualisation tool built on top of Three.js. Paste a POSCAR/OUTCAR/CIF snippet, drop a local file (POSCAR, OUTCAR, CIF or QE input/output), or grab a structure by its OPTIMADE URL (Materials Project and other providers) or its Alexandria ID (`agm…`). Your crystal structures will NOT leave your device!
+
+This program is free software: you can redistribute it and/or modify it under the terms of the GNU Affero General Public License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version.
+
+This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General Public License for more details.
+
+You should have received a copy of the GNU Affero General Public License along with this program. If not, see https://www.gnu.org/licenses/.
