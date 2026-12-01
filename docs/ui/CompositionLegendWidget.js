@@ -273,6 +273,7 @@ function collectPolyhedraEntries(structure) {
   const polys = (table.topo?.model ?? structure?.polyhedra)?.polyhedra ?? [];
   const sub = polyhedraSublatticeInfo();
   const subColour = sub ? table.topo?.sublattice?.colour : null;
+  const subRest = sub?.picking ? table.topo?.sublattice?.rest : null;
   /** @type {string[]} */
   const names = [];
   if (sub) {
@@ -298,7 +299,9 @@ function collectPolyhedraEntries(structure) {
     const f = table.focus[i];
     const alpha = f > 0 ? table.opacity[i] / f : table.baseOpacity[i];
     const catKey = table.catKey[i] ?? poly?.catKey ?? '';
-    const key = `poly:${catKey}:${hex}:${alpha.toFixed(2)}`;
+    // drawn as the light rest of a Sublattice pick (by name or From selection)
+    const isRest = !!subRest?.[i];
+    const key = `poly:${catKey}:${hex}:${alpha.toFixed(2)}${isRest ? ':rest' : ''}`;
     let entry = entries.get(key);
     if (!entry) {
       let points = kindPoints.get(catKey);
@@ -312,7 +315,7 @@ function collectPolyhedraEntries(structure) {
       }
       entry = {
         key, kind: /** @type {'polyhedron'} */ ('polyhedron'), label: formulaSubscripts(poly?.catLabel ?? 'Polyhedron'),
-        sub: prop ? `Coloured by ${prop.label}` : null, hex, alpha, points, order: i, names: new Set(),
+        sub: prop ? `Coloured by ${prop.label}` : null, hex, alpha, points, order: i, names: new Set(), rest: isRest,
       };
       entries.set(key, entry);
     }
@@ -322,11 +325,10 @@ function collectPolyhedraEntries(structure) {
   const out = [...entries.values()];
   for (const e of out) {
     if (!e.names.size) continue;
-    e.order = Math.min(...e.names); // sublattice order, as in the Polyhedra window
-    e.sub = e.label;
+    // the picked first, then the rest, each in sublattice order
+    e.order = Math.min(...e.names) + (e.rest ? 1000 : 0);
+    e.sub = e.rest ? `${e.label} · rest` : e.label;
     e.label = [...e.names].sort((a, b) => a - b).map((c) => names[c]).join(', ');
-    // the light rest of a pick (no picked sublattice among its names)
-    e.rest = !!sub?.picking && [...e.names].every((c) => !sub.colours[c]?.picked);
   }
   if (sub) out.sort((a, b) => a.order - b.order);
   const rows = out.map(({ names: _n, ...e }) => ({ ...e, hexes: [e.hex] }));
@@ -367,7 +369,7 @@ function mergeSimilarColours(rows) {
   /** @type {Array<{kind: string, members: any[]}>} */
   const groups = [];
   for (const r of rows) {
-    const kind = r.key.split(':').slice(1, -2).join(':'); // poly:<catKey>:<hex>:<alpha>
+    const kind = r.key.replace(/:rest$/, '').split(':').slice(1, -2).join(':'); // poly:<catKey>:<hex>:<alpha>[:rest]
     const g = groups.find((x) => x.kind === kind && x.members.every((m) => similarColours(m, r)));
     if (g) g.members.push(r);
     else groups.push({ kind, members: [r] });
@@ -381,7 +383,7 @@ function mergeSimilarColours(rows) {
     const sub = first.sub && members.every((m) => m.sub === first.sub) ? first.sub : null;
     return {
       ...first, key: `${first.key}+${members.length}`, label: labels.join(', '),
-      sub: first.rest ? `${sub ?? ''}${sub ? ' · ' : ''}rest` : sub,
+      sub,
       hex: strongest.hex, alpha: strongest.alpha, hexes, merged: members.length,
     };
   });

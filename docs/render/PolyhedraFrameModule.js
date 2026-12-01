@@ -1262,6 +1262,10 @@ function applySublatticeColors(table, upload) {
   const edgeMode = edges === 'property' ? 1 : edges === 'style' ? 2 : 0; // 0: grey
   const fc = table.color, ec = table.edgeColor, style = topo.styleColor, styleEdge = topo.styleEdgeColor;
   const own = ownStyles(topo);
+  // Which rows are drawn as the rest (the Composition legend reads it, so it
+  // names them as the view draws them — a From-selection pick included).
+  if (!(rows.rest instanceof Uint8Array) || rows.rest.length !== table.n) rows.rest = new Uint8Array(table.n);
+  rows.rest.fill(0);
   for (let i = 0; i < table.n; i++) {
     const o = 3 * i, c = rows.colour[i];
     if (c < 0) {
@@ -1270,6 +1274,7 @@ function applySublatticeColors(table, upload) {
       continue;
     }
     const rest = picking && !picked?.has(c) && !pickedKeys?.has(table.key[i]);
+    if (rest) rows.rest[i] = 1;
     if (rest) {
       const [r, g, b] = restFace[c % hexes.length], [er, eg, eb] = restEdge[c % hexes.length];
       fc[o] = r; fc[o + 1] = g; fc[o + 2] = b;

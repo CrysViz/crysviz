@@ -151,10 +151,10 @@ async function rowsWhen(page, ok, ms = 8000) {
 
   // 3. the rows follow the drawn colours
   await page.click('#polyhedraSublatticeLegend .cv-polyhedra-sublattice-pick >> nth=0');
-  const picked = await rowsWhen(page, (rows) => rows.some((r) => r.label === 'La 2' && /:0\.20$/.test(r.key)));
+  const picked = await rowsWhen(page, (rows) => rows.some((r) => r.label === 'La 2' && /:0\.20:rest$/.test(r.key)));
   const p1 = picked.find((r) => r.label === 'La 1'), p2 = picked.find((r) => r.label === 'La 2');
   H.check('a pick: the rest sublattices\' rows turn light (their drawn opacity), La 1 stays',
-    p1 && p2 && /:0\.50$/.test(p1.key) && /:0\.20$/.test(p2.key) && p2.meanAlpha < p1.meanAlpha,
+    p1 && p2 && /:0\.50$/.test(p1.key) && /:0\.20:rest$/.test(p2.key) && p2.sub === 'LaH₃₂ · rest' && p2.meanAlpha < p1.meanAlpha,
     JSON.stringify(picked));
   await page.evaluate(() => {
     const el = document.getElementById('polyhedraSublatticeRest');
@@ -295,9 +295,34 @@ async function rowsWhen(page, ok, ms = 8000) {
   });
   H.check('the export repaints a merged row with its strip', mergedExport.strip.every((p) => p[3] > 200)
     && JSON.stringify(mergedExport.strip[0]) !== JSON.stringify(mergedExport.strip[1]), JSON.stringify(mergedExport));
+  // From selection: the one cage kept is a row of its own (its sublattice,
+  // in full colour), not part of the rest
+  const fromSel = await page.evaluate(async () => {
+    document.getElementById('polyhedraSublatticeShowAll').click();
+    const R = await import('./render/index.js');
+    const S = await import('./ui/SelectAndHighlightModule.js');
+    const t = R.polyhedraTable();
+    const i = [...Array(t.n).keys()].find((k) => t.faceCount[k] && t.topo.sublattice.colour[k] === 1);
+    S.selectPolyhedraDirect([t.key[i]]);
+    await new Promise((r) => setTimeout(r, 500));
+    document.getElementById('polyhedraSublatticeFromSelection').click();
+    await new Promise((r) => setTimeout(r, 300));
+    S.clearAllHighlights();
+    return { colour: 1 };
+  });
+  const selMerged = await rowsWhen(page, (rows) => rows.some((r) => r.label === 'La 2' && r.sub === 'LaH₃₂'));
+  H.check('From selection, merged: the kept cage is its own row (La 2, full colour), the rest one row',
+    selMerged.filter((r) => r.symbol).map((r) => `${r.label}/${r.sub}`).join('|') === 'La 2/LaH₃₂|La 1, La 2, La 3, La 4/LaH₃₂ · rest',
+    JSON.stringify({ fromSel, rows: selMerged.map((r) => [r.label, r.sub]) }));
   await openChooser();
   await page.click('#compositionLegendMerge');
   await page.keyboard.press('Escape');
+  const selRows = await rowsWhen(page, (rows) => rows.filter((r) => r.symbol).length === 5);
+  H.check('From selection, a row per colour: the kept cage first, then each sublattice\'s rest ("· rest")',
+    selRows.filter((r) => r.symbol).map((r) => `${r.label}/${r.sub}`).join('|')
+      === 'La 2/LaH₃₂|La 1/LaH₃₂ · rest|La 2/LaH₃₂ · rest|La 3/LaH₃₂ · rest|La 4/LaH₃₂ · rest',
+    JSON.stringify(selRows.map((r) => [r.label, r.sub])));
+  await page.evaluate(() => document.getElementById('polyhedraSublatticeShowAll').click());
   const unmerged = await rowsWhen(page, (rows) => rows.filter((r) => r.symbol).length === 4);
   H.check('merging off: a row per colour again', unmerged.filter((r) => r.symbol).length === 4, JSON.stringify(unmerged.map((r) => r.label)));
   await page.evaluate(async () => {
