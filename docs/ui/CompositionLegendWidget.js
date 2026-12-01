@@ -47,7 +47,7 @@ import { fileBrowser, general } from '../state/store.js';
 import { polyhedraTable, POLYHEDRA_SHOWN_COLORS } from '../render/PolyhedraModule.js';
 import { polyhedraSublatticeInfo } from '../render/PolyhedraFrameModule.js';
 import { getPolyhedraProperty } from '../model/polyhedraProperties.js';
-import { polyhedronSymbolShape, drawPolyhedronSymbol, OCTAHEDRON_POINTS } from './PolyhedronSymbol.js';
+import { polyhedronSymbolShape, drawPolyhedronSymbol, drawPolyhedronSymbolStrip, OCTAHEDRON_POINTS } from './PolyhedronSymbol.js';
 
 const FLOATING_ID = 'compositionLegendFloating';
 const SWATCH_PX = 30;   // on-screen swatch size at scale 1
@@ -325,9 +325,66 @@ function collectPolyhedraEntries(structure) {
     e.order = Math.min(...e.names); // sublattice order, as in the Polyhedra window
     e.sub = e.label;
     e.label = [...e.names].sort((a, b) => a - b).map((c) => names[c]).join(', ');
+    // the light rest of a pick (no picked sublattice among its names)
+    e.rest = !!sub?.picking && [...e.names].every((c) => !sub.colours[c]?.picked);
   }
   if (sub) out.sort((a, b) => a.order - b.order);
-  return out.map(({ names: _n, ...e }) => e);
+  const rows = out.map(({ names: _n, ...e }) => ({ ...e, hexes: [e.hex] }));
+  return getPanelPref('legendMergeColours') ? mergeSimilarColours(rows) : rows;
+}
+
+/** Hue (degrees), saturation and lightness (0..1) of an sRGB hex. */
+function hslOf(hex) {
+  const v = parseInt(String(hex).slice(1), 16) || 0;
+  const [r, g, b] = [(v >> 16) & 255, (v >> 8) & 255, v & 255].map((x) => x / 255);
+  const max = Math.max(r, g, b), min = Math.min(r, g, b), l = (max + min) / 2, d = max - min;
+  if (d < 1e-6) return { h: 0, s: 0, l, chroma: 0 };
+  const s = d / (1 - Math.abs(2 * l - 1));
+  const h = max === r ? 60 * (((g - b) / d) % 6) : max === g ? 60 * ((b - r) / d + 2) : 60 * ((r - g) / d + 4);
+  return { h: (h + 360) % 360, s, l, chroma: d };
+}
+
+/** Whether two polyhedron rows' colours count as one family: the light
+ *  rest of a pick together; greys of a like lightness; otherwise hues within
+ *  30°. */
+function similarColours(a, b) {
+  if (a.rest || b.rest) return a.rest && b.rest;
+  const p = hslOf(a.hex), q = hslOf(b.hex);
+  const grey = (c) => c.s < 0.15 || c.chroma < 0.06;
+  if (grey(p) || grey(q)) return grey(p) && grey(q) && Math.abs(p.l - q.l) < 0.3;
+  const dh = Math.abs(p.h - q.h);
+  return Math.min(dh, 360 - dh) <= 30;
+}
+
+/**
+ * Show… ▸ Merge similar colours: the rows of one kind whose colours are one
+ * family share a row — named after all of them, the symbol in the
+ * strongest colour over a strip of every colour (the rest of a pick: its
+ * light tints, "· rest" below). Fewer rows when a palette or a tinted rest
+ * gives many shades.
+ */
+function mergeSimilarColours(rows) {
+  /** @type {Array<{kind: string, members: any[]}>} */
+  const groups = [];
+  for (const r of rows) {
+    const kind = r.key.split(':').slice(1, -2).join(':'); // poly:<catKey>:<hex>:<alpha>
+    const g = groups.find((x) => x.kind === kind && x.members.every((m) => similarColours(m, r)));
+    if (g) g.members.push(r);
+    else groups.push({ kind, members: [r] });
+  }
+  return groups.map(({ members }) => {
+    if (members.length === 1) return members[0];
+    const strongest = [...members].sort((a, b) => hslOf(b.hex).chroma - hslOf(a.hex).chroma)[0];
+    const hexes = [strongest.hex, ...members.filter((m) => m !== strongest).map((m) => m.hex)];
+    const first = members[0];
+    const labels = [...new Set(members.map((m) => m.label))];
+    const sub = first.sub && members.every((m) => m.sub === first.sub) ? first.sub : null;
+    return {
+      ...first, key: `${first.key}+${members.length}`, label: labels.join(', '),
+      sub: first.rest ? `${sub ?? ''}${sub ? ' · ' : ''}rest` : sub,
+      hex: strongest.hex, alpha: strongest.alpha, hexes, merged: members.length,
+    };
+  });
 }
 
 // ---- widget -----------------------------------------------------------------
@@ -417,7 +474,12 @@ function renderRows(list) {
       // the faces at their drawn opacity, lifted a little: a 50 % cage
       // still reads as its colour next to the text, a light rest as light
       const faceAlpha = 0.35 + 0.65 * Math.min(1, Math.max(0, entry.alpha));
-      paintSwatch(canvas, (c) => drawPolyhedronSymbol(c, shape, entry.hex, { alpha: faceAlpha }));
+      if (entry.hexes?.length > 1) {
+        canvas.dataset.colours = entry.hexes.join(' ');
+        paintSwatch(canvas, (c) => drawPolyhedronSymbolStrip(c, shape, entry.hexes, { alpha: faceAlpha }));
+      } else {
+        paintSwatch(canvas, (c) => drawPolyhedronSymbol(c, shape, entry.hex, { alpha: faceAlpha }));
+      }
     } else {
       paintSwatch(canvas, (c) => renderSwatchInto(c, entry.slices));
     }
@@ -528,7 +590,24 @@ function openContentChooser(x, y) {
     });
     tiles.appendChild(tile);
   }
-  panel.append(title, tiles);
+  // the polyhedron rows: one per colour, or similar colours merged
+  const merge = document.createElement('label');
+  merge.className = 'comp-legend-chooser-option';
+  merge.title = 'Polyhedra of one kind whose colours are one family (shades of a hue, the light rest of a pick) share a row, with a strip of their colours';
+  const mergeBox = document.createElement('input');
+  mergeBox.type = 'checkbox';
+  mergeBox.id = 'compositionLegendMerge';
+  mergeBox.checked = !!getPanelPref('legendMergeColours');
+  mergeBox.disabled = current === 'atoms';
+  mergeBox.addEventListener('change', () => {
+    setPanelPref('legendMergeColours', mergeBox.checked);
+    if (widget) {
+      renderRows(widget.list);
+      widget.drag.recaptureAnchor();
+    }
+  });
+  merge.append(mergeBox, document.createTextNode(' Merge similar colours'));
+  panel.append(title, tiles, merge);
   host.appendChild(panel);
   document.body.appendChild(host);
   const view = document.getElementById('view')?.getBoundingClientRect();

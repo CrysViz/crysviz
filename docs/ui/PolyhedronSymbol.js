@@ -235,6 +235,33 @@ export function drawPolyhedronSymbol(canvas, shape, hex, { alpha = 1 } = {}) {
   }
 }
 
+/**
+ * A merged legend row's swatch: the symbol in its first colour (the
+ * strongest), a little smaller, over a strip of all the row's colours.
+ * @param {HTMLCanvasElement} canvas
+ * @param {ReturnType<typeof polyhedronSymbolShape>} shape
+ * @param {string[]} hexes the strongest first
+ * @param {{alpha?: number}} [options]
+ */
+export function drawPolyhedronSymbolStrip(canvas, shape, hexes, options = {}) {
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  const size = Math.round(Math.min(canvas.width, canvas.height) * 0.8);
+  const tmp = document.createElement('canvas');
+  tmp.width = size;
+  tmp.height = size;
+  drawPolyhedronSymbol(tmp, shape, hexes[0], options);
+  ctx.drawImage(tmp, (canvas.width - size) / 2, 0);
+  const n = hexes.length;
+  const x0 = canvas.width * 0.12, w = (canvas.width * 0.76) / n;
+  const y = canvas.height * 0.84, h = Math.max(2, canvas.height * 0.12);
+  hexes.forEach((hex, k) => {
+    ctx.fillStyle = hex;
+    ctx.fillRect(x0 + k * w, y, Math.max(1, w - Math.max(1, canvas.width / 96)), h);
+  });
+}
+
 /** An octahedron's corners: the stand-in symbol for "polyhedra" in menus. */
 export const OCTAHEDRON_POINTS = /** @type {Array<[number, number, number]>} */ (
   [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]]);

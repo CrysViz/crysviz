@@ -1193,6 +1193,20 @@
   box-shadow: 0 0 0 1px var(--accent-color);
 }
 
+.comp-legend-chooser-option {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-1);
+  font-size: var(--fs-md);
+  color: var(--fg-1);
+  cursor: pointer;
+}
+
+.comp-legend-chooser-option:has(input:disabled) {
+  color: var(--fg-50);
+  cursor: default;
+}
+
 .comp-legend-chooser-icons {
   display: flex;
   gap: 2px;

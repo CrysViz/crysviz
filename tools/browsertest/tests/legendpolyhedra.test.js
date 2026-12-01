@@ -12,6 +12,9 @@
 //   5. Colours offers the colour maps, sampled to one colour per sublattice;
 //      a palette with fewer colours than asked adds distinct shades; Custom
 //      copies a colour map and Reset goes back to it
+//   6. Show… ▸ Merge similar colours: shades of one hue share a row (the
+//      symbol in the strongest colour over a strip of all), the light rest
+//      of a pick shares one row
 'use strict';
 const H = require('../harness');
 
@@ -239,6 +242,68 @@ async function rowsWhen(page, ok, ms = 8000) {
     maps.custom?.length === 4 && /^#00ff00$/i.test(maps.custom[2]) && maps.customFrom === 'map:viridis'
       && JSON.stringify(maps.afterReset) === JSON.stringify(maps.viridisExpected),
     JSON.stringify(maps));
+
+  // 6. Merge similar colours
+  await page.evaluate(() => {
+    const by = document.getElementById('polyhedraColorBy');
+    by.value = 'sublattice';
+    by.dispatchEvent(new Event('change'));
+  });
+  await page.waitForTimeout(700);
+  const openChooser = async () => {
+    const p = await page.evaluate((sel) => {
+      const r = document.querySelector(sel).querySelector('.comp-legend-body').getBoundingClientRect();
+      return { x: r.left + 6, y: r.top + 6 };
+    }, WIDGET);
+    await page.mouse.move(p.x, p.y);
+    await page.mouse.down();
+    await page.waitForTimeout(650);
+    await page.mouse.up();
+    await page.locator(`${WIDGET} .cv-colorbar-menu-item`).filter({ hasText: /^Show: / }).click();
+    await page.waitForTimeout(300);
+  };
+  await openChooser();
+  const mergeBox = await page.evaluate(() => {
+    const box = document.getElementById('compositionLegendMerge');
+    return box ? { enabled: !box.disabled, checked: box.checked, text: box.parentElement.textContent.trim() } : null;
+  });
+  await page.click('#compositionLegendMerge');
+  await page.keyboard.press('Escape');
+  const merged = await rowsWhen(page, (rows) => rows.some((r) => r.label === 'La 1, La 2'));
+  const colours = await page.evaluate(() => [...document.querySelectorAll('.comp-legend-symbol')].map((c) => c.dataset.colours ?? ''));
+  const two = await page.evaluate(async () => (await import('./render/index.js')).SUBLATTICE_PALETTES.twoHues.colours);
+  H.check('Show… has "Merge similar colours" (polyhedra shown), off at first', mergeBox?.enabled && !mergeBox.checked && mergeBox.text === 'Merge similar colours',
+    JSON.stringify(mergeBox));
+  H.check('merged: the blue shades share a row, the brown ones another, each over a strip of both colours (strongest first)',
+    merged.filter((r) => r.symbol).map((r) => r.label).join('|') === 'La 1, La 2|La 3, La 4'
+      && colours.length === 2 && colours[0] === `${two[0]} ${two[1]}`.toLowerCase() && colours[1] === `${two[2]} ${two[3]}`.toLowerCase(),
+    JSON.stringify({ rows: merged.map((r) => r.label), colours }));
+  await page.click('#polyhedraSublatticeLegend .cv-polyhedra-sublattice-pick >> nth=0');
+  const mergedPick = await rowsWhen(page, (rows) => rows.some((r) => r.label === 'La 2, La 3, La 4'));
+  H.check('a pick, the rest tinted: the light rest shares one row ("· rest"), La 1 keeps its own',
+    mergedPick.filter((r) => r.symbol).map((r) => `${r.label}/${r.sub}`).join('|') === 'La 1/LaH₃₂|La 2, La 3, La 4/LaH₃₂ · rest',
+    JSON.stringify(mergedPick.map((r) => [r.label, r.sub])));
+  const mergedExport = await page.evaluate(async () => {
+    const L = await import('./ui/CompositionLegendWidget.js');
+    const canvas = [...document.querySelectorAll('.comp-legend-symbol')].find((c) => c.dataset.colours);
+    const restore = L.repaintSwatchesForExport(200);
+    const ctx = canvas.getContext('2d');
+    const px = (x, y) => [...ctx.getImageData(x, y, 1, 1).data];
+    const strip = [px(40, 180), px(160, 180)];
+    restore();
+    return { w: canvas.width, strip };
+  });
+  H.check('the export repaints a merged row with its strip', mergedExport.strip.every((p) => p[3] > 200)
+    && JSON.stringify(mergedExport.strip[0]) !== JSON.stringify(mergedExport.strip[1]), JSON.stringify(mergedExport));
+  await openChooser();
+  await page.click('#compositionLegendMerge');
+  await page.keyboard.press('Escape');
+  const unmerged = await rowsWhen(page, (rows) => rows.filter((r) => r.symbol).length === 4);
+  H.check('merging off: a row per colour again', unmerged.filter((r) => r.symbol).length === 4, JSON.stringify(unmerged.map((r) => r.label)));
+  await page.evaluate(async () => {
+    document.getElementById('polyhedraSublatticeShowAll')?.click();
+    (await import('./ui/SelectAndHighlightModule.js')).clearAllHighlights();
+  });
 
   H.check('no console/page errors', errors.length === 0, errors[0] || '');
   await H.finish(browser);
