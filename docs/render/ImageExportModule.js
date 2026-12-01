@@ -37,12 +37,13 @@
 
 import * as THREE from '../external/three/three.module.js';
 import { app, general, groups, measurements } from '../state/store.js';
-import { latticeDirsNorm } from './LatticeModule.js';
+import { latticeDirsNorm, syncLatticeLineWidth } from './LatticeModule.js';
 import { markerColorFor } from './MeasurementModule.js';
 import { requestRender } from './AnimateModule.js';
 import { colorsFor, computeTicks, formatTick, currentContrastColor } from '../ui/ColorBarWidget.js';
 import { listActiveColorBars } from '../ui/ColorBarRegistry.js';
 import { repaintSwatchesForExport } from '../ui/CompositionLegendWidget.js';
+import { drawSymmetryLegend } from '../ui/SymmetryLegendWidget.js';
 import { legendPlainText, crysVizFontsLoaded } from '../utils/index.js';
 import { CanvasPainter } from './exportPainters.js';
 import { configureGizmoCameraProjection } from '../ui/GizmoLayout.js';
@@ -56,6 +57,21 @@ function renderMemoryBudgetBytes() {
   const gib = Number(getPanelPref('exportGpuMemoryGiB'));
   return Math.min(8, Math.max(0.25, Number.isFinite(gib) && gib > 0 ? gib : 1)) * (1 << 30);
 }
+
+/** The largest whole source an export plans (planSourceRender), in pixels:
+ *  a region needs a source of output ÷ crop fraction, which for a tiny region
+ *  at a big output would run to gigapixels. The work is bounded apart from
+ *  this (one GL surface, or only the tiles covering the crop), so it bounds
+ *  the plan — how far a region is magnified; past it the region upscales into
+ *  the output. 2^30 keeps a 4K export at 1.25:1 down to a region about a
+ *  ninth of the view across; a full-view export (at most 16384² = 2^28) never
+ *  reaches it. */
+const MAX_SOURCE_PIXELS = 2 ** 30;
+
+/** Guard overlap, in source pixels, around each tile (and around the crop's
+ *  own rect) so the compositor's smoothing filter never reads past pixels
+ *  that were rendered (see tilePositions/composeTile). */
+const TILE_GUARD = 8;
 
 /** @returns {HTMLElement} the #view container */
 function getViewEl() {
@@ -223,7 +239,8 @@ export function makeTileCamera(camera, srcW, srcH, tx, ty, tw, th, isTracer) {
   return { camera: cam, restore: () => {} };
 }
 
-// Render the full srcW x srcH frame as a grid of tileW x tileH GL surfaces,
+// Render the srcW x srcH frame — or just its `need` rect, the part a region's
+// crop takes (cropSourceRect) — as a grid of tileW x tileH GL surfaces,
 // composited into a (CPU-side) 2D canvas — GPU memory stays bounded by the
 // TILE size no matter how large the requested export is, which is what makes
 // resolutions beyond the render-memory budget possible at all instead of
@@ -232,21 +249,24 @@ export function makeTileCamera(camera, srcW, srcH, tx, ty, tw, th, isTracer) {
 // overlap region is cleared before each draw so transparent pixels don't
 // double-composite. Tracer tiles each run their own full convergence
 // (total work ~ samples x pixels, the same as an untiled render).
-/** Tile origin positions covering [0, total) with 2*ov guard overlap between
+/** Tile origin positions covering [from, to) of [0, total) — the whole frame
+ *  by default, the crop's own source rect for a region export (tiles outside
+ *  it would be thrown away by composeTile) — with 2*ov guard overlap between
  *  neighbours (edge tiles clamp inward), so every composited pixel has >= ov
  *  valid neighbour pixels inside its own tile for the smoothing filter. */
-function tilePositions(total, tile, ov) {
+function tilePositions(total, tile, ov, from = 0, to = total) {
   if (tile >= total) return [0];
-  const step = tile - 2 * ov;
+  const step = Math.max(1, tile - 2 * ov);
   const pos = [];
-  for (let p = 0; ; p += step) {
-    if (p + tile >= total) { pos.push(total - tile); break; }
+  for (let p = Math.min(from, total - tile); ; p += step) {
+    if (p + tile >= to) { pos.push(Math.max(0, to - tile)); break; }
     pos.push(p);
   }
   return pos;
 }
 
-async function renderMainTiled(src, srcW, srcH, tileW, tileH, onProgress, signal, win, composeTile) {
+async function renderMainTiled(src, srcW, srcH, tileW, tileH, onProgress, signal, win, composeTile,
+  need = { x0: 0, y0: 0, x1: srcW, y1: srcH }) {
   const w0 = isIdentityWindow(win) ? 0 : win.x0;
   const h0 = isIdentityWindow(win) ? 0 : win.y0;
   const wW = isIdentityWindow(win) ? 1 : win.x1 - win.x0;
@@ -264,9 +284,9 @@ async function renderMainTiled(src, srcW, srcH, tileW, tileH, onProgress, signal
   const isTracer = !!src.pipeline?.isConverged;
   // Guard overlap so the compositor's smoothing filter never reads past a
   // tile's own pixels at an interior seam (see tilePositions/composeTile).
-  const OV = 8;
-  const posX = tilePositions(srcW, tileW, OV);
-  const posY = tilePositions(srcH, tileH, OV);
+  const OV = TILE_GUARD;
+  const posX = tilePositions(srcW, tileW, OV, need.x0, need.x1);
+  const posY = tilePositions(srcH, tileH, OV, need.y0, need.y1);
   // Disjoint per-tile ownership cuts: tile i owns [cut[i], cut[i+1]).
   const cutsX = [0, ...posX.slice(1).map((p) => p + OV), srcW];
   const cutsY = [0, ...posY.slice(1).map((p) => p + OV), srcH];
@@ -308,12 +328,14 @@ async function renderMainTiled(src, srcW, srcH, tileW, tileH, onProgress, signal
             await nextFrame();
             throwIfAborted(signal);
             throwIfContextLost(gl);
+            syncLatticeLineWidth(renderCtx.camera, src.renderer);
             src.pipeline.render(renderCtx);
             checkFirstFrame();
             reportTile();
           }
           reportTile();
         } else {
+          syncLatticeLineWidth(renderCtx.camera, src.renderer);
           src.pipeline?.render(renderCtx);
           checkFirstFrame();
         }
@@ -400,12 +422,17 @@ async function renderMainToCanvasConverged(src, w, h, onProgress, signal, win) {
         // this check the convergence loop would spin forever ("Rendering…"
         // stuck) instead of reporting what actually happened.
         throwIfContextLost(gl);
+        syncLatticeLineWidth(renderCtx.camera, src.renderer);
         src.pipeline.render(renderCtx); // one paced sample (one tile when tiling)
         checkAfterFrame();
         reportProgress();
       }
       reportProgress(); // final (converged) count
     } else {
+      // The cell lines' minimum pixel width is per frame (AnimateModule.js
+      // does it for the live view): compute it for the export's camera and
+      // size, not whatever the last screen frame left.
+      syncLatticeLineWidth(renderCtx.camera, src.renderer);
       src.pipeline?.render(renderCtx); // raster: single frame, capture immediately
       checkAfterFrame();
     }
@@ -519,7 +546,7 @@ export function drawMeasurementLabels(painter, map) {
 export function drawGizmoAndLegend(painter, width, height, crop, viewRect) {
   const outRect = gizmoOutputRect(width, height, crop, viewRect);
   if (!outRect) return false;
-  const gsize = Math.max(16, Math.round(Math.max(outRect.width, outRect.height)));
+  const gsize = gizmoRenderSize(outRect);
   app.gizmoRenderer.setPixelRatio(1);
   app.gizmoRenderer.setSize(gsize, gsize, false);
   configureGizmoCameraProjection(app.gizmoCamera, 1);
@@ -541,6 +568,28 @@ export function drawGizmoAndLegend(painter, width, height, crop, viewRect) {
   return true;
 }
 
+/** The square drawGizmoAndLegend renders the gizmo at, in pixels, for its
+ *  output rect. @param {{width: number, height: number}} outRect */
+export function gizmoRenderSize(outRect) {
+  return Math.max(16, Math.round(Math.max(outRect.width, outRect.height)));
+}
+
+/** Put the gizmo renderer back at its on-screen size and pixel ratio after
+ *  drawGizmoAndLegend sized it for an output. Its canvas is blank until the
+ *  gizmo is drawn again (the next render, or the caller's own render).
+ *  @param {number} pixelRatio the renderer's own, from before */
+export function restoreLiveGizmo(pixelRatio) {
+  if (!app.gizmoRenderer) return;
+  const gizmoDiv = document.getElementById('axesGizmo');
+  app.gizmoRenderer.setPixelRatio(pixelRatio);
+  const gw = (gizmoDiv && gizmoDiv.clientWidth) || 110;
+  const gh = (gizmoDiv && gizmoDiv.clientHeight) || 110;
+  app.gizmoRenderer.setSize(gw, gh);
+  if (app.gizmoCamera) {
+    configureGizmoCameraProjection(app.gizmoCamera, gw / gh);
+  }
+}
+
 /** The gizmo's output-pixel rect, or null when it is hidden or fully outside
  *  the crop. Split out of drawGizmoAndLegend so the SVG exporter — which
  *  draws vector arrows instead of blitting the gizmo renderer — can lay them
@@ -549,7 +598,7 @@ export function gizmoOutputRect(width, height, crop, viewRect) {
   const gizmoDiv = document.getElementById('axesGizmo');
   if (!app.gizmoRenderer || !app.gizmoScene || !app.gizmoCamera || !gizmoDiv) return null;
   if (!general.showAxes) return null;
-  if (gizmoDiv.style.display === 'none') return null;
+  if (gizmoDiv.hidden) return null;
   return cropToOutputRect(viewFraction(gizmoDiv.getBoundingClientRect(), viewRect),
     crop, width, height);
 }
@@ -559,7 +608,7 @@ export function gizmoOutputRect(width, height, crop, viewRect) {
 export function axesLegendOutputRect(width, height, crop, viewRect) {
   if (general.gizmoLabelsOnArrows) return null;
   const legendDiv = document.getElementById('axesLegend');
-  if (!legendDiv || legendDiv.style.display === 'none') return null;
+  if (!legendDiv || legendDiv.hidden) return null;
   return cropToOutputRect(viewFraction(legendDiv.getBoundingClientRect(), viewRect),
     crop, width, height);
 }
@@ -607,6 +656,9 @@ export function drawAxesLegend(painter, rect) {
 // default (non-flipped) layout.
 function drawColorBar(painter, settings, x, y, w, h, tickFont, legendFont, inputFont, pxScale = 1) {
   const { colormap, min, max, minText, maxText, scale, legend, flipSide } = settings;
+  // Where the user dragged the legend text (ColorBarWidget.js), screen px.
+  const legendDx = (Number(settings.legendOffset?.x) || 0) * pxScale;
+  const legendDy = (Number(settings.legendOffset?.y) || 0) * pxScale;
   const horizontal = w >= h;
   // The live bar shows Min/Max as the exact text in those input fields, not
   // formatTick(min)/formatTick(max) — the same rounding its OWN inner ticks
@@ -636,7 +688,10 @@ function drawColorBar(painter, settings, x, y, w, h, tickFont, legendFont, input
   });
 
   const validRange = isFinite(min) && isFinite(max) && min < max;
-  const ticks = validRange ? computeTicks(min, max, scale) : [];
+  // The live bar's own tick set when it has one: it leaves out ticks that
+  // would touch the Min/Max fields or each other, which computeTicks alone
+  // can't know about (the export used to print every one of them).
+  const ticks = !validRange ? [] : (Array.isArray(settings.ticks) ? settings.ticks : computeTicks(min, max, scale));
 
   // Same text color the live floating widget itself uses (ColorBarWidget.js's
   // tickContrast/currentContrastColor) — no outline or shadow, just the
@@ -677,8 +732,10 @@ function drawColorBar(painter, settings, x, y, w, h, tickFont, legendFont, input
   if (horizontal) {
     const tickY = flipSide ? y - tickGap : y + h + tickGap;
     const tickBaseline = flipSide ? 'bottom' : 'top';
-    drawText(inputFont, validRange ? minLabel : '', x, tickY, 'left', tickBaseline);
-    drawText(inputFont, validRange ? maxLabel : '', x + w, tickY, 'right', tickBaseline);
+    // Centred on the bar's ends, where the live bar's Min/Max fields sit
+    // (they used to be pulled inside the bar, onto the first and last ticks).
+    drawText(inputFont, validRange ? minLabel : '', x, tickY, 'center', tickBaseline);
+    drawText(inputFont, validRange ? maxLabel : '', x + w, tickY, 'center', tickBaseline);
     for (const t of ticks) drawText(tickFont, t.label, x + t.frac * w, tickY, 'center', tickBaseline);
     if (legend) {
       const legendY = flipSide
@@ -687,21 +744,22 @@ function drawColorBar(painter, settings, x, y, w, h, tickFont, legendFont, input
       // Rich-text draw (bold/italic/sup/sub via utils/LegendRichText.js), not
       // drawText's plain single run — matches whatever formatting the live
       // widget's legend (click-to-edit, ColorBarWidget.js) is showing.
-      painter.richText(legend, x + w / 2, legendY,
+      painter.richText(legend, x + w / 2 + legendDx, legendY + legendDy,
         { fontPx: legendFont, align: 'center', baseline: tickBaseline, fill: inkColor });
     }
   } else {
     const tickX = flipSide ? x - tickGap : x + w + tickGap;
     const tickAlign = flipSide ? 'right' : 'left';
-    drawText(inputFont, validRange ? maxLabel : '', tickX, y, tickAlign, 'top');
-    drawText(inputFont, validRange ? minLabel : '', tickX, y + h, tickAlign, 'bottom');
+    // Centred on the ends like the live fields (and the ticks between them).
+    drawText(inputFont, validRange ? maxLabel : '', tickX, y, tickAlign, 'middle');
+    drawText(inputFont, validRange ? minLabel : '', tickX, y + h, tickAlign, 'middle');
     for (const t of ticks) drawText(tickFont, t.label, tickX, y + h - t.frac * h, tickAlign, 'middle');
     if (legend) {
       const verticalLegendOffset = tickSpanV() + legendGap + legendHalfHeight();
       painter.richText(
         legend,
-        flipSide ? tickX - verticalLegendOffset : tickX + verticalLegendOffset,
-        y + h / 2,
+        (flipSide ? tickX - verticalLegendOffset : tickX + verticalLegendOffset) + legendDx,
+        y + h / 2 + legendDy,
         { fontPx: legendFont, align: 'center', baseline: 'middle', fill: inkColor, rotateDeg: -90 },
       );
     }
@@ -853,7 +911,7 @@ export function computeContentScreenBox({ structureOnly = false } = {}) {
     groups.polyhedraGroup, groups.latticeGroup,
     groups.forcesShaftMesh, groups.forcesTipMesh,
     groups.spinShaftMesh, groups.spinTipMesh,
-    groups.fieldGroup, groups.isosurfaceGroup, groups.asuGroup,
+    groups.fieldGroup, groups.isosurfaceGroup, groups.asuGroup, groups.symmetryElementsGroup,
   ];
   for (const entry of groups.overlayMeshes.values()) {
     objects.push(entry?.atomsMesh, entry?.bondsMesh);
@@ -903,6 +961,7 @@ export function computeContentScreenBox({ structureOnly = false } = {}) {
     }
   }
   domRect(document.querySelector('.comp-legend-widget.cv-colorbar-floating'));
+  domRect(document.querySelector('.symel-legend-widget.cv-colorbar-floating'));
 
   if (!(maxX > minX) || !(maxY > minY)) return null;
   return { left: minX, top: minY, width: maxX - minX, height: maxY - minY };
@@ -917,6 +976,40 @@ let captureInProgress = false;
  * export does. */
 export function isPngCaptureInProgress() {
   return captureInProgress;
+}
+
+// A Showroom video recording (render/ShowroomModule.js) owns the view while
+// it runs: an image capture would resize the renderer under a free recording
+// (which then ends as "resized") or take the renderer from a turntable frame.
+// Image captures — the Download ▸ Image… dialog and the API's save_image —
+// are refused meanwhile, with this reason. The turntable's own frames go
+// through renderStructureForExport, which this does not block.
+/** @type {string | null} */
+let captureBlockedReason = null;
+
+/**
+ * Refuse image captures until the returned function is called.
+ * @param {string} reason what is shown to whoever asks for one
+ * @returns {() => void} release
+ */
+export function blockImageCaptures(reason) {
+  const token = String(reason);
+  captureBlockedReason = token;
+  return () => { if (captureBlockedReason === token) captureBlockedReason = null; };
+}
+
+/** Why image captures are refused right now, or null when they are not. */
+export function imageCaptureBlockedReason() {
+  return captureBlockedReason;
+}
+
+/** Throws (code VIDEO_RECORDING_IN_PROGRESS) while captures are blocked. */
+export function assertImageCaptureAllowed() {
+  if (!captureBlockedReason) return;
+  /** @type {any} */
+  const error = new Error(captureBlockedReason);
+  error.code = 'VIDEO_RECORDING_IN_PROGRESS';
+  throw error;
 }
 
 /**
@@ -952,6 +1045,9 @@ export function isPngCaptureInProgress() {
  * @returns {Promise<Blob>}
  */
 export async function captureSceneToPng(opts) {
+  // Only the main view is the recording's: another view (opts.source, the
+  // Selection Inspector's mini view) has its own renderer.
+  if (!opts?.source || opts.source.isMain) assertImageCaptureAllowed();
   const src = sourceOf(opts);
   const margin = Math.max(0, Math.round(opts.margin || 0));
   const perspectiveTracer = !!src.pipeline?.isConverged
@@ -1098,24 +1194,146 @@ export function computeExportViewMapping(opts) {
   return { ...layout, map: buildOutputMap(layout, srcW, srcH) };
 }
 
+/**
+ * The source render planned for `layout`, and the limits of one GL surface.
+ *
+ * Size: the source covers the whole render window (the view, or the window a
+ * margin widened it to) at a density where the CROPPED region maps ~1:1
+ * (slightly super-sampled for AA) to the output box: output ÷ crop fraction
+ * per axis, so a region a third of the view across gets a source three times
+ * the output's width. Take the MAX of the two fill candidates (matching
+ * #view's own aspect ratio) so the render is big enough in BOTH dimensions
+ * regardless of how the crop's aspect compares to the output's — for a
+ * crop-tool selection the two already match (CropOverlay.js enforces it), so
+ * this reduces to the exact same size either way; for the no-crop fallback
+ * (full view, output aspect unconstrained) it avoids under-sizing one axis.
+ * Tracers skip the supersample: their AA comes from the accumulation jitter.
+ *
+ * Caps. The REGION is capped at the output's long edge × the supersample (no
+ * point rendering it any denser; for a full-view export the region is the
+ * whole source, so this is the long-standing output-size cap) and at an
+ * absolute 16384 px per side. The whole source is capped at
+ * MAX_SOURCE_PIXELS, so a tiny region at a huge output cannot ask for a
+ * frame of gigapixels; past that cap the region is upscaled into the output
+ * (logged). A source too big for one GL surface is not shrunk: it renders in
+ * tiles (renderMainTiled), and only the tiles covering the crop — so the work
+ * grows with the output, not with how small the region is. Only a
+ * perspective-camera tracer, which cannot be tiled, is capped to one surface
+ * and upscaled (renderStructureForExportImpl).
+ *
+ * GPU-side limits. Dimensions come from the driver; MEMORY does not — the
+ * driver-reported MAX_TEXTURE_SIZE says nothing about it, and over-memory
+ * allocations tend not to fail cleanly: they crash the driver/GPU process,
+ * and Chromium answers repeated GPU crashes by disabling WebGL for the whole
+ * browser session until restart. WebGL cannot query real GPU memory, so the
+ * area budget comes from the Settings > Graphics slider (user-asserted,
+ * defaults safe for integrated GPUs). Tracers in export (paced) mode hold TWO
+ * full-size RGBA32F targets (the display snapshot is shrunk for the export —
+ * RayTracingPipeline's beginPacedRender) plus the drawing buffer; raster
+ * pipelines just the buffer.
+ * @returns {{srcW: number, srcH: number, glMaxDim: number, maxPixels: number,
+ *   isTracer: boolean, capped: boolean}} capped: MAX_SOURCE_PIXELS shrank the
+ *   source, so the region upscales into the output
+ */
+function planSourceRender(layout, src) {
+  const { width, height, cropFracW, cropFracH, srcAspect } = layout;
+  const isTracer = !!src.pipeline?.isConverged;
+  const SS = isTracer ? 1.0 : 1.25;
+  const scaleToFillW = width / Math.max(cropFracW, 1e-3);
+  const scaleToFillH = height / Math.max(cropFracH, 1e-3);
+  let srcW = Math.ceil(Math.max(scaleToFillW, scaleToFillH * srcAspect) * SS);
+  let srcH = Math.ceil(srcW / srcAspect);
+
+  // The region's own size: no denser than output x SS, and an absolute
+  // dimension guard. For a full-view export the region IS the source
+  // (cropFrac 1), so this is exactly the old whole-source cap.
+  const regionCap = Math.min(Math.ceil(Math.max(width, height) * SS), 16384);
+  const regionW = srcW * cropFracW;
+  const regionH = srcH * cropFracH;
+  if (regionW > regionCap || regionH > regionCap) {
+    const k = regionCap / Math.max(regionW, regionH);
+    srcW = Math.max(1, Math.floor(srcW * k));
+    srcH = Math.max(1, Math.floor(srcH * k));
+  }
+  // The whole source (never reached by a full-view export: <= 16384^2 there).
+  let capped = false;
+  if (srcW * srcH > MAX_SOURCE_PIXELS) {
+    const k = Math.sqrt(MAX_SOURCE_PIXELS / (srcW * srcH));
+    srcW = Math.max(1, Math.floor(srcW * k));
+    srcH = Math.max(1, Math.floor(srcH * k));
+    capped = true;
+  }
+
+  const gl = src.renderer.getContext();
+  const glMaxDim = Math.min(
+    gl.getParameter(gl.MAX_RENDERBUFFER_SIZE) || 4096,
+    gl.getParameter(gl.MAX_TEXTURE_SIZE) || 4096,
+    8192,
+  );
+  const bytesPerPixel = isTracer ? 48 : 16;
+  return { srcW, srcH, glMaxDim, maxPixels: renderMemoryBudgetBytes() / bytesPerPixel, isTracer, capped };
+}
+
+/**
+ * The source pixels a crop needs from the srcW x srcH frame `map` was built
+ * for, plus the tiles' smoothing guard on every side, clamped to the frame:
+ * what the tiled path renders. The whole frame for a full-view export.
+ * @returns {{x0:number, y0:number, x1:number, y1:number}}
+ */
+function cropSourceRect(map) {
+  const { srcW, srcH, cropX, cropY, cropPxW, cropPxH } = map;
+  return {
+    x0: Math.max(0, Math.floor(cropX) - TILE_GUARD),
+    y0: Math.max(0, Math.floor(cropY) - TILE_GUARD),
+    x1: Math.min(srcW, Math.ceil(cropX + cropPxW) + TILE_GUARD),
+    y1: Math.min(srcH, Math.ceil(cropY + cropPxH) + TILE_GUARD),
+  };
+}
+
+/**
+ * How many times larger (in each direction) than opts.width×opts.height the
+ * same export could be and still render in ONE pass with the pipeline active
+ * now: one GL surface, within the GPU's size limits and the Allocated GPU
+ * memory budget (planSourceRender). That is the whole source while it fits;
+ * past it the source renders in tiles covering only the crop, so a region's
+ * export is still one pass while the crop's own source rect fits one tile.
+ * Beyond that it takes several tiles — or, for a perspective-camera tracer,
+ * which cannot be tiled, the whole source is capped and upscaled. The
+ * Showroom's Fine detail stays within it. 0 without a scene.
+ * @param {{width:number, height:number, margin?:number,
+ *   crop?:{x0:number,y0:number,x1:number,y1:number}, source?:ExportSource}} opts
+ */
+export function exportOnePassScale(opts) {
+  const src = sourceOf(opts);
+  if (!src.renderer || !src.scene || !src.camera) return 0;
+  const layout = computeExportLayout(opts, src);
+  const { srcW, srcH, glMaxDim, maxPixels, isTracer } = planSourceRender(layout, src);
+  const fits = (w, h) => Math.min(glMaxDim / w, glMaxDim / h, Math.sqrt(maxPixels / (w * h)));
+  const whole = fits(srcW, srcH);
+  if (isTracer && src.camera.isOrthographicCamera !== true) return whole;
+  const need = cropSourceRect(buildOutputMap(layout, srcW, srcH));
+  return Math.max(whole, fits(need.x1 - need.x0, need.y1 - need.y0));
+}
+
 // --- Structure render + overlay compositing ---------------------------------
 
 /**
  * Render the structure into an output canvas at the requested size and hand it
  * to `consume`, which composites whatever overlays it wants on top and returns
- * the finished artifact (a PNG Blob, an SVG Blob, …).
+ * the finished artifact (a PNG Blob, an SVG Blob, a video frame's canvas …).
  *
  * `consume` deliberately runs INSIDE the try, before the finally restores the
  * live view: the overlays are drawn from live DOM/gizmo state, and a view
  * resized mid-encode must be restored at its size at true completion time
  * (pngexport.test.js pins this).
  *
+ * @template T
  * @param {object} opts same shape as captureSceneToPng's
  * @param {(ex: {canvas:HTMLCanvasElement, ctx:CanvasRenderingContext2D,
  *   map:object, crop:object, viewRect:DOMRect, width:number, height:number,
  *   transparent:boolean, bgCss:string, source:ExportSource, noteGizmoResized:()=>void})
- *   => Promise<Blob>} consume
- * @returns {Promise<Blob>}
+ *   => Promise<T>} consume
+ * @returns {Promise<T>}
  */
 export async function renderStructureForExport(opts, consume) {
   await crysVizFontsLoaded();
@@ -1134,7 +1352,7 @@ async function renderStructureForExportImpl(opts, consume) {
     throw new Error('Scene is not ready.');
   }
   const layout = computeExportLayout(opts, src);
-  const { width, height, crop, win, viewRect, cropFracW, cropFracH, srcAspect } = layout;
+  const { width, height, crop, win, viewRect } = layout;
   const transparent = !!opts.transparent;
   if (!isIdentityWindow(win) && src.pipeline?.isConverged
       && src.camera?.isOrthographicCamera !== true) {
@@ -1174,59 +1392,14 @@ async function renderStructureForExportImpl(opts, consume) {
     src.renderer.setClearAlpha(0);
     general.rtResolutionScale = 1;
 
-    const innerW = width;
-    const innerH = height;
-
-    // --- Choose the source render size so the cropped region maps ~1:1
-    //     (slightly super-sampled for AA) to the inner output box, capped by
-    //     both the GPU limits and the requested output size (memory guard —
-    //     escalating the source render unboundedly, plus the tracers' float
-    //     accumulation targets, OOM-crashed Firefox on ~4K exports). Take the
-    //     MAX of the two fill candidates (matching #view's own aspect ratio)
-    //     so the render is big enough in BOTH dimensions regardless of how
-    //     the crop's aspect compares to the output's — for a crop-tool
-    //     selection the two already match (CropOverlay.js enforces it), so
-    //     this reduces to the exact same size either way; for the no-crop
-    //     fallback (full view, output aspect unconstrained) it avoids
-    //     under-sizing one axis. Tracers skip the supersample: their AA comes
-    //     from the accumulation jitter.
-    const SS = src.pipeline?.isConverged ? 1.0 : 1.25;
-    const scaleToFillW = innerW / Math.max(cropFracW, 1e-3);
-    const scaleToFillH = innerH / Math.max(cropFracH, 1e-3);
-    let srcW = Math.ceil(Math.max(scaleToFillW, scaleToFillH * srcAspect) * SS);
-    let srcH = Math.ceil(srcW / srcAspect);
-
-    // CPU-side sanity: the source is composited on a 2D canvas, so cap by
-    // the requested output (no point rendering beyond output x SS) and an
-    // absolute dimension guard (createVerifiedCanvas still proves whatever
-    // survives this cap actually allocates).
-    const srcCap = Math.min(Math.ceil(Math.max(width, height) * SS), 16384);
-    if (srcW > srcCap || srcH > srcCap) {
-      const k = srcCap / Math.max(srcW, srcH);
-      srcW = Math.max(1, Math.floor(srcW * k));
-      srcH = Math.max(1, Math.floor(srcH * k));
+    // --- The source render size, and what one GL surface holds.
+    const plan = planSourceRender(layout, src);
+    let { srcW, srcH } = plan;
+    const { glMaxDim, maxPixels, isTracer } = plan;
+    if (plan.capped) {
+      console.info(`[png-export] source capped to ${srcW}x${srcH} px; the chosen `
+        + 'region is small for this output size, so it upscales into the output.');
     }
-
-    // GPU-side limits. Dimensions come from the driver; MEMORY does not —
-    // the driver-reported MAX_TEXTURE_SIZE says nothing about it, and
-    // over-memory allocations tend not to fail cleanly: they crash the
-    // driver/GPU process, and Chromium answers repeated GPU crashes by
-    // disabling WebGL for the whole browser session until restart. WebGL
-    // cannot query real GPU memory, so the area budget comes from the
-    // Settings > Graphics slider (user-asserted, defaults safe for
-    // integrated GPUs). Tracers in export (paced) mode hold TWO full-size
-    // RGBA32F targets (the display snapshot is shrunk for the export —
-    // RayTracingPipeline's beginPacedRender) plus the drawing buffer;
-    // raster pipelines just the buffer.
-    const gl = src.renderer.getContext();
-    const glMaxDim = Math.min(
-      gl.getParameter(gl.MAX_RENDERBUFFER_SIZE) || 4096,
-      gl.getParameter(gl.MAX_TEXTURE_SIZE) || 4096,
-      8192,
-    );
-    const isTracer = !!src.pipeline?.isConverged;
-    const bytesPerPixel = isTracer ? 48 : 16;
-    const maxPixels = renderMemoryBudgetBytes() / bytesPerPixel;
 
     // Whether one GL surface can hold the whole source, and whether the
     // pipeline/camera combination can express tiles — everything except a
@@ -1268,15 +1441,23 @@ async function renderStructureForExportImpl(opts, consume) {
       throwIfAborted(signal);
       octx.drawImage(srcCanvas, cropPxX, cropPxY, cropPxW, cropPxH, dx, dy, drawW, drawH);
     } else {
-      let tileW = Math.min(srcW, glMaxDim);
-      let tileH = Math.min(srcH, glMaxDim);
+      // Only the source the crop needs is rendered (the whole frame for a
+      // full-view export): a region's tiles cover its own rect, so a small
+      // region at a big output costs about what its output does.
+      const need = cropSourceRect(map);
+      let tileW = Math.min(need.x1 - need.x0, glMaxDim);
+      let tileH = Math.min(need.y1 - need.y0, glMaxDim);
       if (tileW * tileH > maxPixels) {
         const k = Math.sqrt(maxPixels / (tileW * tileH));
         tileW = Math.max(64, Math.floor(tileW * k));
         tileH = Math.max(64, Math.floor(tileH * k));
       }
-      console.info(`[png-export] rendering ${srcW}x${srcH} in `
-        + `${Math.ceil(srcW / tileW)}x${Math.ceil(srcH / tileH)} tiles of ${tileW}x${tileH}.`);
+      const nx = tilePositions(srcW, tileW, TILE_GUARD, need.x0, need.x1).length;
+      const ny = tilePositions(srcH, tileH, TILE_GUARD, need.y0, need.y1).length;
+      const part = (need.x1 - need.x0 < srcW || need.y1 - need.y0 < srcH)
+        ? ` (its ${need.x1 - need.x0}x${need.y1 - need.y0} crop)` : '';
+      console.info(`[png-export] rendering ${srcW}x${srcH}${part} in `
+        + `${nx}x${ny} tiles of ${tileW}x${tileH}.`);
       const composeTile = (canvasEl, tx, ty, cx0, cx1, cy0, cy1) => {
         const rx0 = Math.max(dx + (cx0 - cropPxX) * scale, dx);
         const ry0 = Math.max(dy + (cy0 - cropPxY) * scale, dy);
@@ -1292,7 +1473,7 @@ async function renderStructureForExportImpl(opts, consume) {
           tileW * scale, tileH * scale);
         octx.restore();
       };
-      await renderMainTiled(src, srcW, srcH, tileW, tileH, opts.onProgress, signal, win, composeTile);
+      await renderMainTiled(src, srcW, srcH, tileW, tileH, opts.onProgress, signal, win, composeTile, need);
       throwIfAborted(signal);
     }
 
@@ -1326,16 +1507,7 @@ async function renderStructureForExportImpl(opts, consume) {
     src.pipeline?.setSize?.(currentW, currentH);
     src.end?.();
 
-    const gizmoDiv = document.getElementById('axesGizmo');
-    if (app.gizmoRenderer && prevGizmoPR != null && gizmoResized) {
-      app.gizmoRenderer.setPixelRatio(prevGizmoPR);
-      const gw = (gizmoDiv && gizmoDiv.clientWidth) || 110;
-      const gh = (gizmoDiv && gizmoDiv.clientHeight) || 110;
-      app.gizmoRenderer.setSize(gw, gh);
-      if (app.gizmoCamera) {
-        configureGizmoCameraProjection(app.gizmoCamera, gw / gh);
-      }
-    }
+    if (prevGizmoPR != null && gizmoResized) restoreLiveGizmo(prevGizmoPR);
     if (src.isMain) requestRender();
   }
 }
@@ -1358,6 +1530,7 @@ export function drawExportOverlays(painter, ex, opts) {
     }
     drawFloatingColorBars(painter, ex.width, ex.height, ex.crop, ex.viewRect);
     drawCompositionLegend(painter, ex.width, ex.height, ex.crop, ex.viewRect);
+    drawSymmetryLegend(painter, (rect) => cropToOutputRect(viewFraction(rect, ex.viewRect), ex.crop, ex.width, ex.height));
   }
 }
 

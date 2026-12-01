@@ -23,7 +23,14 @@
 // transforms the structure into the conventional cell BEFORE drawing. The
 // wedge must therefore always end up in the same frame as the cell on screen
 // (no context box, no note), and asking for it twice must not pile up
-// duplicate structures.
+// duplicate structures. That transform adds a structure, so the user is asked
+// first: Cancel draws nothing and adds nothing.
+//
+// And the wedge belongs to the atoms it was found for: a moved, hidden or
+// deleted atom hides it (and its rings) with a note and Recompute in the card,
+// a PNG export draws none of it, the atoms back exactly bring it back, and a
+// changed cell still drops it. The Wyckoff editor's moves keep the symmetry,
+// so the wedge follows them.
 'use strict';
 const H = require('../harness');
 
@@ -42,6 +49,32 @@ async function waitForWedge(page, wanted) {
     const { groups } = await import('./state/store.js');
     return ${wanted ? '!!groups.asuGroup' : '!groups.asuGroup'};
   })()`, { timeout: 60000, interval: 500 });
+}
+
+/** The open "make the conventional cell?" question, or null. */
+async function cellDialog(page) {
+  return page.evaluate(() => {
+    const modal = document.getElementById('confirmModal');
+    if (!modal || modal.hidden) return null;
+    return {
+      title: document.getElementById('confirmModalTitle')?.textContent ?? '',
+      message: document.getElementById('confirmModalMessage')?.textContent ?? '',
+      choices: [...document.querySelectorAll('#confirmModalActions button')].map((b) => b.id),
+    };
+  });
+}
+
+/**
+ * Click Show Asymmetric Unit. A structure that is not its conventional cell
+ * asks first; `answer` is the button pressed then (by default what the button
+ * did before it asked: make the conventional cell). Returns the question.
+ */
+async function showAsu(page, answer = 'asuCellConventional') {
+  await H.clickById(page, 'showAsuBtn');
+  await page.waitForTimeout(300);
+  const asked = await cellDialog(page);
+  if (asked && answer) await H.clickById(page, answer);
+  return asked;
 }
 
 (async () => {
@@ -68,8 +101,26 @@ async function waitForWedge(page, wanted) {
 
   const blank = await H.shotCanvas(page, 'asu_off');
 
-  // --- switching it on ---------------------------------------------------
-  await H.clickById(page, 'showAsuBtn');
+  // --- switching it on: asked first --------------------------------------
+  const rowsAtStart = await page.evaluate(() => document.querySelectorAll('#objectTable tbody tr').length);
+  const askedFirst = await showAsu(page, 'asuCellCancel');
+  await page.waitForTimeout(300);
+  const cancelled = await page.evaluate(async () => {
+    const { groups } = await import('./state/store.js');
+    return {
+      group: !!groups.asuGroup,
+      label: document.getElementById('showAsuBtn').textContent.trim(),
+      rows: document.querySelectorAll('#objectTable tbody tr').length,
+    };
+  });
+  H.check('YBCO is not in its conventional setting: Show asks before adding a structure',
+    !!askedFirst && /conventional cell/.test(askedFirst.message)
+      && askedFirst.choices.join() === 'asuCellConventional,asuCellCancel', JSON.stringify(askedFirst));
+  H.check('Cancel: no wedge, no new row, the button still offers Show',
+    !cancelled.group && cancelled.label === 'Show Asymmetric Unit' && cancelled.rows === rowsAtStart,
+    JSON.stringify(cancelled));
+  const askedAgain = await showAsu(page);
+  H.check('a Cancel is not remembered: asked again', !!askedAgain);
   const appeared = await waitForWedge(page, true);
   H.check('clicking the button puts a wedge group in the scene', appeared);
 
@@ -179,7 +230,7 @@ async function waitForWedge(page, wanted) {
     JSON.stringify(off));
 
   // --- a wedge must not outlive the structure it describes ---------------
-  await H.clickById(page, 'showAsuBtn');
+  await showAsu(page);
   await waitForWedge(page, true);
   await H.loadDefaultStructure(page, 'defaultPOSCAR5', 'Si primitive');
   const afterSwitch = await page.evaluate(async () => {
@@ -207,8 +258,10 @@ async function waitForWedge(page, wanted) {
   H.check('the loaded Si cell is the primitive one (2 atoms)',
     primitiveAtoms === 2, `${primitiveAtoms} atoms`);
 
-  await H.clickById(page, 'showAsuBtn');
+  const askedPrimitive = await showAsu(page);
   await waitForWedge(page, true);
+  H.check('a primitive cell asks too, naming it',
+    /primitive cell of the centred lattice/.test(askedPrimitive?.message ?? ''), JSON.stringify(askedPrimitive));
   const primitive = await page.evaluate(async () => {
     const { groups, fileBrowser } = await import('./state/store.js');
     const render = await import('./render/index.js');
@@ -259,7 +312,7 @@ async function waitForWedge(page, wanted) {
   // --- asking twice must not pile up structures -------------------------
   await H.clickById(page, 'showAsuBtn');   // hide
   await waitForWedge(page, false);
-  await H.clickById(page, 'showAsuBtn');   // show again
+  const askedTwice = await showAsu(page);   // show again
   await waitForWedge(page, true);
   const twice = await page.evaluate(async () => {
     const render = await import('./render/index.js');
@@ -269,8 +322,8 @@ async function waitForWedge(page, wanted) {
       status: document.getElementById('calcResult').textContent.trim(),
     };
   });
-  H.check('a structure that is already conventional is not symmetrised again',
-    twice.rows === primitive.rows && twice.visible,
+  H.check('a structure that is already conventional is not symmetrised again, nor asked about',
+    !askedTwice && twice.rows === primitive.rows && twice.visible,
     `${primitive.rows} -> ${twice.rows} rows, visible=${twice.visible}`);
   H.check('and the second time says nothing about symmetrising',
     !/symmetris/i.test(twice.status), twice.status);
@@ -487,8 +540,16 @@ async function waitForWedge(page, wanted) {
   H.check('the panel reports how many atoms are inside',
     /\d+ atoms? inside the wedge/.test(highlighted.status), highlighted.status);
 
-  // Atom positions change — under MD, or an edit. The wedge stays put and the
-  // membership has to follow it.
+  // Atom positions change under the Wyckoff editor, whose moves keep the
+  // symmetry: the wedge stays put and the membership has to follow it. (Any
+  // other move hides the wedge - see the end of this file. The shifts below
+  // stand in for the editor's moves: Si has no free Wyckoff parameter, and
+  // under the lock the wedge follows whatever moves.)
+  await page.evaluate(async () => {
+    const { fileBrowser } = await import('./state/store.js');
+    const sym = await import('./ui/SymmetryEditModule.js');
+    await sym.activateWyckoffMode(fileBrowser.selectedStructure);
+  });
   const afterMove = await page.evaluate(async () => {
     const { fileBrowser, groups } = await import('./state/store.js');
     const cv = await import('./core/crystal-viewer.js');
@@ -590,6 +651,16 @@ async function waitForWedge(page, wanted) {
     JSON.stringify(lattUntouched.after) === JSON.stringify(lattUntouched.expected),
     `rings ${JSON.stringify(lattUntouched.after)} vs `
     + `independent ${JSON.stringify(lattUntouched.expected)}`);
+  const followed = await page.evaluate(async () => {
+    const { fileBrowser } = await import('./state/store.js');
+    const render = await import('./render/index.js');
+    const sym = await import('./ui/SymmetryEditModule.js');
+    const out = { visible: render.isAsymmetricUnitVisible(), stale: render.isAsymmetricUnitStale() };
+    sym.deactivateWyckoffMode(fileBrowser.selectedStructure);
+    return out;
+  });
+  H.check('under the Wyckoff lock the wedge follows the moved atoms (not stale)',
+    followed.visible && !followed.stale, JSON.stringify(followed));
 
   // Hiding the wedge must take the halo with it — there is nothing to be
   // inside of any more.
@@ -608,7 +679,7 @@ async function waitForWedge(page, wanted) {
     JSON.stringify(afterHide));
 
   // --- the rings only go where an atom is actually drawn ----------------
-  await H.clickById(page, 'showAsuBtn');
+  await showAsu(page);
   await waitForWedge(page, true);
   const ringGates = await page.evaluate(async () => {
     const { groups, general } = await import('./state/store.js');
@@ -752,7 +823,7 @@ async function waitForWedge(page, wanted) {
     deformed.label === 'Show Asymmetric Unit' && deformed.boxHidden, JSON.stringify(deformed));
 
   // --- dropped by a selection change the panel did not make --------------
-  await H.clickById(page, 'showAsuBtn');
+  await showAsu(page);
   await waitForWedge(page, true);
   await H.clickById(page, 'getPrimBtn');
   await waitForWedge(page, false);
@@ -866,7 +937,7 @@ async function waitForWedge(page, wanted) {
     await page.waitForTimeout(1200);
     await openSymmetry(page);
     const shown = await page.evaluate(() => /Hide/.test(document.getElementById('showAsuBtn').textContent));
-    if (!shown) await H.clickById(page, 'showAsuBtn');
+    if (!shown) await showAsu(page);
     await waitForWedge(page, true);
     return page.evaluate(async () => {
       if (!document.getElementById('asuHighlightChk').checked) document.getElementById('asuHighlightChk').click();
@@ -902,6 +973,162 @@ async function waitForWedge(page, wanted) {
   H.check('P-1: the corner atom is ringed on the 4 corners of the wedge face, not all 8',
     triclinic.originDrawn === 8 && triclinic.originRinged === 4 && triclinic.counts.atoms === 2,
     JSON.stringify(triclinic));
+
+  // --- atoms that change under the wedge: hidden, said, recomputed ---------
+  // A PNG export kept under a name, and the fraction of pixels two of them
+  // differ in.
+  const png = (name) => page.evaluate(async (name) => {
+    const render = await import('./render/index.js');
+    const view = document.getElementById('view').getBoundingClientRect();
+    const blob = await render.captureSceneToPng({ width: Math.round(view.width), height: Math.round(view.height) });
+    const bitmap = await createImageBitmap(blob);
+    const canvas = document.createElement('canvas');
+    canvas.width = bitmap.width;
+    canvas.height = bitmap.height;
+    const ctx = canvas.getContext('2d');
+    ctx.drawImage(bitmap, 0, 0);
+    window.__asuPng = window.__asuPng ?? {};
+    window.__asuPng[name] = ctx.getImageData(0, 0, canvas.width, canvas.height);
+  }, name);
+  const pngDiff = (a, b) => page.evaluate(({ a, b }) => {
+    const [p, q] = [window.__asuPng[a], window.__asuPng[b]];
+    let n = 0;
+    for (let k = 0; k < p.data.length; k += 4) {
+      if (Math.abs(p.data[k] - q.data[k]) + Math.abs(p.data[k + 1] - q.data[k + 1])
+        + Math.abs(p.data[k + 2] - q.data[k + 2]) > 30) n += 1;
+    }
+    return n / (p.data.length / 4);
+  }, { a, b });
+  // SrTiO3 is its own conventional cell, and so is what it becomes below
+  // (P4/mmm without an O), so nothing asks.
+  await page.evaluate(async () => {
+    const cv = await import('./core/crystal-viewer.js');
+    await cv.loadStructure(['SrTiO3', '1.0', '3.905 0 0', '0 3.905 0', '0 0 3.905', 'Sr Ti O', '1 1 3', 'Direct',
+      '0 0 0', '0.5 0.5 0.5', '0.5 0.5 0', '0.5 0 0.5', '0 0.5 0.5', ''].join('\n'), 'SrTiO3');
+  });
+  await page.waitForTimeout(1200);
+  await openSymmetry(page);
+  await png('none');
+  const askedSrTiO3 = await showAsu(page, null);
+  await waitForWedge(page, true);
+  await page.evaluate(() => { if (!document.getElementById('asuHighlightChk').checked) document.getElementById('asuHighlightChk').click(); });
+  // The card re-reads a moment after a change (MoyoWASM.js STALE_SETTLE_MS).
+  const settle = () => page.waitForTimeout(450);
+  const wedgeCard = async () => page.evaluate(async () => {
+    const { groups } = await import('./state/store.js');
+    const render = await import('./render/index.js');
+    const svg = await (await render.captureSceneToSvg({ width: 640, height: 480, structure: 'vector' })).text();
+    const note = document.getElementById('asuStale');
+    return {
+      group: !!groups.asuGroup,
+      halo: !!groups.asuHaloMesh,
+      visible: render.isAsymmetricUnitVisible(),
+      stale: render.isAsymmetricUnitStale(),
+      label: document.getElementById('showAsuBtn').textContent.trim(),
+      note: !note.hidden,
+      noteText: note.textContent.replace(/\s+/g, ' ').trim(),
+      resultShown: !document.getElementById('asuResult').hidden,
+      hall: Number(document.getElementById('asuResult').dataset.hallNumber),
+      highlight: render.isAsuAtomHighlightOn(),
+      svgWedge: /class="asu-/.test(svg),
+    };
+  });
+  const asuFresh = await wedgeCard();
+  await png('drawn');
+  const drawnDiff = await pngDiff('drawn', 'none');
+  H.check('SrTiO3: no question for a conventional cell; the wedge, its rings and the result drawn and exported',
+    !askedSrTiO3 && asuFresh.group && asuFresh.halo && asuFresh.resultShown && !asuFresh.note
+      && drawnDiff > 0.002 && asuFresh.svgWedge, JSON.stringify({ asuFresh, drawnDiff }));
+  const expectStale = (label, c) => {
+    H.check(`${label}: the wedge and its rings are hidden; the button still offers Hide`,
+      !c.group && !c.halo && !c.visible && c.stale && c.label === 'Hide Asymmetric Unit' && c.highlight,
+      JSON.stringify(c));
+    H.check(`${label}: the card says why, offers Recompute, and holds back the result`,
+      c.note && /atoms changed since the symmetry was found/.test(c.noteText) && /Recompute/.test(c.noteText)
+        && !c.resultShown, JSON.stringify(c));
+    H.check(`${label}: an SVG export draws none of it`, !c.svgWedge, JSON.stringify(c));
+  };
+  const expectBack = (label, c) => H.check(`${label}: drawn again without a click, note gone`,
+    c.group && c.halo && c.visible && !c.stale && !c.note && c.resultShown && c.hall === asuFresh.hall,
+    JSON.stringify(c));
+
+  const moveTi = (z) => page.evaluate(async (z) => {
+    const { fileBrowser } = await import('./state/store.js');
+    const cv = await import('./core/crystal-viewer.js');
+    const s = fileBrowser.selectedStructure;
+    s.atoms[1].position = [0.5, 0.5, z];
+    cv.updateVisualization({ reRenderAtoms: true, reRenderBonds: true });
+  }, z);
+  await moveTi(0.55);
+  await settle();
+  expectStale('one atom moved', await wedgeCard());
+  await moveTi(0.5);
+  await settle();
+  expectBack('moved back exactly', await wedgeCard());
+
+  await page.evaluate(async () => (await import('./ui/SceneInteraction.js')).commitHideRestore([2], []));
+  await settle();
+  expectStale('one atom hidden', await wedgeCard());
+  await page.evaluate(async () => (await import('./ui/SceneInteraction.js')).commitHideRestore([], [2]));
+  await settle();
+  expectBack('shown again', await wedgeCard());
+
+  await page.evaluate(async () => {
+    const { fileBrowser } = await import('./state/store.js');
+    const commit = await import('./ui/addToStructureModule/CommitAtoms.js');
+    const s = fileBrowser.selectedStructure;
+    commit.commitRemovedAtoms(s, [s.atoms[2].uuid]);
+  });
+  await settle();
+  expectStale('one atom deleted', await wedgeCard());
+  await H.clickById(page, 'asuRecomputeBtn');
+  await page.waitForTimeout(300);
+  const askedRecompute = await cellDialog(page);
+  await waitForWedge(page, true);
+  await settle();
+  const recomputed = await wedgeCard();
+  H.check('Recompute: the wedge of the new symmetry (P4/mmm, another Hall number), rings and all, no question',
+    !askedRecompute && recomputed.group && recomputed.halo && recomputed.visible && !recomputed.note
+      && recomputed.resultShown && recomputed.hall !== asuFresh.hall
+      && /P4\/mmm/.test(await page.evaluate(() => document.getElementById('symResult').textContent)),
+    JSON.stringify(recomputed));
+
+  // Stale, then Hide: forgotten, note gone. Stale, then a new cell: dropped.
+  await moveTi(0.55);
+  await settle();
+  await png('stale');
+  await H.clickById(page, 'showAsuBtn');
+  await settle();
+  await png('hidden');
+  const staleDiff = await pngDiff('stale', 'hidden');
+  H.check('a PNG export of a stale wedge is the export with no wedge at all, pixel for pixel',
+    staleDiff < 0.0005, `${staleDiff} (a drawn wedge: ${drawnDiff})`);
+  const hiddenStale = await wedgeCard();
+  H.check('Hide on a stale wedge forgets it: Show again, no note',
+    !hiddenStale.group && !hiddenStale.stale && hiddenStale.label === 'Show Asymmetric Unit' && !hiddenStale.note,
+    JSON.stringify(hiddenStale));
+  await moveTi(0.5);
+  await showAsu(page, null);
+  await waitForWedge(page, true);
+  await moveTi(0.55);
+  await settle();
+  await page.evaluate(async () => {
+    const { fileBrowser } = await import('./state/store.js');
+    const cv = await import('./core/crystal-viewer.js');
+    const s = fileBrowser.selectedStructure;
+    s.lattice = s.lattice.map((row, i) => row.map((v) => (i === 2 ? v * 1.04 : v)));
+    cv.updateVisualization({ reRenderLattice: true });
+  });
+  await settle();
+  const newCell = await wedgeCard();
+  H.check('a changed cell still drops it, stale or not: Show again, no note',
+    !newCell.group && !newCell.stale && !newCell.visible && newCell.label === 'Show Asymmetric Unit' && !newCell.note,
+    JSON.stringify(newCell));
+  await page.evaluate(async () => {
+    const render = await import('./render/index.js');
+    render.setAsuAtomHighlight(false);
+    document.getElementById('asuHighlightChk').checked = false;
+  });
 
   H.check('no page errors', errors.length === 0, errors.slice(0, 3).join(' | '));
   await H.finish(browser);

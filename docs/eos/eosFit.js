@@ -1,6 +1,9 @@
-// SciPy (via Pyodide, in-browser) Birch-Murnaghan curve fitting for the EOS
-// panel. Pyodide + numpy/scipy are heavy (several MB) so they are only
-// imported the first time a fit is actually requested.
+// SciPy (via Pyodide, in-browser) equation-of-state curve fitting for the
+// EOS panel, in any of the forms of eosMath.js's EOS_FORMS (Birch–Murnaghan
+// 3rd and 2nd order, Vinet). Pyodide + numpy/scipy are heavy (several MB) so
+// they are only imported the first time a fit is actually requested.
+
+import { EOS_FORMS, DEFAULT_EOS_FORM } from './eosMath.js';
 
 const PYODIDE_MODULE_URL = 'https://cdn.jsdelivr.net/pyodide/v0.25.0/full/pyodide.mjs';
 const PYODIDE_INDEX_URL = 'https://cdn.jsdelivr.net/pyodide/v0.25.0/full/';
@@ -35,179 +38,141 @@ export function ensurePyodideReady(onStatus = () => {}) {
   return pyodidePromise;
 }
 
-const BM_PYTHON_FUNCTIONS = `
-import numpy as np
-from scipy.optimize import curve_fit
+// The EOS Python (forms, fits, checks) is one file shared with the crysviz
+// Python package (crysviz.eos): docs/eos/eos_analysis.py, fetched once and
+// run before each call's own lines.
+const EOS_PYTHON_URL = new URL('./eos_analysis.py', import.meta.url);
+let eosPythonPromise = null;
 
-def birch_murnaghan_energy(V, E0, V0, K0, K0Prime):
-    A3_GPA_TO_EV = 0.006241509
-    eta = (V0 / V) ** (2/3)
-    eta_minus_1 = eta - 1
-    term1 = (eta_minus_1 ** 3) * K0Prime
-    term2 = (eta_minus_1 ** 2) * (6 - 4 * eta)
-    return E0 + (9 * V0 * K0 / 16) * A3_GPA_TO_EV * (term1 + term2)
-
-def birch_murnaghan_pressure(V, V0, K0, K0Prime):
-    ratio = V0 / V
-    r53 = ratio ** (5/3)
-    r73 = ratio ** (7/3)
-    r23 = ratio ** (2/3)
-    term3 = 1 + (3/4) * (K0Prime - 4) * (r23 - 1)
-    return (3 * K0 / 2) * (r73 - r53) * term3
-
-def estimate_k0(volumes, pressures):
-    v0 = volumes[np.argmin(np.abs(pressures))]
-    sum_num, sum_den = 0.0, 0.0
-    for i in range(len(volumes)):
-        dV = volumes[i] - v0
-        if abs(dV) / v0 < 0.05:
-            sum_num += pressures[i] * dV
-            sum_den += dV * dV
-    return v0, (-v0 * (sum_num / sum_den) if sum_den != 0 else 300.0)
-`;
-
-function nullResult(nParams) {
-  return { params: Array(nParams).fill(0), errors: Array(nParams).fill(undefined), fitStats: { rms: 0, maxRes: 0, nPoints: 0 } };
+function eosPythonSource() {
+  if (!eosPythonPromise) {
+    eosPythonPromise = fetch(EOS_PYTHON_URL).then((response) => {
+      if (!response.ok) throw new Error(`Could not load the EOS fitting code (${response.status}).`);
+      return response.text();
+    }).catch((error) => {
+      eosPythonPromise = null; // allow a retry
+      throw error;
+    });
+  }
+  return eosPythonPromise;
 }
 
-/** Fit just the Birch-Murnaghan P-V curve. Shared by the energy-less primary
- *  dataset path and the reference-dataset overlay. */
-async function runPVFit(pyodide, volumes, pressures) {
-  pyodide.globals.set('js_pv_volumes', volumes);
-  pyodide.globals.set('js_pv_pressures', pressures);
+/** What a fit that could not run at all returns; `failed` lets the panel say
+ *  so instead of "Fit complete." over zeros. A fit that ran has `failed`
+ *  null, 'not-converged' (params are the starting guesses) or 'no-errors'
+ *  (fitted params, errors null: the covariance was infinite). Any number
+ *  that was not finite arrives as null. Every result names its `form`, and
+ *  `fixed` flags the parameters the form held (K0' = 4 in bm2), whose
+ *  errors are null. */
+function nullResult(nParams, form) {
+  return {
+    params: Array(nParams).fill(0), errors: Array(nParams).fill(undefined), fitStats: { rms: 0, maxRes: 0, nPoints: 0 },
+    failed: 'error', form, fixed: Array(nParams).fill(false),
+  };
+}
 
-  const pythonCode = `${BM_PYTHON_FUNCTIONS}
-import json
+// Every call names its inputs apart: runPythonAsync can yield before it runs
+// (it loads imports first), so a reference fit started meanwhile would
+// otherwise overwrite this call's globals.
+let callCounter = 0;
 
-volumes = np.array(js_pv_volumes)
-pressures = np.array(js_pv_pressures)
-v0_initial, k0_estimate = estimate_k0(volumes, pressures)
-
-try:
-    popt, pcov = curve_fit(
-        birch_murnaghan_pressure, volumes, pressures,
-        p0=[v0_initial, k0_estimate, 4.0], maxfev=5000
-    )
-    errors = [float(x) for x in np.sqrt(np.diag(pcov))] if pcov is not None else [None, None, None]
-    res = pressures - birch_murnaghan_pressure(volumes, *popt)
-    rms = float(np.sqrt(np.mean(res ** 2)))
-    max_res = float(np.max(np.abs(res)))
-except Exception:
-    popt = [v0_initial, k0_estimate, 4.0]
-    errors = [None, None, None]
-    rms = 0.0
-    max_res = 0.0
-
-json.dumps({'params': [float(x) for x in popt], 'errors': errors,
-            'fitStats': {'rms': rms, 'maxRes': max_res, 'nPoints': int(len(pressures))}})
-`;
-
+/** Run `body` (Python that ends in a json.dumps([pv, ev]) expression) after
+ *  EOS_PYTHON with `inputs` as Python globals, available in the body under
+ *  the names `body(names)` gets. Resolves to the parsed [pv, ev], or null
+ *  when Python failed (logged). */
+async function runEOSPython(pyodide, inputs, body, label) {
+  const tag = ++callCounter;
+  const names = Object.fromEntries(Object.keys(inputs).map((k) => [k, `js_eos_${tag}_${k}`]));
   try {
-    const resultJson = await pyodide.runPythonAsync(pythonCode);
-    return JSON.parse(resultJson);
+    const source = await eosPythonSource();
+    for (const [k, v] of Object.entries(inputs)) pyodide.globals.set(names[k], v);
+    return JSON.parse(await pyodide.runPythonAsync(`${source}\n${body(names)}`));
   } catch (error) {
-    console.error('P-V fit failed:', error);
-    return nullResult(3);
+    console.error(`${label} failed:`, error);
+    return null;
+  } finally {
+    for (const name of Object.values(names)) {
+      try { pyodide.globals.delete(name); } catch { /* already gone */ }
+    }
   }
+}
+
+function knownForm(form) {
+  return EOS_FORMS[form] ? form : DEFAULT_EOS_FORM;
 }
 
 /**
  * Fit the P-V curve, and the E-V curve too if energies are provided (a
- * P/V-only dataset skips the E-V fit and returns evResult: null).
- * Returns { pvResult: {params:[V0,K0,K0Prime], errors, fitStats}, evResult:
- * {params:[E0,V0,K0,K0Prime], errors, fitStats} | null } — E0 is the total
- * energy (not an offset from minEnergy).
+ * P/V-only dataset skips the E-V fit and returns evResult: null; an E/V-only
+ * one — pressures null — skips the P-V fit and returns pvResult: null), in
+ * the equation of state `form` (an EOS_FORMS id; default Birch–Murnaghan
+ * 3rd order).
+ * Returns { pvResult: {params:[V0,K0,K0Prime], errors, fitStats, form, fixed} | null,
+ * evResult: {params:[E0,V0,K0,K0Prime], errors, fitStats, form, fixed} | null } — E0 is
+ * the total energy (not an offset from minEnergy).
+ * @param {number[]} volumes
+ * @param {number[] | null} energies
+ * @param {number[] | null} pressures
  * @param {(text: string) => void} [onStatus]
+ * @param {{form?: string}} [options]
  */
-export async function fitEOS(volumes, energies, pressures, onStatus = () => {}) {
+export async function fitEOS(volumes, energies, pressures, onStatus = () => {}, { form = DEFAULT_EOS_FORM } = {}) {
   const pyodide = await ensurePyodideReady(onStatus);
   onStatus('Fitting with SciPy…');
+  const id = knownForm(form);
   const hasEnergy = Array.isArray(energies) && energies.length > 0;
-
-  if (!hasEnergy) {
-    const pvResult = await runPVFit(pyodide, volumes, pressures);
-    return { pvResult, evResult: null };
+  const hasPressure = Array.isArray(pressures) && pressures.length > 0;
+  if (!hasEnergy && !hasPressure) return { pvResult: null, evResult: nullResult(4, id) };
+  const inputs = { volumes, ...(hasEnergy ? { energies } : {}), ...(hasPressure ? { pressures } : {}) };
+  // fit_eos: the P-V fit when there are pressures, the E-V fit when there are
+  // energies (started from the P-V fit's parameters); E0 is the total energy.
+  const out = await runEOSPython(pyodide, inputs, (n) => `
+r = fit_eos(np.array(${n.volumes}), ${hasEnergy ? `np.array(${n.energies})` : 'None'}, ${hasPressure ? `np.array(${n.pressures})` : 'None'}, ${JSON.stringify(id)})
+json.dumps(_jsonable([r["pressure_volume"], r["energy_volume"]]), allow_nan=False)
+`, 'EOS SciPy fitting');
+  if (!out) {
+    return { pvResult: hasPressure ? nullResult(3, id) : null, evResult: hasEnergy ? nullResult(4, id) : null };
   }
-
-  pyodide.globals.set('js_volumes', volumes);
-  pyodide.globals.set('js_energies', energies);
-  pyodide.globals.set('js_pressures', pressures);
-
-  const pythonCode = `${BM_PYTHON_FUNCTIONS}
-import json
-
-volumes = np.array(js_volumes)
-energies = np.array(js_energies)
-pressures = np.array(js_pressures)
-
-min_energy_idx = np.argmin(energies)
-evV0_initial = float(volumes[min_energy_idx])
-min_pressure_idx = np.argmin(np.abs(pressures))
-pvV0_initial = float(volumes[min_pressure_idx])
-v0_offset = 1e-10 * max(pvV0_initial, evV0_initial)
-pvV0_initial += v0_offset
-evV0_initial -= v0_offset
-
-_, pvK0_estimate = estimate_k0(volumes, pressures)
-
-try:
-    pv_popt, pv_pcov = curve_fit(
-        birch_murnaghan_pressure, volumes, pressures,
-        p0=[pvV0_initial, pvK0_estimate, 4.0], maxfev=5000
-    )
-    pv_errors = [float(x) for x in np.sqrt(np.diag(pv_pcov))] if pv_pcov is not None else [None, None, None]
-    pv_res = pressures - birch_murnaghan_pressure(volumes, *pv_popt)
-    pv_rms = float(np.sqrt(np.mean(pv_res ** 2)))
-    pv_max_res = float(np.max(np.abs(pv_res)))
-except Exception:
-    pv_popt = [pvV0_initial, pvK0_estimate, 4.0]
-    pv_errors = [None, None, None]
-    pv_rms = 0.0
-    pv_max_res = 0.0
-
-min_energy = float(np.min(energies))
-try:
-    ev_popt, ev_pcov = curve_fit(
-        lambda V, E0, V0, K0, K0Prime: birch_murnaghan_energy(V, E0, V0, K0, K0Prime) + min_energy,
-        volumes, energies,
-        p0=[0.0, float(pv_popt[0]), float(pv_popt[1]), float(pv_popt[2])], maxfev=5000
-    )
-    ev_errors = [float(x) for x in np.sqrt(np.diag(ev_pcov))] if ev_pcov is not None else [None, None, None, None]
-    ev_res = energies - (birch_murnaghan_energy(volumes, *ev_popt) + min_energy)
-    ev_rms = float(np.sqrt(np.mean(ev_res ** 2)))
-    ev_max_res = float(np.max(np.abs(ev_res)))
-except Exception:
-    ev_popt = [0.0, float(pv_popt[0]), float(pv_popt[1]), float(pv_popt[2])]
-    ev_errors = [None, None, None, None]
-    ev_rms = 0.0
-    ev_max_res = 0.0
-
-result_json = json.dumps([
-    {'params': [float(x) for x in pv_popt], 'errors': pv_errors,
-     'fitStats': {'rms': pv_rms, 'maxRes': pv_max_res, 'nPoints': int(len(pressures))}},
-    {'params': [float(x) for x in ev_popt], 'errors': ev_errors,
-     'fitStats': {'rms': ev_rms, 'maxRes': ev_max_res, 'nPoints': int(len(energies))}},
-])
-result_json
-`;
-
-  try {
-    const resultJson = await pyodide.runPythonAsync(pythonCode);
-    const [pvResult, evResult] = JSON.parse(resultJson);
-    const minEnergy = Math.min(...energies);
-    evResult.params[0] = (evResult.params[0] || 0) + minEnergy;
-    return { pvResult, evResult };
-  } catch (error) {
-    console.error('EOS SciPy fitting failed:', error);
-    return { pvResult: nullResult(3), evResult: nullResult(4) };
-  }
+  const [pvResult, evResult] = out;
+  return { pvResult, evResult };
 }
 
 /**
- * Fit just the P-V curve (used for the reference-dataset overlay).
+ * Fit just the P-V curve (used for the reference-dataset overlay), in `form`.
+ * @param {number[]} volumes
+ * @param {number[]} pressures
  * @param {(text: string) => void} [onStatus]
+ * @param {{form?: string}} [options]
  */
-export async function fitReferencePV(volumes, pressures, onStatus = () => {}) {
+export async function fitReferencePV(volumes, pressures, onStatus = () => {}, { form = DEFAULT_EOS_FORM } = {}) {
   const pyodide = await ensurePyodideReady(onStatus);
-  return runPVFit(pyodide, volumes, pressures);
+  const id = knownForm(form);
+  const out = await runEOSPython(pyodide, { volumes, pressures },
+    (n) => `json.dumps(_jsonable([fit_eos(np.array(${n.volumes}), None, np.array(${n.pressures}), ${JSON.stringify(id)})["pressure_volume"], None]), allow_nan=False)`,
+    'Reference P-V fit');
+  return out?.[0] ?? nullResult(3, id);
+}
+
+/**
+ * The checks of a fit (eos_analysis.py analyze_eos): parameter warnings,
+ * points that do not fit (leave-one-out), two branches instead of one (a
+ * jump: where, both branches' fits, the transition pressure), and volume
+ * steps the compressibility cannot explain. `jumps` false skips the
+ * leave-one-out and branch searches (n + 2 (n - 7) small fits). Resolves to
+ * analyze_eos's result, or null when Python failed (logged).
+ * @param {number[]} volumes
+ * @param {number[] | null} energies
+ * @param {number[] | null} pressures
+ * @param {{form?: string, nAtoms?: number | null, jumps?: boolean}} [options]
+ */
+export async function analyzeEOS(volumes, energies, pressures, { form = DEFAULT_EOS_FORM, nAtoms = null, jumps = true } = {}) {
+  const pyodide = await ensurePyodideReady();
+  const id = knownForm(form);
+  const hasEnergy = Array.isArray(energies) && energies.length > 0;
+  const hasPressure = Array.isArray(pressures) && pressures.length > 0;
+  const inputs = { volumes, ...(hasEnergy ? { energies } : {}), ...(hasPressure ? { pressures } : {}) };
+  const atoms = Number.isInteger(nAtoms) && nAtoms > 0 ? String(nAtoms) : 'None';
+  return runEOSPython(pyodide, inputs, (n) => `
+json.dumps(analyze_eos(np.array(${n.volumes}), ${hasEnergy ? `np.array(${n.energies})` : 'None'}, ${hasPressure ? `np.array(${n.pressures})` : 'None'}, ${JSON.stringify(id)}, ${atoms}, ${jumps ? 'True' : 'False'}), allow_nan=False)
+`, 'EOS checks');
 }

@@ -36,7 +36,6 @@ export {
 
 
 export  function parsePOSCAR(content, fileName, options = undefined) {
-   console.log(content)
   const structure = readPOSCAR(content, fileName);
   return initializeWithPOSCAR(structure, fileName, options);
 }
@@ -98,7 +97,9 @@ export function isLikelyOUTCARContent(content) {
  *   (host/early.js) unless the embed URL carries `prefs=1`.
  */
 export function initializeUIOnLoad(structureContainer, { restoreStoredPrefs = general.restoreStoredPrefs } = {}) {
-  console.log(structureContainer);
+  // (No console.log of the container or the file text: with DevTools open the
+  // console keeps every logged object alive, i.e. every loaded trajectory and
+  // the full text of every loaded file, even after its row is deleted.)
   const fileName = structureContainer.fileName;
   const structures = structureContainer.structures;
 
@@ -133,6 +134,7 @@ export function setupStructureInput({ onLoadStructure, setStatus }) {
   const pasteTextButton = document.getElementById('pasteTextButton');
   const downloadButton = document.getElementById('downloadButton');
   const downloadMenu = document.getElementById('downloadMenu');
+  const examplesButton = document.getElementById('examplesButton');
 
   if (typeof onLoadStructure !== 'function') {
     throw new Error('setupStructureInput requires an onLoadStructure callback');
@@ -178,7 +180,7 @@ export function setupStructureInput({ onLoadStructure, setStatus }) {
     setStatus('Error loading structures.');
   }
 
-  // ---- Upload: open the file dialog directly ----
+  // ---- Open: the file dialog directly ----
 
   if (fileInput) {
     fileInput.onchange = async (e) => {
@@ -219,7 +221,7 @@ export function setupStructureInput({ onLoadStructure, setStatus }) {
   optimadeWarningDialog.setAttribute('aria-labelledby', 'optimadeWarningTitle');
   optimadeWarningDialog.innerHTML = `
     <h2 id="optimadeWarningTitle">Structure could not be loaded</h2>
-    <p>The provider's CORS policy blocks browser access. Download the structure and use Upload instead.</p>
+    <p>The provider's CORS policy blocks browser access. Download the structure and use Open instead.</p>
     <button type="button" id="optimadeWarningClose">OK</button>
   `;
   document.body.appendChild(optimadeWarningDialog);
@@ -371,6 +373,17 @@ export function setupStructureInput({ onLoadStructure, setStatus }) {
     // A fixed-position menu can't track the button — close it if the layout moves.
     window.addEventListener('resize', closeDownloadMenu);
   }
+
+  // ---- Browse examples →: the gallery of curated sessions
+  //      (ui/ExamplesCatalog.js), fetched on first use — most sessions never
+  //      open it. Focus goes back to the link when it closes (named here: a
+  //      click does not focus a button in every browser). ----
+
+  examplesButton?.addEventListener('click', () => {
+    import('./ExamplesCatalog.js')
+      .then((m) => m.openExamplesCatalog({ returnFocus: examplesButton }))
+      .catch((error) => console.error('Could not open the examples:', error));
+  });
 
   // ---- Drag & drop: the Files window and the 3D view are drop targets ----
 

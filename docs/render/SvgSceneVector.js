@@ -24,6 +24,8 @@ import { activeAtomCutPlanes } from './pipeline/raytrace/SceneEncoder.js';
 import { wedgeDataForAtom } from './WedgeAtoms.js';
 import { Plane } from '../model/index.js';
 import { ASU_HALO_SCALE } from './AsymmetricUnitModule.js';
+import { symmetryElementsVectorParts } from './SymmetryElementsModule.js';
+import { CUT_PLANE_TOLERANCE } from './cutPlaneTolerance.js';
 
 const _v = new THREE.Vector3();
 const _axis = new THREE.Vector3();
@@ -161,7 +163,7 @@ function atomInstances(mesh, cutPlanes) {
     if (cutPlanes.length && !(immune && immune[i] >= 0.5)) {
       let cut = false;
       for (const p of cutPlanes) {
-        if ((x * p.nx + y * p.ny + z * p.nz - p.w) * p.sign > 0) { cut = true; break; }
+        if ((x * p.nx + y * p.ny + z * p.nz - p.w) * p.sign > CUT_PLANE_TOLERANCE) { cut = true; break; }
       }
       if (cut) continue;
     }
@@ -362,34 +364,37 @@ function asymmetricUnitParts() {
   return { faces, edges, rings };
 }
 
-/** Visible polyhedron meshes with their world-space face triangles, plus the
- *  fat-line edge segments cached on the edge child by PolyhedraModule. */
+/** Shown polyhedra with their world-space face triangles and edge segments,
+ *  read from the polyhedra table's ranges (render/PolyhedraMesh.js: one face
+ *  geometry and one `segments` array for all of them). */
 function polyhedronParts() {
   /** @type {any[]} */
   const faces = [];
   /** @type {any[]} */
   const edges = [];
   const group = groups.polyhedraGroup;
-  if (!group || !group.visible) return { faces, edges };
+  const table = group?.userData?.polyTable;
+  if (!group || !group.visible || !table) return { faces, edges };
   const edgeWidth = general.polyEdgeWidth ?? 1;
-  let polyIndex = -1;
-  for (const mesh of group.children ?? []) {
-    if (mesh.userData?.type !== 'polyhedron' || !mesh.visible) continue;
-    polyIndex++;
-    const alpha = mesh.material?.opacity ?? 1;
-    const position = mesh.geometry?.attributes?.position;
-    if (position && alpha > 0.01) {
-      mesh.updateWorldMatrix(true, false);
-      _mWorld.copy(mesh.matrixWorld);
-      const index = mesh.geometry.index;
-      const triCount = (index ? index.count : position.count) / 3;
-      const hex = hexFromColor(mesh.material.color);
+  // LineMaterial.linewidth is worldUnits and means the line DIAMETER.
+  const radius = 0.03 * edgeWidth / 2;
+  group.updateWorldMatrix(true, false);
+  _mWorld.copy(group.matrixWorld);
+  const pos = table.positions;
+  const seg = table.segments;
+  for (let polyIndex = 0; polyIndex < table.n; polyIndex++) {
+    if (!table.visible[polyIndex] || !table.faceCount[polyIndex]) continue;
+    const alpha = table.opacity[polyIndex];
+    if (alpha > 0.01) {
+      _color.setRGB(table.color[3 * polyIndex], table.color[3 * polyIndex + 1], table.color[3 * polyIndex + 2]);
+      const hex = hexFromColor(_color);
       const tris = [];
-      for (let t = 0; t < triCount; t++) {
+      const t0 = table.faceStart[polyIndex];
+      for (let t = t0; t < t0 + table.faceCount[polyIndex]; t++) {
         const verts = [];
         for (let k = 0; k < 3; k++) {
-          const vi = index ? index.getX(t * 3 + k) : t * 3 + k;
-          _v.fromBufferAttribute(position, vi).applyMatrix4(_mWorld);
+          const o = t * 9 + k * 3;
+          _v.set(pos[o], pos[o + 1], pos[o + 2]).applyMatrix4(_mWorld);
           verts.push([_v.x, _v.y, _v.z]);
         }
         tris.push(verts);
@@ -397,18 +402,16 @@ function polyhedronParts() {
       faces.push({ polyIndex, hex, alpha, tris });
     }
     if (!(edgeWidth > 0)) continue;
-    const edgeLines = mesh.children?.find((c) => c.userData?.type === 'polyhedron-edges');
-    const segments = edgeLines?.userData?.segments;
-    if (!edgeLines?.visible || !segments) continue;
-    const edgeAlpha = edgeLines.material?.opacity ?? 1;
-    if (edgeAlpha <= 0.01) continue;
-    // LineMaterial.linewidth is worldUnits here and means the line DIAMETER.
-    const radius = (edgeLines.material?.linewidth ?? 0.03) / 2;
-    const hex = hexFromColor(edgeLines.material.color);
-    for (let s = 0; s + 5 < segments.length; s += 6) {
+    const edgeAlpha = table.edgeOpacity[polyIndex];
+    if (edgeAlpha <= 0.01 || !table.edgeCount[polyIndex]) continue;
+    _color.setRGB(table.edgeColor[3 * polyIndex], table.edgeColor[3 * polyIndex + 1], table.edgeColor[3 * polyIndex + 2]);
+    const hex = hexFromColor(_color);
+    const s0 = table.edgeStart[polyIndex];
+    for (let e = s0; e < s0 + table.edgeCount[polyIndex]; e++) {
+      const s = e * 6;
       edges.push({
-        x1: segments[s], y1: segments[s + 1], z1: segments[s + 2],
-        x2: segments[s + 3], y2: segments[s + 4], z2: segments[s + 5],
+        x1: seg[s], y1: seg[s + 1], z1: seg[s + 2],
+        x2: seg[s + 3], y2: seg[s + 4], z2: seg[s + 5],
         radius, hex, alpha: edgeAlpha, polyIndex,
       });
     }
@@ -598,6 +601,7 @@ export function buildVectorStructure(ctx) {
     atoms: 0, bondHalves: 0, cellEdges: 0, polyFaces: 0,
     polyEdges: 0, arrows: 0, measurementLines: 0, measurementMarkers: 0,
     asuFaces: 0, asuEdges: 0, asuRings: 0,
+    symelFaces: 0, symelLines: 0, symelGlyphs: 0, symelBalls: 0, symelRings: 0,
   };
 
   const onPage = (minX, minY, maxX, maxY) =>
@@ -846,6 +850,88 @@ export function buildVectorStructure(ctx) {
     counts.asuRings++;
   });
 
+  // ---- symmetry elements (render/SymmetryElementsModule.js): plane fills,
+  // outlines and axes, the flat symbols and letters, inversion centres
+  const symel = symmetryElementsVectorParts();
+  const xyz = (v) => [v.x, v.y, v.z];
+  symel.faces.forEach((face, f) => {
+    const pts = face.points.map(xyz);
+    const hex = hexFromColor(face.color);
+    for (let k = 1; k + 1 < pts.length; k++) {
+      if (emitTriangle([pts[0], pts[k], pts[k + 1]], hex, face.alpha, `${prefix}symel-${f}-f${k}`,
+        'symel-face', face.label)) counts.symelFaces++;
+    }
+  });
+  symel.segments.forEach((seg, i) => {
+    const line = {
+      x1: seg.from.x, y1: seg.from.y, z1: seg.from.z, x2: seg.to.x, y2: seg.to.y, z2: seg.to.z,
+      radius: seg.radius, hex: hexFromColor(seg.color), alpha: seg.alpha,
+    };
+    if (emitSegment(line, `${prefix}symel-line-${i}`, 'symel-line', seg.label)) counts.symelLines++;
+  });
+  symel.polygons.forEach((poly, i) => {
+    const pts = poly.points.map((v) => project(v.x, v.y, v.z));
+    if (pts.some((p) => !p)) return;
+    // A letter is laid twice, back to back; the copy wound anticlockwise
+    // towards the viewer is the readable one. On the page (y down) that is a
+    // negative shoelace area.
+    let area = 0;
+    for (let k = 0; k < pts.length; k++) {
+      const a = pts[k], b = pts[(k + 1) % pts.length];
+      area += a.x * b.y - b.x * a.y;
+    }
+    if (poly.oneSided && !(area < 0)) return;
+    const xs = pts.map((p) => p.x), ys = pts.map((p) => p.y);
+    if (!onPage(Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys))) return;
+    const hex = hexFromColor(poly.color);
+    const alpha = poly.alpha < 0.999
+      ? ` fill-opacity="${fmt(poly.alpha)}" stroke-opacity="${fmt(poly.alpha)}"` : '';
+    prims.push({
+      depth: pts.reduce((d, p) => d + p.depth, 0) / pts.length,
+      svg: `<polygon id="${prefix}symel-glyph-${i}" class="symel-glyph"`
+        + ` inkscape:label="${esc(poly.label)}"`
+        + ` points="${pts.map((p) => `${fmt(p.x)},${fmt(p.y)}`).join(' ')}"`
+        + ` fill="${hex}" stroke="${hex}" stroke-width="${FACE_SEAM_STROKE}"`
+        + ` stroke-linejoin="round"${alpha}/>`,
+    });
+    counts.symelGlyphs++;
+  });
+  symel.balls.forEach((ball, i) => {
+    const p = project(ball.centre.x, ball.centre.y, ball.centre.z);
+    if (!p) return;
+    const r = radiusPx(ball.centre.x, ball.centre.y, ball.centre.z, ball.radius);
+    if (!(r > 0.05) || !onPage(p.x - r, p.y - r, p.x + r, p.y + r)) return;
+    const hex = hexFromColor(ball.color);
+    const alpha = ball.alpha < 0.999 ? ` fill-opacity="${fmt(ball.alpha)}"` : '';
+    prims.push({
+      depth: p.depth,
+      svg: `<circle id="${prefix}symel-ball-${i}" class="symel-ball"`
+        + ` inkscape:label="${esc(ball.label)}"`
+        + ` cx="${fmt(p.x)}" cy="${fmt(p.y)}" r="${fmt(r)}"`
+        + ` fill="${cel ? hex : pool.ref(hex)}"${alpha}/>`,
+    });
+    counts.symelBalls++;
+  });
+  // A centre of symmetry: the Tables' small open circle, facing the camera as
+  // on screen, so a stroked circle at its projected centre.
+  symel.rings.forEach((ring, i) => {
+    const p = project(ring.centre.x, ring.centre.y, ring.centre.z);
+    if (!p) return;
+    const outer = radiusPx(ring.centre.x, ring.centre.y, ring.centre.z, ring.radius);
+    const inner = radiusPx(ring.centre.x, ring.centre.y, ring.centre.z, ring.inner);
+    if (!(outer - inner > 0.02) || !onPage(p.x - outer, p.y - outer, p.x + outer, p.y + outer)) return;
+    const hex = hexFromColor(ring.color);
+    const alpha = ring.alpha < 0.999 ? ` stroke-opacity="${fmt(ring.alpha)}"` : '';
+    prims.push({
+      depth: p.depth,
+      svg: `<circle id="${prefix}symel-ring-${i}" class="symel-ring"`
+        + ` inkscape:label="${esc(ring.label)}"`
+        + ` cx="${fmt(p.x)}" cy="${fmt(p.y)}" r="${fmt((outer + inner) / 2)}"`
+        + ` fill="none" stroke="${hex}" stroke-width="${fmt(outer - inner)}"${alpha}/>`,
+    });
+    counts.symelRings++;
+  });
+
   // ---- force / spin arrows: shaft line + triangular head
   arrowEntries().forEach((arrow, i) => {
     const tail = project(arrow.sx, arrow.sy, arrow.sz);
@@ -959,22 +1045,24 @@ export function estimateVectorPrimitiveCount() {
     total += (groups.latticeGroup.children ?? []).length;
   }
   const polyGroup = groups.polyhedraGroup;
-  if (polyGroup?.visible) {
+  const polyTable = polyGroup?.userData?.polyTable;
+  if (polyGroup?.visible && polyTable) {
     const edgeWidth = general.polyEdgeWidth ?? 1;
-    for (const mesh of polyGroup.children ?? []) {
-      if (mesh.userData?.type !== 'polyhedron' || !mesh.visible) continue;
-      const position = mesh.geometry?.attributes?.position;
-      const index = mesh.geometry?.index;
-      if (position) total += Math.floor((index ? index.count : position.count) / 3);
-      if (!(edgeWidth > 0)) continue;
-      const edgeLines = mesh.children?.find((c) => c.userData?.type === 'polyhedron-edges');
-      const segments = edgeLines?.visible ? edgeLines.userData?.segments : null;
-      if (segments) total += Math.floor(segments.length / 6);
+    for (let i = 0; i < polyTable.n; i++) {
+      if (!polyTable.visible[i]) continue;
+      total += polyTable.faceCount[i];
+      if (edgeWidth > 0) total += polyTable.edgeCount[i];
     }
   }
   const asu = asymmetricUnitParts();
   total += asu.faces.reduce((n, face) => n + face.tris.length, 0);
   total += asu.edges.length + asu.rings.length;
+  const symel = symmetryElementsVectorParts();
+  total += symel.faces.reduce((n, face) => n + face.points.length - 2, 0);
+  total += symel.segments.length + symel.balls.length + symel.rings.length;
+  // Letters are laid twice and only the copy facing the camera is written.
+  const oneSided = symel.polygons.filter((poly) => poly.oneSided).length;
+  total += symel.polygons.length - oneSided + Math.ceil(oneSided / 2);
   const arrowPairs = (shaft, tip) => (shaft?.visible && tip?.visible
     ? Math.min(tip.count ?? 0, Math.floor((shaft.count ?? 0) / 2)) : 0);
   total += arrowPairs(groups.forcesShaftMesh, groups.forcesTipMesh);

@@ -9,9 +9,10 @@
 // See docs/styles/widgetMode.css for the chrome rules.
 
 import { fileBrowser, general, structureShip } from '../state/store.js';
+import { filesTableBody } from './filesTable.js';
 import { updateVisualization } from '../core/crystal-viewer.js';
 import { setActivePipelineFromController } from './ColorPanel.js';
-import { updateSpins, updatePolyhedra, autoSpinScale, latticeDirs } from '../render/index.js';
+import { updateSpins, updatePolyhedra, autoSpinScale, latticeDirs, restyleArrowMaterials } from '../render/index.js';
 import { recenterCamera, setGizmoLabelsOnArrows, resizeGizmoRenderer, setViewDirection, resetView, updateGizmoLabelScales } from './WindowAndSceneControls.js';
 import { selectStructure, createRow } from './FileBrowswerPanel.js';
 import { showTrajectoryFrame } from './TrajectoryPanel.js';
@@ -90,12 +91,12 @@ export async function initWidgetMode(opts) {
   // Axes gizmo: always on, with the a/b/c letters integrated onto the arrows
   // instead of the separate #axesLegend box (see docs/styles/widgetMode.css
   // for the lower-left pin). A restored payload's showAxes=false (ShareModule)
-  // would otherwise leave #axesGizmo's inline display from an earlier
-  // ControlsWiring toggle at 'none', which the widget CSS can't out-specificity
-  // since it never sets `display` for the gizmo — so clear it explicitly.
+  // would otherwise leave #axesGizmo hidden from an earlier ControlsWiring
+  // toggle, and the widget CSS never sets `display` for the gizmo — so show
+  // it explicitly.
   general.showAxes = true;
   const gizmoDiv = document.getElementById('axesGizmo');
-  if (gizmoDiv) gizmoDiv.style.display = '';
+  if (gizmoDiv) gizmoDiv.hidden = false;
   setGizmoLabelsOnArrows(true);
   // Bigger a/b/c letters on the small embed compass — the arrows keep their
   // geometry, only the label sprites grow (see general.gizmoLabelSizeFactor).
@@ -317,8 +318,8 @@ function buildSettings(href) {
   // mark on dark, the white-ground one otherwise.
   const darkTheme = document.documentElement.getAttribute('data-theme') === 'dark';
   img.src = darkTheme
-    ? './data/CrysViz_logo_black_back_logo_only.png'
-    : './data/CrysViz_logo_white_back_logo_only.png';
+    ? './data/logo-web/CrysViz_logo_black_back_logo_only.png'
+    : './data/logo-web/CrysViz_logo_white_back_logo_only.png';
   img.alt = 'CrysViz';
   logo.appendChild(img);
   buttonEl = logo;
@@ -690,6 +691,7 @@ function applyPreset(value) {
  *  widgets (the composition legend) refresh. */
 function restyleAtomsBonds() {
   updateVisualization({ reRenderAtoms: true, reRenderBonds: true });
+  restyleArrowMaterials(); // spin/force arrows follow the shading too
   document.dispatchEvent(new CustomEvent('crysviz:colors-changed'));
 }
 
@@ -816,7 +818,7 @@ function buildVariants() {
 function registerVariantRow(container) {
   structureShip.container.push(container);
   const row = createRow({ name: container.fileName, traj: 1, step: 1 });
-  document.querySelector('#objectTable tbody')?.appendChild(row);
+  filesTableBody()?.appendChild(row);
   return structureShip.container.length - 1;
 }
 

@@ -1,0 +1,7 @@
+# SevenNet. Checked against sevenn 0.13.0 (Nov 2026): e3nn>=0.5, torch_geometric.
+# The wheel carries SevenNet-0 and l3i5 (42 MB). e3nn>=0.5 clashes with
+# mace-torch (e3nn==0.4.4): keep MACE elsewhere.
+# The CrysViz MLIP server comes first, from the repository root: pip install -e '.[mlip-server]'
+# (or pip install 'crysviz[mlip-server]'). This file adds the model's package.
+websocket-client     # for check_server.py
+sevenn~=0.13.0

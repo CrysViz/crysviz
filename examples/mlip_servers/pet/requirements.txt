@@ -1,0 +1,9 @@
+# uPET: PET-MAD, PET-OMat, PET-OAM, ... (lab-cosmo). Checked against upet 0.3.1
+# (Nov 2026), which pins metatrain 2026.4 and metatomic-ase 0.1.x and brings
+# PyTorch through metatomic-torch (torch<2.15).
+# upet needs nvalchemi-toolkit-ops>=0.4 while orb-models 0.7 needs <0.4: keep
+# Orb and PET in separate environments.
+# The CrysViz MLIP server comes first, from the repository root: pip install -e '.[mlip-server]'
+# (or pip install 'crysviz[mlip-server]'). This file adds the model's package.
+websocket-client     # for check_server.py
+upet~=0.3.1

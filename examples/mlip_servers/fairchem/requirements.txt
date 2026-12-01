@@ -1,0 +1,7 @@
+# FAIRChem (UMA, eSEN). Checked against fairchem-core 2.26.0 (Nov 2026):
+# torch~=2.13.0, e3nn>=0.5, numpy<2.5, Python 3.11-3.14. Its torch pin rarely
+# matches the other examples': keep FAIRChem in its own environment.
+# The CrysViz MLIP server comes first, from the repository root: pip install -e '.[mlip-server]'
+# (or pip install 'crysviz[mlip-server]'). This file adds the model's package.
+websocket-client     # for check_server.py
+fairchem-core~=2.26.0

@@ -1,4 +1,5 @@
-// Birch-Murnaghan equation-of-state math: unit conversion, curve equations,
+// Equation-of-state math: unit conversion, the curve equations of every form
+// the EOS window fits (Birch–Murnaghan 3rd and 2nd order, Vinet — EOS_FORMS),
 // and the column/format sniffing shared by the EOS panel and its fit/plot
 // helpers. No DOM access and no fitting here — see eosFit.js for that.
 
@@ -8,7 +9,7 @@ export const CONVERSION_FACTORS = {
   energy: { 'eV': 1, 'Ry': 13.605693, 'Hartree': 27.211386246 },
 };
 
-// Birch-Murnaghan pressure-volume constant (Å³·GPa -> eV).
+// Pressure-volume constant (Å³·GPa -> eV).
 export const A3_GPA_TO_EV = 0.006241509;
 
 export function birchMurnaghanEnergy(V, E0, V0, K0, K0Prime) {
@@ -28,129 +29,254 @@ export function birchMurnaghanPressure(V, V0, K0, K0Prime) {
   return (3 * K0 / 2) * (r73 - r53) * term3;
 }
 
-/** Detect which whitespace-separated column holds P / E / V, by header name
- *  first, then by loose header substring, then by data statistics. Energy is
- *  optional — a P/V-only file (no energy column found) is valid; P and V are
- *  required. */
+/** Vinet (universal) EOS, PRB 35, 1945 (1987); energy as in ASE (PRB 70,
+ *  224107). x = (V/V0)^(1/3). Singular at K0' = 1. */
+export function vinetEnergy(V, E0, V0, K0, K0Prime) {
+  const x = Math.cbrt(V / V0);
+  if (Math.abs(K0Prime - 1) >= 0.05) {
+    const eta = 1.5 * (K0Prime - 1);
+    return E0 + (2 * K0 * V0 / (K0Prime - 1) ** 2) * A3_GPA_TO_EV
+      * (2 - (5 + 3 * K0Prime * (x - 1) - 3 * x) * Math.exp(-eta * (x - 1)));
+  }
+  // Near K0' = 1 the form above cancels to ~t^2 and loses every digit (at
+  // K0' = 1 it divides by zero): the same curve as E0 + 9 K0 V0 (x - 1)^2
+  // g(t), finite there (as eos_analysis.py vinet_energy).
+  const u = x - 1;
+  return E0 + 9 * K0 * V0 * A3_GPA_TO_EV * u * u * vinetG(1.5 * (K0Prime - 1) * u);
+}
+
+/** g(t) = (1 - (1 + t) e^-t) / t^2, with a series for small t (g(0) = 1/2). */
+function vinetG(t) {
+  if (Math.abs(t) >= 1e-2) return (-Math.expm1(-t) - t * Math.exp(-t)) / (t * t);
+  // The sum over k >= 2 of (-1)^k (k - 1) t^(k-2) / k!.
+  let series = 0;
+  let term = 0.5;
+  for (let k = 2; k < 10; k++) {
+    series += (-1) ** k * (k - 1) * term;
+    term *= t / (k + 1);
+  }
+  return series;
+}
+
+export function vinetPressure(V, V0, K0, K0Prime) {
+  const x = Math.cbrt(V / V0);
+  return 3 * K0 * ((1 - x) / (x * x)) * Math.exp(1.5 * (K0Prime - 1) * (1 - x));
+}
+
+/**
+ * The equations of state the EOS window fits, by id. Every form takes the
+ * same parameters — E(V; E0, V0, K0, K0'), P(V; V0, K0, K0') with K0 in
+ * GPa — so fits, plots and tables handle them alike; the second-order
+ * Birch–Murnaghan form is the third-order one with K0' held at 4
+ * (`fixedK0Prime`: the fit does not vary it). eosFit.js implements the same
+ * forms in Python under the same ids.
+ */
+export const EOS_FORMS = Object.freeze({
+  bm3: {
+    label: 'Birch–Murnaghan (3rd order)', short: 'BM3', fixedK0Prime: null,
+    energy: birchMurnaghanEnergy, pressure: birchMurnaghanPressure,
+  },
+  bm2: {
+    label: 'Birch–Murnaghan (2nd order)', short: 'BM2', fixedK0Prime: 4,
+    energy: (V, E0, V0, K0) => birchMurnaghanEnergy(V, E0, V0, K0, 4),
+    pressure: (V, V0, K0) => birchMurnaghanPressure(V, V0, K0, 4),
+  },
+  vinet: {
+    label: 'Vinet', short: 'Vinet', fixedK0Prime: null,
+    energy: vinetEnergy, pressure: vinetPressure,
+  },
+});
+
+export const DEFAULT_EOS_FORM = 'bm3';
+
+/** The form with this id, or the default for an unknown one. */
+export function eosForm(id) {
+  return EOS_FORMS[id] ?? EOS_FORMS[DEFAULT_EOS_FORM];
+}
+
+// ---- data and reference files ----------------------------------------------------
+//
+// Both are tables of numbers, one row per line: fields separated by
+// whitespace, commas or semicolons (a .csv), comment lines starting with
+// # ! or %, a trailing "# remark" on a data row ignored, Fortran exponents
+// (1.5D+02) and a Unicode minus read as numbers. A header names the columns,
+// either as the last comment line before the data ("# V E P") or as a first
+// line of names only ("Volume(A^3) Energy(eV) Pressure(GPa)"); a unit of its
+// own after a name ("P [GPa]", "V (A^3)") belongs to that name.
+
+const isCommentLine = (line) => /^\s*[#!%]/.test(line);
+
+/** A line's fields, without its comment marker or trailing remark. */
+function lineFields(line) {
+  return line.replace(/^\s*[#!%]+/, '').replace(/\s[#!].*$/, '').trim().split(/[\s,;]+/).filter(Boolean);
+}
+
+/** A field as a number (NaN when it is none). */
+function fieldNumber(field) {
+  const t = field.replace(/−/g, '-').replace(/^([-+]?(?:\d+\.?\d*|\.\d+))[dD]([-+]?\d+)$/, '$1e$2');
+  return /^[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?$/.test(t) ? Number(t) : NaN;
+}
+
+/** Fields that are all names (none a number): a header line. */
+const isNameRow = (fields) => fields.length > 0 && fields.every((f) => !Number.isFinite(fieldNumber(f)));
+
+/** A header's column names: a field that does not start with a letter is
+ *  the unit of the name before it ("P [GPa]" is one column). */
+const headerNames = (fields) => fields.filter((f, i) => i === 0 || /^\p{L}/u.test(f)).map((f) => f.toLowerCase());
+
+/** A column name's leading word: "V(Å³)" -> "v", "Press_GPa" -> "press". */
+const headerWord = (name) => name.toLowerCase().match(/^\p{L}+/u)?.[0] || '';
+
+/** What a data-file column holds by its name: 'v', 'e', 'p' or null. Whole
+ *  leading words first (V, Volume, E, Energy, Etot, TOTEN, P, Pressure;
+ *  bohr / a.u. for volumes in bohr³), then a name containing volume,
+ *  energy or pressure ("cell_volume", "total_energy"). */
+function dataColumnRole(name) {
+  const w = headerWord(name);
+  if (w === 'p' || w.startsWith('press')) return 'p';
+  if (w === 'v' || w.startsWith('vol') || w === 'bohr' || w === 'au' || name.startsWith('a.u')) return 'v';
+  if (w === 'e' || w.startsWith('energ') || w.startsWith('etot') || w === 'toten') return 'e';
+  if (name.includes('press')) return 'p';
+  if (name.includes('vol')) return 'v';
+  if (name.includes('energ')) return 'e';
+  return null;
+}
+
+/** The header line a data file needs, as the window's notice shows it. */
+export const DATA_HEADER_HINT = 'Add a header line naming the columns, e.g. "# V E P" (or "# V P" for a P–V file, "# V E" for an E–V file): '
+  + 'V/Volume, E/Energy, P/Pressure, units allowed ("Volume(A^3) Energy(eV) Pressure(GPa)").';
+
+/** A data file whose columns are not named: no header, or a header that
+ *  does not name a volume and a pressure or energy column. `code` tells the
+ *  two apart ('NO_HEADER', 'HEADER_NAMES'). */
+export class DataHeaderError extends Error {
+  /** @param {string} message @param {'NO_HEADER'|'HEADER_NAMES'} code */
+  constructor(message, code) {
+    super(message);
+    this.name = 'DataHeaderError';
+    this.code = code;
+  }
+}
+
+/**
+ * Read an EOS data file: which column holds V, E and P, by the names of its
+ * header — never guessed from the values (whether a column is a volume, an
+ * energy or a pressure cannot be told reliably across units), so a file
+ * without a header, or whose header does not name them, is refused with a
+ * DataHeaderError the window shows as a notice. Volume and one of energy
+ * and pressure are required: a P–V file has no energies (energies null), an
+ * E–V file no pressures (pressures null). Columns the header names otherwise
+ * are ignored. Rows with a missing or non-numeric value in a column used are
+ * skipped (columnInfo.skipped counts them).
+ * @param {string[]} lines
+ */
 export function detectColumns(lines) {
-  const firstLine = lines[0].trim();
-  const hasHeaders = /^[^0-9\-+.\s]+$/.test(firstLine.split(/\s+/)[0]);
-  let headers = [];
-  let dataStartIndex = 0;
-
-  if (hasHeaders) {
-    headers = firstLine.split(/\s+/).map((h) => h.trim().toLowerCase());
-    dataStartIndex = 1;
+  const dataLines = lines.filter((line) => line.trim() && !isCommentLine(line));
+  if (!dataLines.length) throw new Error('No data rows found: the file holds only comments or headers.');
+  // The header: a first line of names only, else the last comment line
+  // before the data with as many names as the data have columns, one of
+  // them a column it knows (a remark such as "# EOS scan of Si" is none).
+  let headers = null;
+  let rows = dataLines;
+  const first = lineFields(dataLines[0]);
+  if (isNameRow(first)) {
+    headers = headerNames(first);
+    rows = dataLines.slice(1);
   } else {
-    const nCols = lines[0].trim().split(/\s+/).length;
-    headers = Array(nCols).fill().map((_, i) => `col${i + 1}`);
-  }
-
-  const allData = [];
-  for (let i = dataStartIndex; i < lines.length; i++) {
-    const values = lines[i].trim().split(/\s+/).map(Number);
-    if (values.length === headers.length) allData.push(values);
-  }
-
-  let pIndex = -1, eIndex = -1, vIndex = -1;
-
-  if (hasHeaders) {
-    for (let i = 0; i < headers.length; i++) {
-      const header = headers[i];
-      if (/^(p|pressure|press)$/i.test(header) && pIndex === -1) pIndex = i;
-      else if (/^(e|energy|energ)$/i.test(header) && eIndex === -1) eIndex = i;
-      else if (/^(v|volume|vol)$/i.test(header) && vIndex === -1) vIndex = i;
-      else if (/^(bohr|a\.u\.|au)$/i.test(header) && vIndex === -1) vIndex = i;
+    for (const line of lines) {
+      if (line === dataLines[0]) break;
+      if (!isCommentLine(line)) continue;
+      const names = headerNames(lineFields(line));
+      if (isNameRow(names) && names.length === first.length && names.some((n) => dataColumnRole(n))) headers = names;
     }
   }
+  if (!headers) throw new DataHeaderError(`No header line found. ${DATA_HEADER_HINT}`, 'NO_HEADER');
 
-  if (hasHeaders && (pIndex === -1 || vIndex === -1)) {
-    for (let i = 0; i < headers.length; i++) {
-      const header = headers[i];
-      if (pIndex === -1 && (/p/.test(header) || /pressure/.test(header) || /press/.test(header))) pIndex = i;
-      else if (eIndex === -1 && (/e/.test(header) || /energy/.test(header) || /energ/.test(header))) eIndex = i;
-      else if (vIndex === -1 && (/v/.test(header) || /volume/.test(header) || /vol/.test(header))) vIndex = i;
-      else if (vIndex === -1 && (/bohr/.test(header) || /a\.u\./.test(header) || /au/.test(header))) vIndex = i;
-    }
+  const role = { v: -1, e: -1, p: -1 };
+  headers.forEach((name, i) => {
+    const r = dataColumnRole(name);
+    if (r && role[r] === -1) role[r] = i;
+  });
+  if (role.v === -1 || (role.p === -1 && role.e === -1)) {
+    throw new DataHeaderError(`The header (${headers.join(' ')}) names no ${role.v === -1 ? 'volume' : 'pressure or energy'} column. ${DATA_HEADER_HINT}`,
+      'HEADER_NAMES');
   }
 
-  if (pIndex === -1 || vIndex === -1) {
-    const stats = Array(headers.length).fill().map(() => (
-      { min: Infinity, max: -Infinity, allPositive: true }
-    ));
-    for (const row of allData) {
-      for (let i = 0; i < row.length; i++) {
-        if (!isNaN(row[i])) {
-          stats[i].min = Math.min(stats[i].min, row[i]);
-          stats[i].max = Math.max(stats[i].max, row[i]);
-          if (row[i] < 0) stats[i].allPositive = false;
-        }
-      }
-    }
-    for (let i = 0; i < stats.length; i++) {
-      if (pIndex === -1 && stats[i].min >= -200 && stats[i].max <= 2000 && !stats[i].allPositive) pIndex = i;
-      else if (eIndex === -1 && stats[i].max <= 0 && stats[i].min >= -10000) eIndex = i;
-      else if (vIndex === -1 && stats[i].min > 0 && stats[i].max < 100000) vIndex = i;
-    }
+  const nColumns = headers.length;
+  const table = rows.map((line) => lineFields(line).map(fieldNumber)).filter((values) => values.length === nColumns);
+  if (!table.some((values) => values.some(Number.isFinite))) {
+    throw new Error(`No data rows with ${nColumns} numeric columns found (the header names ${nColumns}: ${headers.join(' ')}).`);
   }
-
-  if (pIndex === -1 || vIndex === -1) {
-    throw new Error('Could not detect P and V columns. Please ensure your file has columns for Pressure and Volume (Energy is optional).');
-  }
-
-  const hasEnergy = eIndex !== -1;
+  const used = [role.v, role.e, role.p].filter((i) => i >= 0);
+  const kept = table.filter((values) => used.every((i) => Number.isFinite(values[i])));
+  if (!kept.length) throw new Error('No data rows with numbers in the volume and energy or pressure columns.');
+  const column = (i) => (i >= 0 ? kept.map((values) => values[i]) : null);
   return {
-    pressures: allData.map((row) => row[pIndex]),
-    energies: hasEnergy ? allData.map((row) => row[eIndex]) : null,
-    volumes: allData.map((row) => row[vIndex]),
-    columnInfo: { p: pIndex, e: hasEnergy ? eIndex : -1, v: vIndex, headers, hasHeaders: !!hasHeaders, hasEnergy },
+    pressures: column(role.p),
+    energies: column(role.e),
+    volumes: column(role.v),
+    columnInfo: {
+      p: role.p, e: role.e, v: role.v, headers, hasHeaders: true,
+      hasEnergy: role.e >= 0, hasPressure: role.p >= 0, skipped: rows.length - kept.length,
+    },
   };
 }
 
-// Header aliases for the reference file, matched against the leading run of
-// ASCII letters (e.g. "V(Å³)" -> "v", "Press_GPa" -> "press").
-const headerWord = (tok) => tok.toLowerCase().match(/^[a-z]+/)?.[0] || '';
+// Reference-file header names, by their leading word ("V(Å³)" -> "v",
+// "Press_GPa" -> "press").
 const isPHeader = (c) => c === 'p' || c.startsWith('press');
 const isVHeader = (c) => c === 'v' || c.startsWith('vol');
-const isErrHeader = (c) => c === 'e' || c.startsWith('err') || c.startsWith('sigma') || c.startsWith('unc');
+const isErrHeader = (c) => c === 'e' || c === 'sd' || c === 'dp' || c.startsWith('err') || c.startsWith('sig') || c.startsWith('std') || c.startsWith('unc');
 
-/** Parse a reference comparison file: pressure, volume, error columns, in any
- *  order — detected directly from the first line's tokens (P/p, V/v,
- *  Error/error, tolerant of units/decorations), falling back to the
- *  conventional P/V/error order for whichever isn't recognized. */
+/** Parse a reference comparison file: pressure, volume and (optionally)
+ *  error columns, in any order — named by a header (P/Pressure,
+ *  V/Volume, err/sigma/sd/…, tolerant of units), else in the conventional
+ *  P V error order. Rows without a number in P or V are skipped; a missing
+ *  error is null. */
 export function parseReferenceData(lines) {
-  const firstTokens = lines[0].trim().split(/\s+/);
+  // The header: a first line of names only, or the last comment line
+  // before the data whose names are all columns it knows, P and V among
+  // them — a remark ("# MgO, Speziale et al.", "# volumes and pressures of
+  // MgO") must not replace it or be read as one.
+  const isColumn = (name) => { const c = headerWord(name); return isPHeader(c) || isVHeader(c) || isErrHeader(c); };
+  const namesPV = (names) => names.every(isColumn)
+    && names.some((n) => isPHeader(headerWord(n))) && names.some((n) => isVHeader(headerWord(n)));
+  let header = null;
+  const rows = [];
+  for (const line of lines) {
+    if (!line.trim()) continue;
+    if (isCommentLine(line)) {
+      const names = headerNames(lineFields(line));
+      if (!rows.length && isNameRow(names) && namesPV(names)) header = names;
+      continue;
+    }
+    rows.push(line);
+  }
+  if (rows.length && isNameRow(lineFields(rows[0]))) {
+    const names = headerNames(lineFields(rows[0]));
+    rows.shift();
+    if (names.some((n) => isPHeader(headerWord(n))) && names.some((n) => isVHeader(headerWord(n)))) header = names;
+  }
   let pIndex = -1, vIndex = -1, errIndex = -1;
-  firstTokens.forEach((tok, i) => {
-    const c = headerWord(tok);
+  (header ?? []).forEach((name, i) => {
+    const c = headerWord(name);
     if (pIndex === -1 && isPHeader(c)) pIndex = i;
     else if (vIndex === -1 && isVHeader(c)) vIndex = i;
     else if (errIndex === -1 && isErrHeader(c)) errIndex = i;
   });
-  // A header row is recognized once we've matched at least P and V from it;
-  // otherwise the first line is data, in the conventional P/V/error order.
   const hasHeaders = pIndex !== -1 && vIndex !== -1;
-  const dataStartIndex = hasHeaders ? 1 : 0;
-  if (!hasHeaders) {
-    pIndex = 0; vIndex = 1; errIndex = 2;
-  } else {
-    if (pIndex === -1) pIndex = 0;
-    if (vIndex === -1) vIndex = 1;
-    if (errIndex === -1) errIndex = 2;
-  }
+  if (!hasHeaders) { pIndex = 0; vIndex = 1; errIndex = 2; }
 
   const pressures = [];
   const volumes = [];
   const errors = [];
-  for (let i = dataStartIndex; i < lines.length; i++) {
-    const values = lines[i].trim().split(/\s+/).map(Number);
-    if (values.length >= 3) {
-      pressures.push(values[pIndex]);
-      volumes.push(values[vIndex]);
-      errors.push(values[errIndex]);
-    }
+  for (const line of rows) {
+    const values = lineFields(line).map(fieldNumber);
+    if (!Number.isFinite(values[pIndex]) || !Number.isFinite(values[vIndex])) continue;
+    pressures.push(values[pIndex]);
+    volumes.push(values[vIndex]);
+    errors.push(errIndex >= 0 && Number.isFinite(values[errIndex]) ? values[errIndex] : null);
   }
-
   return { pressures, volumes, errors, hasHeaders };
 }
 

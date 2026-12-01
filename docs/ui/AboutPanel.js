@@ -29,8 +29,13 @@ export async function loadAboutContent() {
   }
 }
 
+// The close's pending hide: a reopen within its 160 ms cancels it (the
+// reopened dialog was hidden when the reopen's frame came after the timer).
+let aboutHideTimer = 0;
+
 export function openAboutPanel() {
   if (!aboutOverlay) return;
+  clearTimeout(aboutHideTimer);
   if (aboutOverlay.hasAttribute('hidden')) {
     aboutOverlay.removeAttribute('hidden');
   }
@@ -53,7 +58,8 @@ export function openAboutPanel() {
 export function closeAboutPanel() {
   if (!aboutOverlay) return;
   aboutOverlay.classList.remove('visible');
-  setTimeout(() => {
+  clearTimeout(aboutHideTimer);
+  aboutHideTimer = setTimeout(() => {
     if (!aboutOverlay.classList.contains('visible')) {
       aboutOverlay.setAttribute('hidden', '');
     }
@@ -124,6 +130,8 @@ function renderMarkdownContent(markdown) {
   const lines = markdown.split(/\r?\n/);
   const html = [];
   let inList = false;
+  // A ``` fence: its lines verbatim in one <pre><code> (the BibTeX entry).
+  let fence = null;
 
   const closeList = () => {
     if (inList) {
@@ -134,6 +142,20 @@ function renderMarkdownContent(markdown) {
 
   lines.forEach(line => {
     const trimmed = line.trim();
+    if (trimmed.startsWith('```')) {
+      if (fence) {
+        html.push(`<pre><code>${escapeHtml(fence.join('\n'))}</code></pre>`);
+        fence = null;
+      } else {
+        closeList();
+        fence = [];
+      }
+      return;
+    }
+    if (fence) {
+      fence.push(line);
+      return;
+    }
     if (!trimmed) {
       closeList();
       html.push('');

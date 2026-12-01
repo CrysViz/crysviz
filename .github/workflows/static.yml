@@ -36,7 +36,7 @@ jobs:
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v3
         with:
-          # Publish only the static app. backend/, CLI/, tools/, old/ stay unpublished.
+          # Publish only the static app. CLI/, tools/, old/ stay unpublished.
           path: './docs'
       - name: Deploy to GitHub Pages
         id: deployment

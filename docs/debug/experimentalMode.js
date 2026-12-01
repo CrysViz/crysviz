@@ -6,7 +6,9 @@
 // reference implementations they mirror, so they can ship in the codebase
 // and be exercised by their tests without reaching users by default. Today:
 // the phonon mode map (ui/PhononPanel.js), pending a comparison with ModeMap,
-// and the Spins panel's Comparison Spins section (ui/SpinComparisonSection.js).
+// the Spins panel's Comparison Spins section (ui/SpinComparisonSection.js),
+// and the browser storage: Settings ▸ Storage ▸ Keep structures after reload
+// (ui/KeepStructures.js) and an MD run's frames on disk (io/diskFrameStore.js).
 // Read ONCE at module load; share links drop the parameter
 // (ShareModule.buildURL) so the mode is never handed on by accident.
 

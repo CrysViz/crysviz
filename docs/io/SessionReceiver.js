@@ -23,8 +23,9 @@
 //
 // This module has no imports on purpose: host/early.js loads it up front.
 
-/** Matches every location hash the bootstrap treats as a structure to load. */
-export const LOAD_HASH_RE = /^#load-(?:file=|url=|message$|opener$)/;
+/** Matches every location hash the bootstrap treats as a structure to load
+ *  (`#example=` opens one from the examples catalogue, io/FileURLLoader.js). */
+export const LOAD_HASH_RE = /^#(?:load-(?:file=|url=|message$|opener$)|example=)/;
 
 const CHANNELS = {
   message: { tag: 'crysviz-widget', from: () => (window.parent !== window ? window.parent : null), timeoutMs: 60000 },

@@ -7,6 +7,7 @@
 
 import { loadPlotly } from '../utils/plotlyLoader.js';
 import { getPlotTheme } from '../eos/eosPlots.js';
+import { withPlotFontScale, PLOT_FONT_SIZES } from '../ui/plotFontScale.js';
 
 export { togglePlotTheme, getPlotTheme, exportPlotAsPNG, resizePlot, clearPlot } from '../eos/eosPlots.js';
 
@@ -26,7 +27,7 @@ export const SERIES_COLORS = {
 function fontSizes(isExpanded) {
   return isExpanded
     ? { base: 20, tick: 17, title: 22, legend: 16 }
-    : { base: 11, tick: 11, title: 12, legend: 10 };
+    : { ...PLOT_FONT_SIZES };
 }
 
 /** Marker sizes scale with the fonts in the expanded view — otherwise the
@@ -108,7 +109,8 @@ async function renderInto(plotId, data, layout) {
   // The plots window may close while Plotly is loading; newPlot throws when
   // its target is gone, so treat that as a cancelled draw.
   if (!document.getElementById(plotId)) return;
-  await Plotly.newPlot(plotId, data, layout, { responsive: true, displayModeBar: false });
+  const config = { responsive: true, displayModeBar: false };
+  await Plotly.newPlot(plotId, data, withPlotFontScale(plotId, layout, config), config);
   renderGeneration.set(plotId, (renderGeneration.get(plotId) || 0) + 1);
   wireClick(plotId);
   requestAnimationFrame(() => {

@@ -17,9 +17,9 @@ const H = require('../harness');
 
 const KEY = 'crysviz.structurePrefs.v1';
 const FIELDS = [
-  'colors', 'focusRegions', 'fieldIso', 'fieldMaterial', 'planes', 'spinStyle', 'forceStyle',
+  'colors', 'focusRegions', 'fieldIso', 'fieldMaterial', 'fieldSelected', 'planes', 'spinStyle', 'forceStyle',
   'atomSize', 'bondRadius', 'atomRadiusScales', 'bondCategoryStyles', 'bondUserStyles', 'bondLengths',
-  'supercell', 'periodicBounds',
+  'supercell', 'periodicBounds', 'selectionGroups',
 ].sort();
 
 // Same fixture as arrowprefs.test.js: two ionic steps, Fe + O, spins + forces.
@@ -105,6 +105,7 @@ const DSTATE = async () => {
     colors: (s?.atoms ?? []).filter((a) => a.userColor != null).length,
     focusRegions: getFocusRegions(s).length,
     planes: (s?.planes ?? []).length,
+    savedSelections: (s?.selectionGroups ?? []).length,
     atomSize: general.atomSize,
     bondRadius: general.bondRadius,
     radiusScales: (s?.atoms ?? []).filter((a) => Math.abs(a.getRadiusScale() - 1) > 1e-9).length,
@@ -190,7 +191,7 @@ async function loadOutcar(page) {
     const { registeredStructurePrefFields } = await import('./state/structurePrefs.js');
     return registeredStructurePrefFields();
   });
-  H.check('registered structurePrefs fields are exactly the known 15 (extend this test for a new one)',
+  H.check('registered structurePrefs fields are exactly the known 17 (extend this test for a new one)',
     JSON.stringify([...registered].sort()) === JSON.stringify(FIELDS), JSON.stringify([...registered].sort()));
 
   // ---- baseline on the default structure ------------------------------------
@@ -198,7 +199,7 @@ async function loadOutcar(page) {
   await page.evaluate(ATTACH);
   await page.waitForTimeout(500);
   const base = await page.evaluate(DSTATE);
-  H.check('baseline default structure', base.atoms > 0 && base.iso === 0.5 && base.planes === 0
+  H.check('baseline default structure', base.atoms > 0 && base.iso === 0.5 && base.planes === 0 && base.savedSelections === 0
     && base.colors === 0 && base.cn !== 'null', JSON.stringify(base));
 
   // ---- b. set every field through the UI ------------------------------------
@@ -259,6 +260,8 @@ async function loadOutcar(page) {
     if (!s.bonds?.length) return false;
     const row = createIndividualBondRow(s.bonds[0], 0);
     document.body.appendChild(row);
+    // the row builds its editor on the first click on Edit
+    /** @type {HTMLElement} */ (row.querySelector('button[data-editor-button="color"]')).click();
     const sizeRow = [...row.querySelectorAll('.bond-color-editor .si-row')]
       .find((r) => r.querySelector('.si-row-label')?.textContent === 'Size');
     const slider = sizeRow?.querySelector('input[type="range"]');
@@ -266,6 +269,7 @@ async function loadOutcar(page) {
       slider.value = '1.8';
       slider.dispatchEvent(new Event('input'));
     }
+    /** @type {HTMLElement} */ (row.querySelector('button[data-editor-button="color"]')).click(); // close
     row.remove();
     return !!slider;
   });
@@ -291,6 +295,13 @@ async function loadOutcar(page) {
     hex.value = '#123456';
     hex.dispatchEvent(new Event('change'));
   });
+  // Picking the field in the field list (its radio's own handler). ATTACH
+  // swapped the container under the open window, so rebuild it first.
+  await page.evaluate(async () => {
+    const { rebuildPanel } = await import('./ui/panels/PanelManager.js');
+    rebuildPanel('field');
+    document.querySelector('#fieldCatalogMount .fc-leaf-radio').dispatchEvent(new Event('change'));
+  });
   await H.setSlider(page, 'FieldOpacitySlider', 0.33);
 
   // Crystal plane bound to the field with a colormap (planesprefs.test.js).
@@ -299,6 +310,16 @@ async function loadOutcar(page) {
   await H.setSelect(page, 'planesFieldSelect', 'TestBlob');
   await H.setSelect(page, 'planesColormapSelect', 'viridis');
   await page.waitForTimeout(700);
+  // A saved selection (the selection bar's Save, selectiongroups.test.js).
+  await page.evaluate(async () => {
+    const { selectAtomsByInstances } = await import('./ui/SelectAndHighlightModule.js');
+    selectAtomsByInstances([0], { reason: 'test' });
+  });
+  await page.waitForTimeout(200);
+  await H.clickById(page, 'selectionGroupSave');
+  await page.waitForTimeout(200);
+  await page.evaluate(() => /** @type {HTMLElement} */ (document.getElementById('selectionGroupNameOk')).click());
+  await page.waitForTimeout(300);
   const editedDefault = await page.evaluate(DSTATE);
 
   // Arrows on a second structure (the OUTCAR trajectory).
@@ -308,7 +329,7 @@ async function loadOutcar(page) {
     JSON.stringify(arrowBase));
   await H.setSlider(page, 'spinLengthSlider', 2.5);
   await H.setSelect(page, 'spinColorMapSelect', 'viridis');
-  await H.setSlider(page, 'forceScaleSlider', 3);
+  await H.setSlider(page, 'forceScaleSlider', Math.log10(3)); // log slider
   await H.setSelect(page, 'forceColorMapSelect', 'jet');
   await page.waitForTimeout(400);
   await page.evaluate(async () => {

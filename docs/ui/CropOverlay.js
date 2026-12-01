@@ -22,8 +22,10 @@ function currentViewRect() {
  *   onLockChange?: (locked: boolean) => void,
  *   onConfirm: (crop: {x0:number,y0:number,x1:number,y1:number,aspect:number},
  *     opts: {signal: AbortSignal, onProgress: (p:{current:number, target:number})=>void}) => Promise<void>|void,
- *   onCancel: () => void}} opts
+ *   onCancel: () => void, confirmLabel?: string}} opts
  *   aspect: width/height the INITIAL rect is shaped to (null: fit the view).
+ *   confirmLabel: the confirm button's text (default "Download"; the
+ *   Showroom window's video recording says "Record" / "Start").
  *   initial: a caller-chosen starting rect in #view CSS px (the export
  *   dialog's automatic content framing); omitted/null falls back to the
  *   default centered inset box.
@@ -44,7 +46,7 @@ function currentViewRect() {
  *   rejects — with no alert for a user-triggered abort — so the selection
  *   isn't lost.
  */
-export function openCropOverlay({ aspect, locked = aspect != null, initial = null, onLockChange, onConfirm, onCancel }) {
+export function openCropOverlay({ aspect, locked = aspect != null, initial = null, onLockChange, onConfirm, onCancel, confirmLabel = 'Download' }) {
   let vRect = currentViewRect();
   if (!vRect) { onCancel(); return; }
   let lockAspect = !!locked;
@@ -97,7 +99,7 @@ export function openCropOverlay({ aspect, locked = aspect != null, initial = nul
   const confirmBtn = document.createElement('button');
   confirmBtn.type = 'button';
   confirmBtn.className = 'cv-crop-confirm';
-  confirmBtn.textContent = 'Download';
+  confirmBtn.textContent = confirmLabel;
   toolbar.appendChild(hint);
   toolbar.appendChild(lockLabel);
   toolbar.appendChild(cancelBtn);
@@ -305,7 +307,7 @@ export function openCropOverlay({ aspect, locked = aspect != null, initial = nul
     } finally {
       abortController = null;
       confirmBtn.disabled = false;
-      confirmBtn.textContent = 'Download';
+      confirmBtn.textContent = confirmLabel;
       cancelBtn.textContent = 'Cancel';
     }
   });

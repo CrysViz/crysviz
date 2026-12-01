@@ -18,6 +18,7 @@ import { openDebugPanel } from '../ui/DebugPanel.js';
 import { addBackendModeSwitch } from '../ui/BackendPanel/BackendSwitchPanel.js';
 import { addSavePanel } from '../ui/SavePanel.js';
 import { initImageExportPanel } from '../ui/ImageExportPanel.js';
+import { initShowroomButton } from '../ui/ShowroomPanel.js';
 import { initRaytraceWarningModal } from '../ui/RaytraceWarningModal.js';
 import { initAddStructureButton, initModifyStructureButton } from '../ui/addToStructureModule/AddStructureModule.js';
 import { initCombineTrajectoriesButton } from '../ui/FileBrowswerPanel.js';
@@ -29,6 +30,7 @@ import { initReleaseNote } from '../ui/ReleaseNote.js';
 import { initProjectionOverlay } from '../ui/notagameatall.js';
 import { loadPhonopyFile } from '../phonon/phononSession.js';
 import { offerCifSymmetryChoice } from '../ui/CifSymmetryLoad.js';
+import { installTrajectoryMemoryLimit } from '../ui/TrajectoryMemoryLimit.js';
 
 // Callbacks the shared core reaches back into once the full app is loaded — the
 // phonopy loader and the CIF "keep symmetry?" prompt are only ever hit from a
@@ -50,6 +52,7 @@ export function initFullAppUI() {
   addBackendModeSwitch();
   addSavePanel();
   initImageExportPanel();
+  initShowroomButton();
   initRaytraceWarningModal();
   initModifyStructureButton();
   initAddStructureButton();
@@ -65,4 +68,7 @@ export function initFullAppUI() {
   initLeaveGuard();
   // "New: Search everything" card until "Don't show this again".
   initReleaseNote();
+  // Settings ▸ Memory: large trajectory loads ask what to load when their
+  // frames would exceed the limit (embeds load everything).
+  installTrajectoryMemoryLimit();
 }

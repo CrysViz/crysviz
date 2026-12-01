@@ -162,6 +162,12 @@ function sniffCrysviz(head) {
   return /^\s*\{/.test(head.text) && /"format"\s*:\s*"crysviz"/.test(head.text);
 }
 
+/** An OPTIMADE response (JSON:API) holding a structures resource. */
+function sniffOptimade(head) {
+  return /^\s*\{/.test(head.text) && /"type"\s*:\s*"structures"/.test(head.text)
+    && /"lattice_vectors"|"cartesian_site_positions"/.test(head.text);
+}
+
 /**
  * The tell is the RTAG in the third float64: 45200 or 45210 is a very specific
  * bit pattern to hit by chance, and it sits alongside a plausible record length
@@ -401,6 +407,15 @@ export const FORMATS = [
     sniff: sniffCrysviz,
   },
   {
+    id: 'optimade',
+    label: 'OPTIMADE JSON',
+    kind: SourceKind.TEXT,
+    handledBy: HandledBy.PARSE_ANY,
+    // `.json` alone says nothing about the contents: only the sniffer decides.
+    matchesName: () => false,
+    sniff: sniffOptimade,
+  },
+  {
     id: 'wavecar',
     label: 'VASP WAVECAR',
     // The whole point: opened by byte range, never read in full.
@@ -430,7 +445,9 @@ export const FORMATS = [
   {
     id: 'chgcar',
     label: 'VASP CHGCAR',
-    kind: SourceKind.TEXT,
+    // Parsed from the FileSource's Blob in a pool worker (io/chgcarParse.js),
+    // so a large grid is never read into a string on the main thread.
+    kind: SourceKind.RANDOM_ACCESS,
     handledBy: HandledBy.VIEWER,
     matchesName: (lower) => lower.includes('chgcar'),
     // Same layout as ELFCAR; the name decides between them, CHGCAR by default.
@@ -439,7 +456,9 @@ export const FORMATS = [
   {
     id: 'elfcar',
     label: 'VASP ELFCAR',
-    kind: SourceKind.TEXT,
+    // Parsed from the FileSource's Blob in a pool worker (io/chgcarParse.js),
+    // so a large grid is never read into a string on the main thread.
+    kind: SourceKind.RANDOM_ACCESS,
     handledBy: HandledBy.VIEWER,
     matchesName: (lower) => lower.includes('elfcar'),
     sniff: sniffVaspVolumetric,
@@ -513,9 +532,13 @@ export const FORMATS = [
   {
     id: 'xyz',
     label: '(ext)XYZ',
-    kind: SourceKind.TEXT,
+    // A long MD trajectory easily passes the ~512 M-character limit of a
+    // browser string: the reader takes the FileSource and parses a large file
+    // in chunks straight from it (io/ReadeXYZModule.js parseXYZBlob); smaller
+    // ones it still reads as text.
+    kind: SourceKind.RANDOM_ACCESS,
     handledBy: HandledBy.PARSE_ANY,
-    matchesName: (lower) => lower.endsWith('.xyz') || lower.endsWith('.exyz'),
+    matchesName: (lower) => lower.endsWith('.xyz') || lower.endsWith('.exyz') || lower.endsWith('.extxyz'),
     sniff: sniffXYZ,
   },
   {

@@ -610,6 +610,15 @@ export class Isosurface extends THREE.Group{
 
     delete() {
         this.clearMesh();
+        // Out of the scene too: left there as an empty group, it kept this
+        // field's grid (this.field) alive after its row was gone, one more
+        // group for every switch away from a field.
+        this.removeFromParent();
+        // Its two materials too (the boundary copies share them): undisposed,
+        // each kept its shader program in the renderer — one program per field
+        // shown, as the depth-peel patch gives every material its own.
+        this.meshes.positive?.material?.dispose();
+        this.meshes.negative?.material?.dispose();
 
         this.marchingCubes.delete();
     }

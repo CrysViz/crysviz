@@ -2,14 +2,16 @@
 import * as THREE from '../external/three/three.module.js';
 
 import { app, general} from '../state/store.js';
-import {latticeDirsNorm} from './LatticeModule.js'
+import {latticeDirsNorm, syncLatticeLineWidth} from './LatticeModule.js'
 import { syncGroundPlaneVisibility } from './GroundPlaneModule.js'
 
 import {updateRandomColors, startDisco, stopDisco} from '../ui/DiscoModule.js'
 import { updateChargeBadges } from './ChargeBadgeModule.js'
+import { updateAtomLabels } from './AtomLabelModule.js'
 import { updateMeasurementLabelVisibility } from './MeasurementModule.js'
 import { renderScanlinePass, toggleScanlineMode } from './ScanlinePass.js'
 import { count as traceCount } from '../debug/debugTrace.js'
+import { syncAtomLod } from './AtomLodModule.js'
 import { updateCameraClipRange } from './CameraClipModule.js'
 
 
@@ -23,8 +25,48 @@ let isRendering = true;
 // changes by the document-level catch-all listeners wired below.
 let needsRender = true;
 
+// Scratch for the camera-relative key light (animation_update).
+const _keyLightOffset = new THREE.Vector3();
+
 export function requestRender() {
   needsRender = true;
+}
+
+// Render holds: while one is held the loop keeps running (controls, timers)
+// but does not draw, and the page goes on painting (the load progress bar).
+// A .crysviz session or a share link changes the scene in several steps
+// (structure, display settings, camera, pipeline, measurements, polyhedra),
+// each of which used to get its own frame between the progress steps; held,
+// the view is drawn once, when the last step is done.
+let renderHolds = 0;
+const RENDER_HOLD_MAX_MS = 60000;
+
+/**
+ * Hold drawing the 3D view until the returned function is called (safe to
+ * call twice). Holds nest. A hold is let go by itself after a minute, so a
+ * step that never finishes cannot freeze the view.
+ * @returns {() => void} release
+ */
+export function holdRendering() {
+  renderHolds += 1;
+  let released = false;
+  const release = () => {
+    if (released) return;
+    released = true;
+    clearTimeout(timer);
+    renderHolds = Math.max(0, renderHolds - 1);
+    needsRender = true;
+  };
+  const timer = setTimeout(() => {
+    if (!released) console.warn('[render] a render hold was let go after a minute');
+    release();
+  }, RENDER_HOLD_MAX_MS);
+  return release;
+}
+
+/** Whether drawing is held (holdRendering). */
+export function isRenderingHeld() {
+  return renderHolds > 0;
 }
 
 /** The actual pipeline/gizmo/label draw calls for one frame, with no camera/
@@ -64,6 +106,28 @@ function gpuSync() {
   } catch { /* context lost or no default framebuffer bound — timing is CPU-only then */ }
 }
 
+/**
+ * Bring everything that depends on the camera's pose up to date for it,
+ * without drawing: what renderFrameNow does before each frame, and what a
+ * renderer of a moved camera of its own (the Showroom turntable, through the
+ * image export) needs first.
+ */
+export function syncCameraDependentState() {
+  // Charge badges are placed in screen space and culled against the current
+  // camera, so they have to be updated before the scene is drawn. Cheap when
+  // there are none, and the loop only runs on frames that actually render.
+  updateChargeBadges();
+  updateAtomLabels();
+  updateMeasurementLabelVisibility();
+  // Large cells reach past the default far plane; keep it behind the scene.
+  updateCameraClipRange(app.camera);
+  // The cell lines keep a minimum width on screen at every zoom level.
+  syncLatticeLineWidth(app.camera, app.renderer);
+  // Imposter atoms: refresh the near-sphere set for this camera (throttled
+  // while the view moves — a deferred recompute asks for one more frame).
+  if (syncAtomLod(app.camera)) requestRender();
+}
+
 export function renderFrameNow({ interactive = false } = {}) {
   if (!app.renderer || !app.pipeline || !app.scene || !app.camera) return;
   // One tick of the Debug panel's render counter per frame actually drawn
@@ -71,13 +135,7 @@ export function renderFrameNow({ interactive = false } = {}) {
   // plus the wall time this frame took (GPU-inclusive in benchmark mode).
   traceCount('render');
   const renderStart = performance.now();
-  // Charge badges are placed in screen space and culled against the current
-  // camera, so they have to be updated before the scene is drawn. Cheap when
-  // there are none, and the loop only runs on frames that actually render.
-  updateChargeBadges();
-  updateMeasurementLabelVisibility();
-  // Large cells reach past the default far plane; keep it behind the scene.
-  updateCameraClipRange(app.camera);
+  syncCameraDependentState();
   app.pipeline.render({ renderer: app.renderer, scene: app.scene, camera: app.camera, interactive });
   renderScanlinePass(app.renderer);
   if (app.gizmoRenderer && app.gizmoScene && app.gizmoCamera) {
@@ -91,6 +149,36 @@ export function renderFrameNow({ interactive = false } = {}) {
   if (app.labelRenderer) app.labelRenderer.render(app.scene, app.camera);
   if (renderBenchmark) gpuSync();
   traceCount('renderMs', performance.now() - renderStart);
+  // Last, while the frame is still in the drawing buffer: the renderer keeps
+  // no copy (preserveDrawingBuffer off), so a reader in a later task would
+  // get a cleared canvas.
+  for (const fn of frameRenderedListeners) fn();
+}
+
+const frameRenderedListeners = new Set();
+
+/**
+ * Call `fn` right after every frame renderFrameNow draws, while the main and
+ * gizmo canvases still hold it — the Showroom window's free recording copies
+ * the view there (ui/ShowroomPanel.js).
+ * @param {() => void} fn
+ * @returns {() => void} unsubscribe
+ */
+export function onFrameRendered(fn) {
+  frameRenderedListeners.add(fn);
+  return () => { frameRenderedListeners.delete(fn); };
+}
+
+/** Put the camera-relative key light where it belongs for the camera's
+ *  current pose: upper front-right of the camera (scratch vector, no
+ *  per-frame allocation). The animate loop does this before each frame it
+ *  draws; anything that renders a moved camera itself (the Showroom
+ *  turntable) has to as well. */
+export function syncKeyLightToCamera() {
+  if (!app.keyLight || !app.camera) return;
+  app.keyLight.position.copy(app.camera.position).add(
+    _keyLightOffset.set(3, 4, 3).applyQuaternion(app.camera.quaternion)
+  );
 }
 
 let renderOnDemandWired = false;
@@ -290,6 +378,8 @@ export function animation_update(time = 0) {
   // needsRender is left untouched so the view resumes on the first free tick
   // (the export's finally also calls requestRender()).
   if (app.offscreenRenderHold) return;
+  // A session being applied (holdRendering): drawn once it is done.
+  if (renderHolds > 0) return;
   //if (_counter%60 === 0 || _counter=== 1) {
   //  console.log('[animate] rendered camera UUID:', camera.uuid, 'controls.object UUID:', controls.object?.uuid);
   //}
@@ -338,13 +428,9 @@ export function animation_update(time = 0) {
   // block guarded on could never match — it was dead, and it would have
   // fought the theme every frame the moment those types lined up again.
 
-  // Update camera-relative lighting position
-  const cameraPosition = app.camera.position.clone();
-
-  // Single key light from upper front-right relative to camera
-  app.keyLight.position.copy(cameraPosition).add(
-    new THREE.Vector3(3, 4, 3).applyQuaternion(app.camera.quaternion)
-  );
+  // Update camera-relative lighting position: single key light from upper
+  // front-right relative to the camera.
+  syncKeyLightToCamera();
 
   // Keep the ground disc's visibility in sync with a possibly-direct
   // general.rtGroundPlane write (O(1); onBeforeRender can't un-hide a hidden mesh).

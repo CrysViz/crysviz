@@ -1,19 +1,29 @@
 import { Structure } from './Structure.js';
+import { siteSpeciesRecord } from './siteSpecies.js';
 
 export class StructureContainer {
   constructor({
     fileName = null,
     structures = [],
     finalSCF = false,
+    dataSource = null,
   } = {}) {
     this.fileName = fileName ? fileName : "Unspecified";
     this.structures = this._ensureListOfClass(structures, Structure);
     this.finalSCF=finalSCF;
+    // Where the file's energies, forces and stress came from ("VASP"), or
+    // null; a structure's own dataSource wins (model/dataSource.js).
+    /** @type {string | null} */
+    this.dataSource = typeof dataSource === 'string' && dataSource ? dataSource : null;
     // Per-frame plot series for the Trajectory panel (step / temperatureK /
     // etotEv / meanForce / pressure / ...), each a number[] 1:1 with structures.
     // Populated by live MD/relax and "Compute step stats"; null until then.
     /** @type {Record<string, number[]> | null} */
     this.plotSeries = null;
+    // What the MD runs or relaxation that made this trajectory were run with
+    // and how they ended (model/runRecords.js); null for anything else.
+    /** @type {object[] | null} */
+    this.runs = null;
     // Per-structure camera/feature-toggle memory, used only while the
     // corresponding lock (state/store.js's app.cameraLocked / general.featuresLocked)
     // is off — see FileBrowswerPanel.js's updateStructureFromRowAndStep.
@@ -36,6 +46,11 @@ export class StructureContainer {
     // by widget mode (extra dropdown items). The full app ignores it.
     /** @type {{label:string, url:string}[] | null} */
     this.menuLinks = null;
+    // An EOS trajectory's fit (eos/eosRecord.js): set by the EOS window's
+    // Create EOS trajectory, saved in and restored from a .crysviz session's
+    // top-level `eos`. Frame k is the fit's point k. null otherwise.
+    /** @type {object | null} */
+    this.eos = null;
     // Soft, non-fatal load warnings a reader attaches for data it could NOT
     // read even though the structure loaded (e.g. an FHI-aims run that is
     // spin-polarised but whose per-atom moments were in an unparsed format).
@@ -149,6 +164,19 @@ export class StructureContainer {
     });
   }
 
+  /**
+   * Change the styles that apply to the whole trajectory (category styles,
+   * element materials, polyhedra settings: materializeFrame.js
+   * SHARED_STYLE_DICTS) with `fn(holder)`, which edits those fields on
+   * `holder` as it would on a Structure. Here every frame is its own
+   * Structure, so `fn` runs on each; a store-backed trajectory keeps ONE
+   * record for them and changes it once (TrajectoryContainer).
+   * @param {(holder: any) => void} fn
+   */
+  updateSharedStyles(fn) {
+    this.forEachFrameMaterialized((frame) => fn(frame));
+  }
+
   /** Per-frame energies for plots; NaN where unknown. */
   energySeries() {
     return this.structures.map(s => (Number.isFinite(s?.energy) ? s.energy : NaN));
@@ -178,8 +206,16 @@ export class StructureContainer {
   /**
    * Per-frame geometry/arrow data in plain form for session serialisation
    * (ShareModule's includeFrames path). May return a Promise in subclasses.
+   * `species` is the frame's mixed / partially occupied sites
+   * (model/siteSpecies.js), null when it has none.
+   * `energy` (eV), `stress` (eV/Å³, model/Stress.js) and `dataSource` (the
+   * frame's own, model/dataSource.js) are null when the frame has none, and
+   * so are `velocities` (an MD frame's, Å/fs).
    * @returns {Array<{elements: string[], lattice: number[][],
-   *   positions: number[][], forces: Force[] | null, spins: Spin[] | null}>
+   *   positions: number[][], forces: Force[] | null, spins: Spin[] | null,
+   *   species: Record<number, Array<object>> | null, energy: number | null,
+   *   stress: number[][] | null, dataSource: string | null,
+   *   velocities: number[][] | null}>
    *   | Promise<Array<object>>}
    */
   framePhysicsList() {
@@ -189,6 +225,11 @@ export class StructureContainer {
       positions: frame.atoms.map(a => [...a.position]),
       forces: frame.forces?.length ? frame.forces : null,
       spins: frame.spins?.length ? frame.spins : null,
+      species: siteSpeciesRecord(frame.atoms.map(a => a.species)),
+      energy: Number.isFinite(frame.energy) ? frame.energy : null,
+      stress: frame.stress?.tensor ? frame.stress.tensor.map(r => [...r]) : null,
+      dataSource: frame.dataSource ?? null,
+      velocities: frame.velocities ?? null,
     }));
   }
   flushColorToAllStructures(targetStructure) {
@@ -235,7 +276,7 @@ export class StructureContainer {
     // them here, no Apply/Reset action in the app ever propagated a material
     // override to other trajectory frames.
     const STORES = ['atomImageStyles', 'bondUserStyles', 'bondCategoryStyles',
-                    'polyhedraUserStyles', 'polyhedraCategoryStyles',
+                    'polyhedraUserStyles', 'polyhedraCategoryStyles', 'polyhedraElementStyles',
                     'atomMaterials', 'atomUserMaterials',
                     'spinCategoryStyles', 'forceCategoryStyles'];
     this.forEachFrameMaterialized(structure => {

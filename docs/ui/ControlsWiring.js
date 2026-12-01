@@ -12,6 +12,7 @@ import { updatePolyhedra, updateSingleAtomDiameter, applyBondRadius, updateLatti
 import { bondKey } from '../render/BondsFracUpdateModule.js';
 import { updateMeasurementMarkers } from '../render/MeasurementModule.js';
 import { updateAxesGizmoWidth } from './WindowAndSceneControls.js';
+import { runHeavyRebuild } from './HeavyRebuild.js';
 import { scheduleAtomSizeSave, scheduleBondRadiusSave } from './SizePrefs.js';
 
 // ---- size-slider mapping ---------------------------------------------------
@@ -26,6 +27,27 @@ export const BOND_RADIUS_RANGE = { min: 0.005, max: 1.0 };
 // analytic disc share these), same quadratic mapping:
 export const GROUND_OFFSET_RANGE = { min: 0, max: 50 }; // structure->plane distance (A)
 export const GROUND_SIZE_RANGE = { min: 0.5, max: 30 }; // disc radius in structure radii
+// Depth of field: the stored aperture is the lens radius SQUARED (the
+// tracers' uApertureSize). The slider is quadratic in the RADIUS (radius =
+// DOF_APERTURE_MAX_RADIUS · pos², stored = radius²): the blur a tenth of an
+// ångström of lens radius gives is already strong at the usual distances, so
+// most of the slider's travel is spent below half an ångström.
+// DOF_DEPTH_RANGE is the hidden sharp slab's range (share restore).
+export const DOF_APERTURE_MAX_RADIUS = 2; // Å, at the slider's top
+export const DOF_DEPTH_RANGE = { min: 0, max: 60 };
+
+/** Slider position [0,1] -> stored aperture (radius²). */
+export function dofSliderToAperture(pos) {
+  const p = Math.min(1, Math.max(0, pos));
+  const radius = DOF_APERTURE_MAX_RADIUS * p * p;
+  return radius * radius;
+}
+
+/** Stored aperture (radius²) -> slider position [0,1] (inverse). */
+export function dofApertureToSlider(value) {
+  const radius = Math.sqrt(Math.max(0, value));
+  return Math.sqrt(Math.min(1, radius / DOF_APERTURE_MAX_RADIUS));
+}
 
 /** Slider position [0,1] -> value (quadratic). */
 export function sizeSliderToValue(pos, range) {
@@ -49,11 +71,14 @@ export function setupControlsWiring() {
 
   // Control handlers
   document.getElementById('showBonds').onchange = (e) => {
-    general.showBonds = e.target.checked;
-    updateVisualization({
-      reRenderAtoms: !!general.showPBCBonds,
-      reRenderBonds: true,
-      bondsUpdate: false
+    const on = e.target.checked;
+    runHeavyRebuild(() => {
+      general.showBonds = on;
+      updateVisualization({
+        reRenderAtoms: !!general.showPBCBonds,
+        reRenderBonds: true,
+        bondsUpdate: false
+      });
     });
   };
 
@@ -68,17 +93,23 @@ export function setupControlsWiring() {
 
     // Control handlers
   document.getElementById('showPolyhedra').onchange = (e) => {
-    general.showPolyhedra = e.target.checked;
-    updatePolyhedra();
+    const on = e.target.checked;
+    runHeavyRebuild(() => {
+      general.showPolyhedra = on;
+      updatePolyhedra();
+    });
   };
 
   const completePolyToggle = document.getElementById('completePolyhedraToggle');
   if (completePolyToggle) {
     completePolyToggle.onchange = (e) => {
-      general.completePolyhedra = e.target.checked;
+      const on = e.target.checked;
       // The displayed atom set changes (completing atoms added/removed), so rebuild atoms +
       // bonds; updateVisualization also runs updatePolyhedra, which appends the atoms.
-      updateVisualization({ reRenderAtoms: true, reRenderBonds: true });
+      runHeavyRebuild(() => {
+        general.completePolyhedra = on;
+        updateVisualization({ reRenderAtoms: true, reRenderBonds: true });
+      });
     };
   }
 
@@ -88,14 +119,15 @@ export function setupControlsWiring() {
   };
 
   // Show / hide the a,b,c cell-vector gizmo (#axesGizmo) and its legend
-  // (#axesLegend) together. Uses inline display so it overrides any theme CSS.
+  // (#axesLegend) together, with the hidden attribute (neither has a display
+  // rule of its own; widget mode hides the legend with !important).
   const applyAxesVisibility = (visible) => {
     const gizmo = document.getElementById('axesGizmo');
     const legend = document.getElementById('axesLegend');
-    if (gizmo) gizmo.style.display = visible ? '' : 'none';
+    if (gizmo) gizmo.hidden = !visible;
     // The legend box stays hidden when labels are integrated onto the arrows
     // instead (general.gizmoLabelsOnArrows, see ui/GizmoDrag.js), even while axes are shown.
-    if (legend) legend.style.display = (visible && !general.gizmoLabelsOnArrows) ? '' : 'none';
+    if (legend) legend.hidden = !(visible && !general.gizmoLabelsOnArrows);
   };
   const showAxesToggle = document.getElementById('showAxes');
   if (showAxesToggle) {
@@ -110,16 +142,22 @@ export function setupControlsWiring() {
   const PBCBondToggle = document.getElementById('PBCBondToggle');
   if (PBCBondToggle) {
       PBCBondToggle.onchange = (e) => {
-      general.showPBCBonds = e.target.checked;
-      updateVisualization({reRenderAtoms:true, reRenderBonds:true, reRenderPeriodic:true});
+      const on = e.target.checked;
+      runHeavyRebuild(() => {
+        general.showPBCBonds = on;
+        updateVisualization({reRenderAtoms:true, reRenderBonds:true, reRenderPeriodic:true});
+      });
     };
   }
 
   const showPeriodicToggle = document.getElementById('showPeriodic');
   if (showPeriodicToggle) {
     showPeriodicToggle.onchange = (e) => {
-      general.showPeriodic = e.target.checked;
-      updateVisualization({reRenderAtoms:true, reRenderBonds:true, reRenderPeriodic:true});
+      const on = e.target.checked;
+      runHeavyRebuild(() => {
+        general.showPeriodic = on;
+        updateVisualization({reRenderAtoms:true, reRenderBonds:true, reRenderPeriodic:true});
+      });
     };
   }
 

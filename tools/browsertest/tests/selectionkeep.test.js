@@ -35,7 +35,8 @@ const H = require('../harness');
       const y = rect.top + (1 - p.y) / 2 * rect.height;
       ray.setFromCamera(new THREE.Vector2(p.x, p.y), app.camera);
       if (ray.intersectObject(mesh)[0]?.instanceId !== i) continue; // hidden behind another atom
-      if (x < rect.left + 380 || x > rect.right - 40 || y < rect.top + 40 || y > rect.bottom - 40) continue;
+      // the Structure window opens at the right and grows with the selection bar: keep clear of it
+      if (x < rect.left + 380 || x > rect.right - 360 || y < rect.top + 40 || y > rect.bottom - 40) continue;
       if (hits.some((q) => Math.hypot(q.x - x, q.y - y) < 40)) continue;
       hits.push({ i, src: src[i], x, y });
     }
@@ -61,7 +62,7 @@ const H = require('../harness');
       images: Object.fromEntries(atomSelection.selectedAtoms.map((a) => [a.sourceIndex, s.atomImages[a.sourceIndex]])),
       boxOpen: document.getElementById('composition').classList.contains('open'),
       openAtomLists: [...document.querySelectorAll('#atomPanel .individual-atoms')]
-        .filter((e) => /** @type {HTMLElement} */ (e).style.display === 'block').length,
+        .filter((e) => /** @type {HTMLElement} */ (e).hidden === false).length,
       barShown: !!bar && bar.offsetHeight > 0,
     };
   });
@@ -118,7 +119,7 @@ const H = require('../harness');
       === JSON.stringify(s.sel.map(([, i]) => i).sort((a, b) => a - b)),
     JSON.stringify({ sel: s.sel, glowing: s.glowing }));
   const rowsMarked = await page.evaluate(() => [...document.querySelectorAll('#atomPanel .individual-atom-row')]
-    .filter((r) => /** @type {HTMLElement} */ (r).style.borderLeft !== '')
+    .filter((r) => /** @type {HTMLElement} */ (r).classList.contains('is-highlighted'))
     .map((r) => Number(/** @type {HTMLElement} */ (r).dataset.imageIndex)));
   H.check('the rebuilt per-copy rows mark the selected copies',
     JSON.stringify(rowsMarked.sort((a, b) => a - b)) === JSON.stringify(s.sel.map(([, i]) => i).sort((a, b) => a - b)),
@@ -183,25 +184,25 @@ const H = require('../harness');
   const poly = await page.evaluate(async () => {
     const { groups, highlightHover } = await import('./state/store.js');
     const { polyhedronGroupKey } = await import('./render/index.js');
-    const { selectPolyhedronFromMesh } = await import('./ui/SelectAndHighlightModule.js');
+    const { polyhedraInfo } = await import('./render/index.js');
+    const { selectPolyhedronFromIndex } = await import('./ui/SelectAndHighlightModule.js');
     /** @type {HTMLElement} */ (document.querySelector('#atomBondControlSwitch button[data-mode="polyhedra"]')).click();
-    const meshes = groups.polyhedraGroup.children.filter((m) => m.userData?.type === 'polyhedron');
+    const meshes = polyhedraInfo(); // one row per drawn polyhedron (one mesh for all)
     const counts = new Map();
-    meshes.forEach((m) => counts.set(polyhedronGroupKey(m.userData.key), (counts.get(polyhedronGroupKey(m.userData.key)) ?? 0) + 1));
+    meshes.forEach((m) => counts.set(polyhedronGroupKey(m.key), (counts.get(polyhedronGroupKey(m.key)) ?? 0) + 1));
     // YBCO's two polyhedra have no copies in the cell; the group is the one.
     const mesh = meshes[0];
-    selectPolyhedronFromMesh(mesh, { scrollToSelection: false });
-    return { key: mesh.userData.key, copies: counts.get(polyhedronGroupKey(mesh.userData.key)), sel: highlightHover.currentlyHighlightedPolyhedron?.key ?? null };
+    selectPolyhedronFromIndex(mesh.index, { scrollToSelection: false });
+    return { key: mesh.key, copies: counts.get(polyhedronGroupKey(mesh.key)), sel: highlightHover.currentlyHighlightedPolyhedron?.key ?? null };
   });
   await H.clickById(page, 'linkPeriodicCopiesToggle');
   await page.waitForTimeout(400);
   const polyAfter = await page.evaluate(async () => {
     const { groups, highlightHover, general } = await import('./state/store.js');
     const cur = highlightHover.currentlyHighlightedPolyhedron;
-    const glowing = groups.polyhedraGroup.children
-      .filter((m) => m.userData?.type === 'polyhedron' && m.material?.emissiveIntensity === 1 && m.material.emissive.getHex() === 0xff8c00);
+    const glowing = (await import('./render/index.js')).polyhedraInfo().filter((m) => m.glow);
     const row = [...document.querySelectorAll('#infoPolyControls .individual-polyhedron-row')]
-      .find((r) => /** @type {HTMLElement} */ (r).style.borderLeft !== '');
+      .find((r) => /** @type {HTMLElement} */ (r).classList.contains('is-highlighted'));
     return { linked: general.linkPeriodicCopies, key: cur?.key ?? null, groupKey: cur?.groupKey ?? null,
       glowing: glowing.length, rowGroup: /** @type {HTMLElement} */ (row)?.dataset.polyGroupKey ?? null };
   });
@@ -273,8 +274,13 @@ const H = require('../harness');
   });
   const unlinkedNote = await note();
   await H.clickById(page, 'linkPeriodicCopiesToggle');
-  await page.waitForTimeout(400);
-  const linkedNote = await note();
+  // The switch announces the change 260 ms after the click (its knob's
+  // transition first, General.js): wait for the note, not a fixed time.
+  let linkedNote = false;
+  for (let i = 0; i < 30 && !linkedNote; i++) {
+    await page.waitForTimeout(100);
+    linkedNote = await note();
+  }
   await H.clickById(page, 'showPeriodic'); // no copies on screen: nothing to link
   await page.waitForTimeout(800);
   const noCopiesNote = await note();

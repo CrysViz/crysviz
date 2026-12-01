@@ -1,151 +1,69 @@
 # CrysViz Addons
 
-An **addon** is a self-contained tool that lives in a main-dock panel and opens
-its own view in the shared right-side **split pane** next to the 3D scene. From
-there it can read the structure shown in the main viewer and drive its atoms
-live.
+An **addon** is a self-contained tool in its own window. It can read the
+structure shown in the main viewer and move its atoms live.
 
-There is no separate "addon framework" to learn: an addon is just a normal
-panel wired onto the generic split-view plumbing
-(`docs/ui/panels/SplitView.js`), exactly like the built-in EOS-fitting and
-Energy-Landscape tools. If you can write a panel, you can write an addon.
+There is no separate addon framework: an addon is an ordinary window,
+registered like the built-in Energy Landscape and EOS tools, plus the small
+`AddonAPI` (`docs/ui/AddonAPI.js`) for talking to the viewer.
 
 ---
 
-## How it fits together
+## Step 1 — write the window body
 
-```
- main dock panel  ──expand──►  your split-view "owner"  ──►  right split pane
- (registerPanel)               (openSplitView)               (#splitPaneBody)
-        │                                                          │
-   buildContent(body)                                       render(container)
-   onExpand()  ─────────────────────────────────────────────►  your UI
-   onCollapse() ────────────────────────────────────────────►  (closed)
-                                                                  │
-                                            AddonAPI  ◄───────────┘
-                                    (read / drive the structure & atoms)
-```
-
-Two small pieces you write, one you reuse:
-
-| Piece | File | Role |
-|-------|------|------|
-| **Owner module** | `docs/ui/<Name>SplitView.js` | Builds your UI; opens/closes the split pane. |
-| **Registration** | one block in `docs/ui/panels/defaultPanels.js` | Adds the main-dock panel + wires expand→open. |
-| **Structure API** | `docs/ui/AddonAPI.js` (reuse) | Read the structure, move atoms, load structures, react to theme. |
-
-Multiple addons can be open at once — each keeps its own content and gets a tab
-in the pane header (the active one is highlighted; the others stay live in the
-background, so switching tabs never loses state).
-
----
-
-## Step 1 — write the owner module
-
-Create `docs/ui/<Name>SplitView.js`. Copy `docs/ui/DummySplitPanel.js` for the
-minimal shape, or `docs/ui/LandscapeSplitView.js` / `docs/ui/EOSSplitView.js`
-for fuller, real examples. It must export four functions the registration will
-call: two to open/close the pane, two to build/tear down the dock panel.
+Create `docs/ui/<Name>Panel.js` with a function that fills the window body and
+one that cleans up. Start from `docs/ui/DummySplitPanel.js` (the minimal
+example) or `docs/ui/LandscapePanel.js` (a real addon).
 
 ```js
-import { openSplitView, closeSplitView } from './panels/SplitView.js';
 import { createAddonAPI } from './AddonAPI.js';
 
-let api = null;  // structure/theme/file-browser glue, created when the pane opens
+let api = null;
 
-// Build your content INTO the container you are handed. This runs once when the
-// pane opens for this owner; switching tabs only shows/hides it, so any state
-// you keep here survives.
-function render(container) {
+export function addMyAddonPanel(targetId) {
+  const body = document.getElementById(targetId);
+  if (!body) return;
+  body.innerHTML = `<div class="control-group">…your UI…</div>`;
   api = createAddonAPI();
-
-  container.innerHTML = `
-    <div class="split-item">
-      <h4>My Addon</h4>
-      <div class="split-item-body" id="myAddonBody">…</div>
-      <div class="split-item-actions">
-        <button type="button" class="split-item-action-btn" data-split-action="doThing">Do thing</button>
-      </div>
-    </div>`;
-
-  const structure = api.getStructure();      // may be null if nothing is loaded
-  // …wire up your controls, read atoms, etc.
+  api.onStructureChange((structure) => { /* refresh */ });
 }
 
-// Optional callbacks (see SplitView.js for the full owner contract):
-function onAction(action /*, itemId, btnEl */) {
-  if (action === 'doThing') { /* … */ }      // fires for your data-split-action buttons
+export function removeMyAddonPanel() {
+  api?.dispose();
+  api = null;
 }
-function onResize() { /* the pane changed size — re-fit canvases/plots here */ }
-function onClose() { api?.dispose(); /* drop the API's subscriptions */ }
-
-const owner = {
-  title: 'My Addon',   // shown in the header tab
-  render,
-  onAction,            // optional
-  onResize,            // optional
-  onClose,             // optional
-};
-
-export function openMyAddonSplitView()  { openSplitView(owner); }
-export function closeMyAddonSplitView() { closeSplitView(owner); }
-
-// The main-dock panel body: a short description is enough — expanding the panel
-// opens the split view. Put quick controls here if you want them docked.
-export function addMyAddonPanel(targetId = 'cvPanelBody-myAddon') {
-  const el = document.getElementById(targetId);
-  if (el) el.innerHTML = `<div class="control-group"><p>Expand to open My Addon on the right.</p></div>`;
-}
-export function removeMyAddonPanel() { /* usually nothing to tear down */ }
 ```
 
-### The split pane content contract
+Styles go in a CSS file under `docs/styles/` (no inline styles in JS; see
+`agent_guides/STYLE.md`).
 
-- Wrap each block in a `.split-item`; use `.split-item-body` for the main area
-  and `.split-item-actions` for its buttons. These classes are styled by
-  `docs/styles/SplitView.css`.
-- Any button with `data-split-action="x"` inside the pane routes to your
-  `onAction('x', itemId, btnEl)`. Two actions are handled for you:
-  `data-split-action="expand"` blows a `.split-item` up to fullscreen and
-  `data-split-action="close"` restores it (you get `onExpandChange(itemId, expanded)`
-  if you need to react — e.g. re-draw a plot at the new size).
-- Feature-specific CSS goes in your own stylesheet (add a `<link>` in
-  `docs/index.html`) or is injected by your module; keep it off the shared file.
+## Step 2 — register the window
 
----
-
-## Step 2 — register the panel
-
-Add one block inside `registerDefaultPanels()` in
-`docs/ui/panels/defaultPanels.js`, next to the `'eos'` / `'landscape'` entries,
-and import your four functions at the top of that file:
+Add a `registerPanel` call in `docs/ui/panels/defaultPanels.js`:
 
 ```js
-import { addMyAddonPanel, removeMyAddonPanel,
-         openMyAddonSplitView, closeMyAddonSplitView } from '../MyAddonSplitView.js';
-
 registerPanel({
   id: 'myAddon',
   title: 'My Addon',
-  lifecycle: 'rebuild',
-  available() { return true; },              // gate on state if you like
+  lifecycle: 'persistent',
+  infoMd: './data/myAddonInfo.md',          // the window's ⓘ help text
+  available() { return true; },
   buildContent(body) { addMyAddonPanel(body.id); },
   onDestroyContent() { removeMyAddonPanel(); },
-  onExpand()   { openMyAddonSplitView(); },  // dock panel expanded → open pane
-  onCollapse() { closeMyAddonSplitView(); }, // dock panel collapsed → release pane
-  defaults: { docked: true, order: 95, collapsed: true },
+  defaults: { dock: 'right', closed: true }, // 'right' = the wide side dock
 });
 ```
 
-That's the whole wiring. Expanding the dock panel opens your split view;
-collapsing it closes yours (other open addons stay put).
+`dock: 'left'` puts it in the main dock instead; users can drag any window to
+either dock or let it float. A tool with controls and a large plot can use two
+windows, as Energy Landscape does (`landscape` in the main dock, `landscapePlots`
+in the side dock, opened with `openPanel('landscapePlots')` when there is data).
 
 ---
 
 ## Step 3 — read and drive the structure & atoms
 
-Get the API with `createAddonAPI({ registerStructureChange })` inside your
-`render()` (see above). Everything below is a method on that object
+Get the API with `createAddonAPI()` when your window body is built (Step 1). Everything below is a method on that object
 (`docs/ui/AddonAPI.js` is the source of truth).
 
 ### Reading the structure
@@ -227,7 +145,7 @@ and the main viewer jumps to that volume's structure.
 ```js
 // Fires whenever the active structure changes — user row click, step change,
 // your own selectStructure(), or a load. Returns an unsubscribe fn; api.dispose()
-// also drops it. (Wire it once in render(); it is live, not a stub.)
+// also drops it. (Wire it once when the window body is built.)
 api.onStructureChange((structure) => { /* re-highlight the matching point, etc. */ });
 
 // Theme switched (light/dark). Returns an unsubscribe fn. Use getTheme() for
@@ -235,7 +153,7 @@ api.onStructureChange((structure) => { /* re-highlight the matching point, etc. 
 const stop = api.onThemeChange((theme) => { /* recolor */ });
 ```
 
-**Clean up:** call `api.dispose()` in your owner's `onClose` (see the template)
+**Clean up:** call `api.dispose()` from your window's `onDestroyContent` (Step 2)
 to drop all subscriptions this API handed out — otherwise a structure/theme
 change would fire into your torn-down addon.
 
@@ -249,7 +167,6 @@ Full API surface: `getStructure`, `getStructures`, `selectStructure`,
 
 | Addon | Files | Shows |
 |-------|-------|-------|
-| **Split View Demo** | `docs/ui/DummySplitPanel.js` | Minimal owner + dock panel + `onAction`. |
-| **EOS Fitting** | `docs/ui/EOSSplitView.js`, `docs/ui/EOSPanel.js`, `docs/eos/eosPlots.js` | Two plot items, `onResize`, `onExpandChange`, fullscreen. |
-| **Energy Landscape** | `docs/ui/LandscapeSplitView.js`, `docs/addons/landscape/{landscape,heatmap}.js` | Canvas heatmaps, file loading, live atom driving via the API. |
-```
+| **Side Dock Demo** | `docs/ui/DummySplitPanel.js` | The minimal window wiring. |
+| **Energy Landscape** | `docs/ui/LandscapePanel.js`, `docs/addons/landscape/{landscape,heatmap}.js` | Controls and plots windows, file loading, live atom driving through the API. |
+| **EOS Fitting** | `docs/ui/EOSPanel.js`, `docs/ui/EOSPlotsPanel.js`, `docs/eos/eosPlots.js` | Controls and plots windows with Plotly charts. |
