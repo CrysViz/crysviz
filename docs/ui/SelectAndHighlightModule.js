@@ -1077,16 +1077,12 @@ export function selectBondsDirectFromInstance(instanceId, { mode = 'replace', sc
 
 /**
  * Select polyhedra picked in the 3D view (stable keys; each stands for its
- * group of copies when linked). exact: these polyhedra only, never their
- * copies (Polyhedra ▸ Colour by ▸ Sublattice selects a sublattice, and a
- * copy of one of its polyhedra can lie in another).
+ * group of copies when linked).
  * @param {string[]} keys
- * @param {{mode?: 'replace'|'add'|'toggle', scrollToSelection?: boolean, keepEmpty?: boolean, exact?: boolean}} [options]
+ * @param {{mode?: 'replace'|'add'|'toggle', scrollToSelection?: boolean, keepEmpty?: boolean}} [options]
  */
-export function selectPolyhedraDirect(keys, { mode = 'replace', scrollToSelection = false, keepEmpty = false, exact = false } = {}) {
-  const members = exact
-    ? [...new Set((keys ?? []).filter((k) => findPolyhedronIndex(k) >= 0))]
-    : [...new Set((keys ?? []).flatMap((k) => polyMemberKeys(k)))];
+export function selectPolyhedraDirect(keys, { mode = 'replace', scrollToSelection = false, keepEmpty = false } = {}) {
+  const members = [...new Set((keys ?? []).flatMap((k) => polyMemberKeys(k)))];
   const current = directSelection.kind === 'polyhedra' ? directSelection.polyKeys : [];
   const next = combineDirect(current, members, mode);
   if (!next.length && !keepEmpty && !current.length) return;

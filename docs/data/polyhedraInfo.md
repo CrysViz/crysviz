@@ -35,9 +35,9 @@ only corners or edges count as apart (a perovskite's octahedra are all one colou
 Click a swatch in the legend to change that colour with the colour picker: the palette becomes
 *Custom*, copied from the one you started from, and **Reset** in the picker takes the colour back
 to it. Click a name to pick that sublattice (click more names to add them, a picked name again to
-drop it): its polyhedra are selected (they glow, the selection bar counts them and the Structure
-window shows them) and stay in colour, while the rest is drawn light so you see how they sit in
-the bulk. **From selection** keeps the polyhedra you selected instead: double-click one in the
+drop it): its polyhedra stay in colour, while the rest is drawn light so you see how they sit in
+the bulk. A pick is not a selection: nothing glows, and the selection stays as it was. Hovering a
+row lights its polyhedra's edges up in cyan (as focus peaking marks what is sharp). **From selection** keeps the polyhedra you selected instead: double-click one in the
 view (Shift+double-click adds more, or select atoms to use their polyhedra), then click it; with
 nothing selected it says so. It takes the selection as it is: while “Link colors of periodic
 copies” is on, a polyhedron stands for all its periodic copies, and a note says how many came

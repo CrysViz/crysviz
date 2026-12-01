@@ -19,9 +19,9 @@ import { general, savePolyhedraColorPrefs } from '../state/store.js';
 import {
   updatePolyhedraColors, polyhedraTiltFrameInfo, polyhedraColorMapName, polyhedraColorRangeInfo,
   SUBLATTICE_PALETTES, SUBLATTICE_COLOR_MAPS, sublatticePaletteColours, polyhedraSublatticeInfo, restylePolyhedraSublattice,
-  requestRender, polyhedraTable, notifyPolyhedraShownColors, polyhedraSublatticeKeys,
+  requestRender, polyhedraTable, notifyPolyhedraShownColors, setPolyhedraSublatticeHover,
 } from '../render/index.js';
-import { getSelectionViewSets, getDirectSelection, selectPolyhedraDirect } from './SelectAndHighlightModule.js';
+import { getSelectionViewSets } from './SelectAndHighlightModule.js';
 import { getPolyhedraProperty, isOrientationProperty } from '../model/polyhedraProperties.js';
 import { createColorBar } from './ColorBarWidget.js';
 import { registerColorBarSource } from './ColorBarRegistry.js';
@@ -316,8 +316,9 @@ function syncSublatticeLegend() {
     pick.setAttribute('aria-pressed', String(c.picked));
     pick.title = c.picked
       ? 'Picked: click to drop it (with none picked, every sublattice is in colour)'
-      : 'Pick: only the picked sublattices stay in colour, the rest is drawn light';
+      : 'Pick: only the picked sublattices stay in colour, the rest is drawn light (hover: its edges light up in the view)';
     pick.addEventListener('click', () => toggleSublatticePick(ci));
+    row.addEventListener('mouseenter', () => hoverSublattice(ci));
     const count = document.createElement('span');
     count.className = 'cv-polyhedra-sublattice-count';
     count.textContent = String(c.count);
@@ -411,20 +412,21 @@ function resetSublatticeColour(c) {
 }
 
 /** Pick or drop sublattice (colour) c: the picked sublattices stay in
- *  colour, the rest is light, and they are the selection — they glow, the
- *  selection bar edits them (an own colour or alpha, which wins over the
- *  sublattice colour) and the Structure window shows them. Exactly those
- *  polyhedra: a periodic copy in another sublattice is not selected. */
+ *  colour, the rest is light. A pick, not a selection: nothing glows, and
+ *  the selection (bar, Structure window) stays as it was. */
 function toggleSublatticePick(c) {
   const pick = new Set(general.polyhedraSublatticePick);
   if (pick.has(c)) pick.delete(c); else pick.add(c);
   general.polyhedraSublatticePick = [...pick].sort((a, b) => a - b);
   pickNote(null);
   recolor();
-  const keys = polyhedraSublatticeKeys(general.polyhedraSublatticePick);
-  if (keys.length) selectPolyhedraDirect(keys, { mode: 'replace', exact: true });
-  else if (getDirectSelection().kind === 'polyhedra') selectPolyhedraDirect([], { mode: 'replace', keepEmpty: true });
   requestRender();
+}
+
+/** Hovering a legend row: that sublattice's polyhedra get the focus-peaking
+ *  cyan edges (c null: none). */
+function hoverSublattice(c) {
+  if (setPolyhedraSublatticeHover(c)) requestRender();
 }
 
 /** The rest's settings changed (Tinted/Grey, face and line opacity). */
@@ -475,7 +477,10 @@ function syncInfo() {
   const picking = sublattice && !!polyhedraSublatticeInfo()?.picking;
   show(ui.pickActions, sublattice);
   show(ui.showAll, picking);
-  if (!sublattice) ui.pickWarn.hidden = true;
+  if (!sublattice) {
+    ui.pickWarn.hidden = true;
+    setPolyhedraSublatticeHover(null);
+  }
   show(ui.restRow, picking);
   show(ui.restFacesRow, picking);
   show(ui.restLinesRow, picking);
@@ -650,6 +655,9 @@ export function buildPolyhedraColorControls(container) {
   const legend = document.createElement('div');
   legend.id = 'polyhedraSublatticeLegend';
   legend.className = 'cv-polyhedra-sublattice-legend';
+  // the rows come and go (rebuilt on every recolour): the hover ends when
+  // the pointer leaves the list, not a row
+  legend.addEventListener('mouseleave', () => hoverSublattice(null));
   root.appendChild(legend);
   const pickActions = document.createElement('div');
   pickActions.className = 'cv-polyhedra-pick-actions';

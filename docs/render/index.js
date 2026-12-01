@@ -117,7 +117,7 @@ export {
   polyhedraPropertyColorActive, polyhedraColorRangeInfo,
   SUBLATTICE_PALETTES, SUBLATTICE_COLOR_MAPS, sublatticePaletteColours,
   polyhedraSublatticeInfo, polyhedraSublatticeActive, polyhedraSublatticePalette,
-  restylePolyhedraSublattice, polyhedraSublatticeKeys,
+  restylePolyhedraSublattice, setPolyhedraSublatticeHover,
 } from './PolyhedraFrameModule.js';
 
 export {

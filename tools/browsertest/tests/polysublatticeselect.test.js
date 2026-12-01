@@ -6,8 +6,8 @@
 //      La atom inside it (render/pickVisible.js skips hidden meshes)
 //   2. From selection takes the selection as it is: "Link colors of periodic
 //      copies" on keeps the copies too and says how many; off keeps the one
-//   3. a sublattice name selects exactly its polyhedra (they glow, the
-//      selection bar counts them) and keeps them in colour
+//   3. a sublattice name picks it without selecting anything; hovering its
+//      row draws its polyhedra's edges in cyan (the focus-peaking colour)
 //   4. an own style (the selection bar / the Structure window's Edit) wins
 //      over the sublattice colour and over the light rest, and over a
 //      property's colour map
@@ -152,32 +152,52 @@ function lah10Session() {
   await page.click('#polyhedraSublatticeShowAll');
   await page.waitForTimeout(800);
 
-  // 3. a sublattice name: selects exactly its polyhedra, keeps them
+  // 3. a sublattice name picks it (no selection); hovering its row lights
+  //    its edges up in cyan
   await page.evaluate(async () => { (await import('./state/store.js')).general.linkPeriodicCopies = true; });
   await page.click('#polyhedraSublatticeLegend .cv-polyhedra-sublattice-pick >> nth=1');
   await page.waitForTimeout(1500);
-  const s5 = await page.evaluate(async () => {
+  const snap5 = () => page.evaluate(async () => {
     const R = await import('./render/index.js');
     const S = await import('./ui/SelectAndHighlightModule.js');
     const { general } = await import('./state/store.js');
     const t = R.polyhedraTable();
     const col = t.topo.sublattice.colour;
     const drawn = [...Array(t.n).keys()].filter((i) => t.faceCount[i]);
-    const sel = new Set(S.getSelectionViewSets().polyhedra);
-    const ofC = drawn.filter((i) => col[i] === 1);
+    const cyan = (i) => Math.abs(t.edgeColor[3 * i] - 0) < 0.01 && Math.abs(t.edgeColor[3 * i + 1] - 0.658) < 0.02 && Math.abs(t.edgeColor[3 * i + 2] - 1) < 0.01;
     return {
-      pick: general.polyhedraSublatticePick, direct: S.getDirectSelection().kind,
-      exact: ofC.length === sel.size && ofC.every((i) => sel.has(i)),
-      glowExact: drawn.filter((i) => t.glow[i]).length === ofC.length && ofC.every((i) => t.glow[i]),
-      count: ofC.length, legendCount: Number(document.querySelectorAll('#polyhedraSublatticeLegend .cv-polyhedra-sublattice-count')[1]?.textContent),
+      pick: general.polyhedraSublatticePick, direct: S.getDirectSelection().kind, selected: S.getSelectionViewSets().polyhedra.length,
+      glow: drawn.filter((i) => t.glow[i]).length,
       restOthers: drawn.filter((i) => col[i] !== 1).every((i) => Math.abs(t.opacity[i] - general.polyhedraSublatticeRestFaces) < 1e-6),
-      summary: document.querySelector('.si-selbar-summary')?.textContent ?? '',
+      cyan1: drawn.filter((i) => col[i] === 1).every((i) => cyan(i) && t.edgeOpacity[i] === t.focus[i]),
+      cyanOthers: drawn.filter((i) => col[i] !== 1).some(cyan),
+      anyCyan: drawn.some(cyan),
     };
   });
-  H.check('a sublattice name selects exactly its polyhedra (glow, selection bar) and keeps them in colour',
-    JSON.stringify(s5.pick) === '[1]' && s5.direct === 'polyhedra' && s5.exact && s5.glowExact && s5.count === s5.legendCount
-      && s5.restOthers && new RegExp(`${s5.count} polyhedra selected`).test(s5.summary),
+  const s5 = await snap5();
+  // (the pointer is still on the La 2 row it clicked: its edges are the hover's cyan)
+  H.check('a sublattice name picks it (the rest light) without selecting anything: no glow, no selection',
+    JSON.stringify(s5.pick) === '[1]' && s5.direct === null && s5.selected === 0 && s5.glow === 0 && s5.restOthers
+      && s5.cyan1 && !s5.cyanOthers,
     JSON.stringify(s5));
+  const rowBox = await page.locator('#polyhedraSublatticeLegend .cv-polyhedra-sublattice-row >> nth=2').boundingBox();
+  await page.mouse.move(rowBox.x + rowBox.width / 2, rowBox.y + rowBox.height / 2);
+  await page.waitForTimeout(500);
+  const hovered = await snap5();
+  // the La 3 row (colour 2) hovered: now colour 1 is not cyan, colour 2 is
+  const hov = await page.evaluate(async () => {
+    const R = await import('./render/index.js');
+    const t = R.polyhedraTable();
+    const col = t.topo.sublattice.colour;
+    const drawn = [...Array(t.n).keys()].filter((i) => t.faceCount[i]);
+    const cyan = (i) => t.edgeColor[3 * i] < 0.01 && Math.abs(t.edgeColor[3 * i + 1] - 0.658) < 0.02 && t.edgeColor[3 * i + 2] > 0.99;
+    return { two: drawn.filter((i) => col[i] === 2).every((i) => cyan(i) && t.edgeOpacity[i] === t.focus[i]), others: drawn.filter((i) => col[i] !== 2).some(cyan) };
+  });
+  await page.mouse.move(5, 5);
+  await page.waitForTimeout(500);
+  const left = await snap5();
+  H.check('hovering a sublattice row draws its polyhedra\'s edges in cyan, fully; leaving the list takes it back',
+    hov.two && !hov.others && !hovered.cyan1 && !left.anyCyan, JSON.stringify({ hov, left: left.anyCyan }));
 
   // 4./5. own styles win; the Structure window shows the drawn colour
   const s6 = await page.evaluate(async () => {
@@ -210,7 +230,7 @@ function lah10Session() {
     out.shownRestAlphaAfter = shown(rest).opacity;
     // the row in the Structure window: double-click selects it and opens its row
     S.clearAllHighlights();
-    S.selectPolyhedraDirect([t.key[kept]], { exact: true });
+    S.selectPolyhedraDirect([t.key[kept]]);
     await settle(800);
     const row = [...document.querySelectorAll('.individual-polyhedron-row')]
       .find((r) => r.dataset.polyKey === t.key[kept] || r.dataset.polyGroupKey === t.groupKey[kept]);

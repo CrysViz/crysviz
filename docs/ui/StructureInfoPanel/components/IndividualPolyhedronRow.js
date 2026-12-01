@@ -94,7 +94,10 @@ export function createIndividualPolyhedronRow(poly, polyIndex, displayNumber, op
   // The swatch and the editor show the polyhedron as drawn (Colour by
   // included: its colour map or sublattice palette, the light rest); an edit
   // here is the polyhedron's own style, which wins over Colour by.
+  /** @type {null | (() => void)} */
+  let syncEditor = null;
   function updateColorBtnSwatch() {
+    syncEditor?.();
     const style = polyhedronShownStyle(
       fileBrowser.selectedStructure, key, catKey, poly.type, poly.centerIndex, poly.colorElem);
     colorBtn.style.background = hexToRgba(safeColor(style.color), 0.8);
@@ -176,6 +179,16 @@ export function createIndividualPolyhedronRow(poly, polyIndex, displayNumber, op
     }
     alphaSlider.oninput = (e) => applyPolyAlpha(/** @type {any} */ (e.target).value);
     alphaValue.oninput = (e) => applyPolyAlpha(/** @type {any} */ (e.target).value);
+    // The editor follows the polyhedron as drawn (Colour by ▸ Sublattice's
+    // rest, a pick) while open — not the control being dragged.
+    const busy = () => [alphaSlider, alphaValue].includes(/** @type {any} */ (document.activeElement));
+    syncEditor = () => {
+      if (!row.isConnected || busy()) return;
+      const now = polyhedronShownStyle(structure, key, catKey, poly.type, poly.centerIndex, poly.colorElem);
+      const a = clampOpacity(now.opacity);
+      alphaSlider.value = String(a);
+      alphaValue.value = a.toFixed(2);
+    };
 
     // --- Edge styling (color + alpha for this polyhedron's edge lines) ---
     const edgeHeader = document.createElement('div');
@@ -212,6 +225,16 @@ export function createIndividualPolyhedronRow(poly, polyIndex, displayNumber, op
     }
     edgeAlphaSlider.oninput = (e) => applyPolyEdgeAlpha(/** @type {any} */ (e.target).value);
     edgeAlphaValue.oninput = (e) => applyPolyEdgeAlpha(/** @type {any} */ (e.target).value);
+    // the edge alpha follows the drawing too (Sublattice's rest Lines)
+    const syncFace = syncEditor;
+    syncEditor = () => {
+      syncFace?.();
+      if (!row.isConnected || [edgeAlphaSlider, edgeAlphaValue].includes(/** @type {any} */ (document.activeElement))) return;
+      const now = polyhedronShownStyle(structure, key, catKey, poly.type, poly.centerIndex, poly.colorElem);
+      const a = clampOpacity(now.edgeOpacity);
+      edgeAlphaSlider.value = String(a);
+      edgeAlphaValue.value = a.toFixed(2);
+    };
     edgeAlphaRow.appendChild(edgeAlphaLabel);
     edgeAlphaRow.appendChild(edgeAlphaSlider);
     edgeAlphaRow.appendChild(edgeAlphaValue);

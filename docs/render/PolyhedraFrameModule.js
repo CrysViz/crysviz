@@ -1287,28 +1287,35 @@ function applySublatticeColors(table, upload) {
     }
     // A polyhedron's own style wins (the style arrays hold it, resolved).
     const mine = own?.[table.key[i]];
-    if (!mine) continue;
-    if (mine.color != null) { fc[o] = style[o]; fc[o + 1] = style[o + 1]; fc[o + 2] = style[o + 2]; }
-    if (mine.edgeColor != null) { ec[o] = styleEdge[o]; ec[o + 1] = styleEdge[o + 1]; ec[o + 2] = styleEdge[o + 2]; }
-    if (mine.alpha != null) table.opacity[i] = table.baseOpacity[i] * table.focus[i];
-    if (mine.edgeAlpha != null) table.edgeOpacity[i] = table.baseEdgeOpacity[i] * table.focus[i];
+    if (mine) {
+      if (mine.color != null) { fc[o] = style[o]; fc[o + 1] = style[o + 1]; fc[o + 2] = style[o + 2]; }
+      if (mine.edgeColor != null) { ec[o] = styleEdge[o]; ec[o + 1] = styleEdge[o + 1]; ec[o + 2] = styleEdge[o + 2]; }
+      if (mine.alpha != null) table.opacity[i] = table.baseOpacity[i] * table.focus[i];
+      if (mine.edgeAlpha != null) table.edgeOpacity[i] = table.baseEdgeOpacity[i] * table.focus[i];
+    }
+    // the hovered sublattice: cyan edges, fully drawn (over everything above)
+    if (c === sublatticeHover) {
+      ec[o] = HOVER_EDGE[0]; ec[o + 1] = HOVER_EDGE[1]; ec[o + 2] = HOVER_EDGE[2];
+      table.edgeOpacity[i] = table.focus[i];
+    }
   }
   if (upload) uploadPolyStyles(table);
   return true;
 }
 
-/** Keys of the drawn (shown) polyhedra in the given sublattice colours, e.g.
- *  to select a sublattice; [] when Sublattice is off. */
-export function polyhedraSublatticeKeys(colours) {
-  const table = currentTable();
-  const rows = polyhedraSublatticeActive() ? table?.topo?.sublattice : null;
-  if (!rows) return [];
-  const want = new Set(colours);
-  const out = [];
-  for (let i = 0; i < table.n; i++) {
-    if (table.faceCount[i] && !table.topo.hidden[i] && table.visible[i] && want.has(rows.colour[i])) out.push(table.key[i]);
-  }
-  return out;
+// Hovering a sublattice's row in the Polyhedra window: its polyhedra's edges
+// in the focus-peaking cyan (render/FocusPlaneModule.js), at full opacity —
+// apart from the selection's orange glow, which stays as it is.
+const HOVER_EDGE = hexToLinear('#00D4FF');
+let sublatticeHover = -1;
+
+/** Highlight sublattice (colour) c's edges, or none (null). Restyles at
+ *  once; true when that changed anything drawn (the caller renders). */
+export function setPolyhedraSublatticeHover(c) {
+  const v = Number.isInteger(c) && c >= 0 ? c : -1;
+  if (v === sublatticeHover) return false;
+  sublatticeHover = v;
+  return restylePolyhedraSublattice();
 }
 
 /** Re-apply Colour by ▸ Sublattice to the drawn polyhedra and upload (a
