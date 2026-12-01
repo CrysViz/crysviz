@@ -589,9 +589,20 @@ export const general = {
   // persist in this browser (savePolyhedraColorPrefs below), not in share
   // links or sessions. 'sublattice' is categorical, not a property: face-
   // sharing polyhedra in different colours (model/polyhedraSublattice.js),
-  // from the palette polyhedraSublatticePalette.
+  // from the palette polyhedraSublatticePalette. 'custom' is the palette a
+  // legend swatch was changed in: polyhedraSublatticeCustom, copied from the
+  // palette polyhedraSublatticeCustomFrom (Reset goes back to its colour).
+  // Pick: the colours (indices) shown as they are; the other sublattices
+  // drawn light ('tinted' towards white or 'grey') at their own face and line
+  // opacity, on top of focus regions. The pick is per structure, not saved.
   polyhedraColor:'style',
-  polyhedraSublatticePalette:'twoHues', // 'twoHues' | 'earth' | 'okabeIto'
+  polyhedraSublatticePalette:'twoHues', // 'twoHues' | 'earth' | 'okabeIto' | 'custom'
+  polyhedraSublatticeCustom:null, // 8 hex colours, or null before a swatch was changed
+  polyhedraSublatticeCustomFrom:'twoHues',
+  polyhedraSublatticePick:[],
+  polyhedraSublatticeRest:'tinted', // 'tinted' | 'grey'
+  polyhedraSublatticeRestFaces:0.2,
+  polyhedraSublatticeRestLines:0.5,
   polyhedraTiltFrame:'auto', // 'auto' | 'cell' | 'matrix'
   polyhedraTiltMatrix:[[1, 0, 0], [0, 1, 0], [0, 0, 1]],
   polyhedraColorMap:'auto',
@@ -782,7 +793,10 @@ export function saveBondBreakPrefs() {
 // same convention as the search prefs above.
 const POLY_COLOR_PREFS_KEY = 'crysvizPolyhedraColor';
 const POLY_COLOR_IDS = ['style', 'sublattice', 'bld', 'angleVariance', 'quadraticElongation', 'volume', 'tiltA', 'tiltB', 'tiltC', 'rotation'];
-const POLY_SUBLATTICE_PALETTES = ['twoHues', 'earth', 'okabeIto'];
+const POLY_SUBLATTICE_PALETTES = ['twoHues', 'earth', 'okabeIto', 'custom'];
+const POLY_SUBLATTICE_RESTS = ['tinted', 'grey'];
+const isHex = (h) => typeof h === 'string' && /^#[0-9a-f]{6}$/i.test(h);
+const isUnit = (x) => Number.isFinite(x) && x >= 0 && x <= 1;
 const POLY_TILT_FRAMES = ['auto', 'cell', 'matrix'];
 const POLY_EDGE_MODES = ['grey', 'property', 'style'];
 try {
@@ -799,6 +813,18 @@ try {
     if (typeof parsed?.greyOthers === 'boolean') general.polyhedraColorGreyOthers = parsed.greyOthers;
     if (POLY_EDGE_MODES.includes(parsed?.edges)) general.polyhedraColorEdges = parsed.edges;
     if (POLY_SUBLATTICE_PALETTES.includes(parsed?.palette)) general.polyhedraSublatticePalette = parsed.palette;
+    if (Array.isArray(parsed?.custom) && parsed.custom.length === 8 && parsed.custom.every(isHex)) {
+      general.polyhedraSublatticeCustom = parsed.custom;
+    }
+    if (POLY_SUBLATTICE_PALETTES.includes(parsed?.customFrom) && parsed.customFrom !== 'custom') {
+      general.polyhedraSublatticeCustomFrom = parsed.customFrom;
+    }
+    if (general.polyhedraSublatticePalette === 'custom' && !general.polyhedraSublatticeCustom) {
+      general.polyhedraSublatticePalette = 'twoHues';
+    }
+    if (POLY_SUBLATTICE_RESTS.includes(parsed?.rest)) general.polyhedraSublatticeRest = parsed.rest;
+    if (isUnit(parsed?.restFaces)) general.polyhedraSublatticeRestFaces = parsed.restFaces;
+    if (isUnit(parsed?.restLines)) general.polyhedraSublatticeRestLines = parsed.restLines;
   }
 } catch { /* corrupted/missing -> defaults */ }
 
@@ -813,6 +839,11 @@ export function savePolyhedraColorPrefs() {
       greyOthers: general.polyhedraColorGreyOthers,
       edges: general.polyhedraColorEdges,
       palette: general.polyhedraSublatticePalette,
+      custom: general.polyhedraSublatticeCustom,
+      customFrom: general.polyhedraSublatticeCustomFrom,
+      rest: general.polyhedraSublatticeRest,
+      restFaces: general.polyhedraSublatticeRestFaces,
+      restLines: general.polyhedraSublatticeRestLines,
     }));
   } catch { /* storage unavailable */ }
 }

@@ -115,6 +115,7 @@ export {
   polyhedraFastFrameStats, polyhedraPropertyValues, polyhedraTiltFrameInfo, polyhedraColorMapName,
   polyhedraPropertyColorActive, polyhedraColorRangeInfo,
   SUBLATTICE_PALETTES, polyhedraSublatticeInfo, polyhedraSublatticeActive, polyhedraSublatticePalette,
+  restylePolyhedraSublattice,
 } from './PolyhedraFrameModule.js';
 
 export {

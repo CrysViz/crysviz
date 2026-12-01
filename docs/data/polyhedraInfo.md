@@ -28,6 +28,15 @@ hue, so a layer of two sublattices is a checkerboard of one hue), *Earth tones* 
 The legend lists each colour with the number of polyhedra on screen in it. Polyhedra sharing
 only corners or edges count as apart (a perovskite's octahedra are all one colour).
 
+Click a swatch in the legend to change that colour with the colour picker: the palette becomes
+*Custom*, copied from the one you started from, and **Reset** in the picker takes the colour back
+to it. Click a name to pick that sublattice (click more names to add them, a picked name again to
+drop it): the picked polyhedra stay as they are, the rest is drawn light so you see how the picked
+ones sit in the bulk. **The rest** is *Tinted* (each polyhedron's own colour mixed towards white) or
+*Grey*, with its own **Faces** and **Lines** opacity (focus regions still apply on top). The pick
+belongs to the structure on screen and is not saved; the colours and the rest's settings are kept
+in this browser.
+
 While frames play (a trajectory, a relaxation, an MD run) a polyhedron corner follows its bond: a
 corner breaks off only once its bond is longer than the cutoff by the **Bond breaking tolerance**
 (Polyhedra window, 10 % by default), and comes back within the cutoff, so a vibrating bond does not

@@ -7,6 +7,12 @@
 //   2. no two cages that share a face are drawn in the same colour
 //   3. Colours switches the palette (table and legend)
 //   4. back to Style: the legend goes, the style colours return
+//   5. a legend swatch opens the CrysViz colour picker: the colour goes to a
+//      Custom palette, Reset takes it back
+//   6. clicking a name picks that sublattice: its cages as before, the rest
+//      light (tinted or grey) at their own face and line opacity
+//   7. the rest's controls apply, and a focus-region update keeps them
+//   8. more picks add; unpicking all shows every colour again
 'use strict';
 const H = require('../harness');
 
@@ -113,6 +119,117 @@ function lah10Session() {
     r.paletteChangedTable && r.paletteChangedLegend && r.palettePref === 'earth', JSON.stringify(r));
   H.check('back to Style: no legend, the style colours (one per element) return',
     r.infoAfterStyle === null && r.legendHiddenAfterStyle && r.distinctAfterStyle === 1, JSON.stringify(r));
+
+  // 5–8: a colour of the legend changed with the CrysViz picker; picking
+  // sublattices (the rest light, at its own opacities)
+  const p = await page.evaluate(async () => {
+    const { general } = await import('./state/store.js');
+    const R = await import('./render/index.js');
+    const settle = (ms) => new Promise((res) => setTimeout(res, ms));
+    const set = (id, value, ev = 'change') => { const el = document.getElementById(id); el.value = value; el.dispatchEvent(new Event(ev)); };
+    const lin = (c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
+    const hexLin = (hex) => { const v = parseInt(hex.slice(1), 16); return [16, 8, 0].map((s) => lin(((v >> s) & 255) / 255)); };
+    const near = (a, b) => a.every((x, k) => Math.abs(x - b[k]) < 2e-3);
+    const out = {};
+    set('polyhedraColorBy', 'sublattice');
+    await settle(800);
+    const t = R.polyhedraTable();
+    const col = t.topo.sublattice.colour;
+    const rows = [...Array(t.n).keys()].filter((i) => t.faceCount[i] && col[i] >= 0);
+    const rgb = (i) => [0, 1, 2].map((k) => t.color[3 * i + k]);
+    const of = (c) => rows.filter((i) => col[i] === c);
+    const two = R.SUBLATTICE_PALETTES.twoHues.colours;
+
+    // 5. the swatch opens the CrysViz picker; a colour typed there goes to a
+    //    Custom palette made from the one in use; Reset takes it back
+    const swatch = () => document.querySelector('#polyhedraSublatticeLegend .cv-polyhedra-sublattice-swatch');
+    swatch().click();
+    await settle(200);
+    const panel = document.querySelector('.cv-swatch-picker-panel');
+    out.pickerOpen = !!panel?.querySelector('.cv-colorpicker') && !document.querySelector('#polyhedraSublatticeLegend input[type=color]');
+    const hexIn = panel?.querySelector('input[placeholder="#ffcc00"]');
+    if (hexIn) { hexIn.value = '#ff0000'; hexIn.dispatchEvent(new Event('change')); }
+    await settle(300);
+    out.custom = general.polyhedraSublatticeCustom;
+    out.paletteCustom = document.getElementById('polyhedraSublatticePalette').value === 'custom'
+      && general.polyhedraSublatticePalette === 'custom';
+    out.tableRed = of(0).every((i) => near(rgb(i), hexLin('#ff0000')));
+    out.othersKept = of(1).every((i) => near(rgb(i), hexLin(two[1])));
+    out.swatchRed = /255, 0, 0/.test(swatch().style.background);
+    [...(panel?.querySelectorAll('button') ?? [])].find((b) => b.textContent === 'Reset')?.click();
+    await settle(300);
+    out.resetBack = of(0).every((i) => near(rgb(i), hexLin(two[0])));
+    out.swatchBack = !/255, 0, 0/.test(swatch().style.background);
+    out.pickerClosed = !document.querySelector('.cv-swatch-picker-panel');
+
+    // 6. pick La 1: its cages as before, the others light (tinted towards
+    //    white) at the rest's face and line opacity
+    const pickBtn = (k) => document.querySelectorAll('#polyhedraSublatticeLegend .cv-polyhedra-sublattice-pick')[k];
+    const restShown = () => ['polyhedraSublatticeRest', 'polyhedraSublatticeRestFaces', 'polyhedraSublatticeRestLines']
+      .every((id) => document.getElementById(id)?.closest('.control-row')?.style.display !== 'none');
+    out.restHiddenBefore = !restShown();
+    pickBtn(0).click();
+    await settle(500);
+    out.pressed = pickBtn(0)?.getAttribute('aria-pressed') === 'true' && pickBtn(1)?.getAttribute('aria-pressed') === 'false';
+    out.pick = [...general.polyhedraSublatticePick];
+    out.restShown = restShown();
+    const faces = general.polyhedraSublatticeRestFaces, lines = general.polyhedraSublatticeRestLines;
+    out.restDefaults = { faces, lines, rest: general.polyhedraSublatticeRest };
+    const isRest = (i, f = faces, l = lines) => Math.abs(t.opacity[i] - f) < 1e-6 && Math.abs(t.edgeOpacity[i] - l) < 1e-6;
+    // as before: the style's opacity (× focus), whatever it is
+    const asStyle = (i) => t.opacity[i] === t.baseOpacity[i] * t.focus[i] && t.edgeOpacity[i] === t.baseEdgeOpacity[i] * t.focus[i];
+    out.styleOpacity = t.baseOpacity[of(0)[0]];
+    out.pickedAsBefore = of(0).every((i) => asStyle(i) && near(rgb(i), hexLin(two[0])));
+    out.restLight = rows.filter((i) => col[i] !== 0).every((i) => isRest(i));
+    out.restTinted = [1, 2, 3].every((c) => of(c).every((i) => rgb(i).every((x, k) => x > hexLin(two[c])[k] - 1e-6))
+      && !near(rgb(of(c)[0]), hexLin(two[c])));
+    out.seeThroughDrawn = t.objects.faceT.visible === true && t.objects.edgeT.visible === true;
+
+    // 7. the rest's sliders and Grey; a focus-region update keeps the rest
+    set('polyhedraSublatticeRestFaces', '50', 'input');
+    set('polyhedraSublatticeRestLines', '30', 'input');
+    await settle(300);
+    out.sliders = rows.filter((i) => col[i] !== 0).every((i) => isRest(i, 0.5, 0.3));
+    set('polyhedraSublatticeRest', 'grey');
+    await settle(300);
+    out.grey = new Set(rows.filter((i) => col[i] !== 0).map((i) => rgb(i).map((x) => x.toFixed(4)).join())).size === 1
+      && rows.filter((i) => col[i] !== 0).every((i) => { const [r, g, b] = rgb(i); return r === g && g === b; });
+    R.applyFocusToPolyhedra();
+    await settle(200);
+    out.afterFocus = rows.filter((i) => col[i] !== 0).every((i) => isRest(i, 0.5, 0.3));
+
+    // 8. a second pick adds; unpicking both shows every colour again
+    pickBtn(1).click();
+    await settle(400);
+    out.twoPicks = JSON.stringify([...general.polyhedraSublatticePick].sort()) === '[0,1]'
+      && of(1).every(asStyle) && of(2).every((i) => isRest(i, 0.5, 0.3));
+    pickBtn(0).click();
+    await settle(300);
+    pickBtn(1).click();
+    await settle(400);
+    out.allBack = general.polyhedraSublatticePick.length === 0 && rows.every(asStyle)
+      && [0, 1, 2, 3].every((c) => of(c).every((i) => near(rgb(i), hexLin(two[c])))) && !restShown();
+    set('polyhedraSublatticeRest', 'tinted');
+    set('polyhedraSublatticeRestFaces', String(Math.round(faces * 100)), 'input');
+    set('polyhedraSublatticeRestLines', String(Math.round(lines * 100)), 'input');
+    set('polyhedraSublatticePalette', 'twoHues');
+    set('polyhedraColorBy', 'style');
+    return out;
+  });
+
+  H.check('the swatch opens the CrysViz colour picker (not the browser one)', p.pickerOpen, JSON.stringify(p));
+  H.check('a picked colour makes a Custom palette from the one in use, only that colour changes',
+    p.paletteCustom && p.custom?.length === 8 && /^#ff0000$/i.test(p.custom[0]) && p.tableRed && p.othersKept && p.swatchRed,
+    JSON.stringify({ custom: p.custom, paletteCustom: p.paletteCustom, tableRed: p.tableRed, othersKept: p.othersKept, swatchRed: p.swatchRed }));
+  H.check('Reset takes the colour back to that palette and closes the picker', p.resetBack && p.swatchBack && p.pickerClosed, JSON.stringify(p));
+  H.check('picking La 1: its cages as before, the rest light and tinted at the rest opacities',
+    p.restHiddenBefore && p.pressed && JSON.stringify(p.pick) === '[0]' && p.restShown && p.pickedAsBefore && p.restLight
+      && p.restTinted && p.seeThroughDrawn,
+    JSON.stringify(p));
+  H.check('rest defaults: tinted, faces 20 %, lines 50 %',
+    p.restDefaults.rest === 'tinted' && p.restDefaults.faces === 0.2 && p.restDefaults.lines === 0.5, JSON.stringify(p.restDefaults));
+  H.check('the rest sliders and Grey apply; a focus-region update keeps the rest', p.sliders && p.grey && p.afterFocus, JSON.stringify(p));
+  H.check('a second pick adds; unpicking all shows every colour again', p.twoPicks && p.allBack, JSON.stringify(p));
   H.check('no console/page errors', errors.length === 0, errors[0] || '');
   await H.finish(browser);
 })().catch(H.crash);

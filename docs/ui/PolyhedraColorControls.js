@@ -18,7 +18,8 @@
 import { general, savePolyhedraColorPrefs } from '../state/store.js';
 import {
   updatePolyhedraColors, polyhedraTiltFrameInfo, polyhedraColorMapName, polyhedraColorRangeInfo,
-  SUBLATTICE_PALETTES, polyhedraSublatticeInfo,
+  SUBLATTICE_PALETTES, polyhedraSublatticeInfo, restylePolyhedraSublattice,
+  requestRender,
 } from '../render/index.js';
 import { getPolyhedraProperty, isOrientationProperty } from '../model/polyhedraProperties.js';
 import { createColorBar } from './ColorBarWidget.js';
@@ -26,6 +27,7 @@ import { registerColorBarSource } from './ColorBarRegistry.js';
 import { makeSectionHeadline } from './panels/sectionHeadline.js';
 import { onFeatureStoreChange } from './panels/featureStore.js';
 import { createToggleRow } from './ToggleSwitch.js';
+import { openSwatchColorPicker } from './SwatchColorPicker.js';
 
 const FLOATING_ID = 'polyhedraColorBarFloating';
 
@@ -59,7 +61,14 @@ const EDGE_MODES = [
   { value: 'property', text: 'Property', title: "Each polyhedron's edges in its face colour" },
   { value: 'style', text: 'Style', title: 'The edge colours of the polyhedra styles' },
 ];
-const SUBLATTICE_PALETTE_OPTIONS = Object.entries(SUBLATTICE_PALETTES).map(([value, p]) => ({ value, text: p.label }));
+const SUBLATTICE_PALETTE_OPTIONS = [
+  ...Object.entries(SUBLATTICE_PALETTES).map(([value, p]) => ({ value, text: p.label })),
+  { value: 'custom', text: 'Custom', title: 'Your colours: click a swatch in the list below to change one' },
+];
+const SUBLATTICE_RESTS = [
+  { value: 'tinted', text: 'Tinted', title: "Each cage's own colour, mixed towards white" },
+  { value: 'grey', text: 'Grey', title: 'One light grey' },
+];
 const TILT_FRAMES = [
   { value: 'auto', text: 'Automatic', title: 'Per polyhedron type, the mean orientation of its polyhedra (the untilted pseudo-cubic axes in any cell setting)' },
   { value: 'cell', text: 'Cell axes', title: "a, b made orthogonal to a (b'), and c' = a × b'" },
@@ -70,7 +79,8 @@ let colorBar = null;
 let barProperty = null;
 /** @type {{ root: HTMLElement, select: HTMLSelectElement, mapRow: HTMLElement, greyRow: HTMLElement,
  *   edgesRow: HTMLElement, tiltRow: HTMLElement, matrix: HTMLElement, info: HTMLElement,
- *   barHost: HTMLElement, rangeNote: HTMLElement, paletteRow: HTMLElement, legend: HTMLElement } | null} */
+ *   barHost: HTMLElement, rangeNote: HTMLElement, paletteRow: HTMLElement, legend: HTMLElement,
+ *   restRow: HTMLElement, restFacesRow: HTMLElement, restLinesRow: HTMLElement } | null} */
 let ui = null;
 
 registerColorBarSource('polyhedra', 'Polyhedra', () => colorBar);
@@ -96,6 +106,30 @@ function selectRow(id, label, options, value, onChange) {
   syncTitle();
   select.addEventListener('change', () => { syncTitle(); onChange(select.value); });
   row.append(lab, select);
+  return row;
+}
+
+/** A 0–100 % slider row (label with the value, range input) for a 0–1
+ *  setting; onInput gets the fraction on every move. */
+function percentRow(id, label, value, onInput) {
+  const row = document.createElement('div');
+  row.className = 'control-row cv-polyhedra-percent-row';
+  const lab = document.createElement('label');
+  lab.htmlFor = id;
+  const shown = document.createElement('span');
+  shown.className = 'slider-value';
+  lab.append(`${label} `, shown);
+  const input = document.createElement('input');
+  input.type = 'range';
+  input.id = id;
+  input.min = '0';
+  input.max = '100';
+  input.step = '5';
+  input.value = String(Math.round(value * 100));
+  const sync = () => { shown.textContent = `${input.value} %`; };
+  sync();
+  input.addEventListener('input', () => { sync(); onInput(Number(input.value) / 100); });
+  row.append(lab, input);
   return row;
 }
 
@@ -231,30 +265,99 @@ function syncSublatticeLegend() {
     return;
   }
   const perKind = new Map();
-  info.colours.forEach((c) => {
+  const anyPicked = info.colours.some((c) => c.picked);
+  info.colours.forEach((c, ci) => {
     const k = (perKind.get(c.kind) ?? 0) + 1;
     perKind.set(c.kind, k);
+    const name = `${c.kind} ${k}`;
     const row = document.createElement('div');
     row.className = 'cv-polyhedra-sublattice-row';
-    const sw = document.createElement('span');
+    row.classList.toggle('is-rest', anyPicked && !c.picked);
+    // The swatch is the colour itself (a data colour, inline) and opens the
+    // CrysViz colour picker.
+    const sw = document.createElement('button');
+    sw.type = 'button';
     sw.className = 'cv-polyhedra-sublattice-swatch';
     sw.style.background = c.hex;
-    const label = document.createElement('span');
-    label.textContent = `${c.kind} ${k}`;
+    sw.dataset.hex = c.hex;
+    sw.title = `Change the colour of ${name}`;
+    sw.setAttribute('aria-label', `Colour of ${name}`);
+    sw.addEventListener('click', (e) => {
+      e.stopPropagation();
+      openSwatchColorPicker(sw, sw.dataset.hex, (hex) => setSublatticeColour(ci, hex), {
+        onReset: () => {
+          const hex = resetSublatticeColour(ci);
+          if (hex) { sw.style.background = hex; sw.dataset.hex = hex; }
+        },
+      });
+    });
+    const pick = document.createElement('button');
+    pick.type = 'button';
+    pick.className = 'cv-polyhedra-sublattice-pick';
+    pick.textContent = name;
+    pick.setAttribute('aria-pressed', String(c.picked));
+    pick.title = c.picked
+      ? 'Picked: click to drop it (with none picked, every sublattice is in colour)'
+      : 'Pick: only the picked sublattices stay in colour, the rest is drawn light';
+    pick.addEventListener('click', () => toggleSublatticePick(ci));
     const count = document.createElement('span');
     count.className = 'cv-polyhedra-sublattice-count';
     count.textContent = String(c.count);
     count.title = 'Polyhedra on screen in this colour';
-    row.append(sw, label, count);
+    row.append(sw, pick, count);
     legend.appendChild(row);
   });
   const n = info.colours.length;
-  note.textContent = !info.links
+  const found = !info.links
     ? 'No polyhedra share a face: one colour per kind.'
     : info.regular
       ? `${n} colours: polyhedra sharing a face never share one (sublattices of the crystal lattice).`
       : `${n} colours: polyhedra sharing a face never share one. The structure repeats only with its cell, so the colours follow the polyhedra of the cell.`;
+  note.textContent = `${found} ${anyPicked ? 'Click a name again to drop it.' : 'Click a name to pick it; click a swatch to change its colour.'}`;
   legend.appendChild(note);
+}
+
+/** A legend swatch changed colour c: the palette becomes Custom (copied
+ *  from the palette in use the first time), recoloured without a restyle. */
+function setSublatticeColour(c, hex) {
+  if (general.polyhedraSublatticePalette !== 'custom' || !Array.isArray(general.polyhedraSublatticeCustom)) {
+    const from = general.polyhedraSublatticePalette in SUBLATTICE_PALETTES ? general.polyhedraSublatticePalette : 'twoHues';
+    general.polyhedraSublatticeCustomFrom = from;
+    general.polyhedraSublatticeCustom = SUBLATTICE_PALETTES[from].colours.slice();
+    general.polyhedraSublatticePalette = 'custom';
+    const select = /** @type {HTMLSelectElement | null} */ (ui?.paletteRow.querySelector('select') ?? null);
+    if (select) select.value = 'custom';
+  }
+  const custom = general.polyhedraSublatticeCustom.slice();
+  custom[c % custom.length] = hex;
+  general.polyhedraSublatticeCustom = custom;
+  savePolyhedraColorPrefs();
+  if (restylePolyhedraSublattice()) requestRender();
+}
+
+/** Reset of a swatch: colour c back to the palette Custom was copied from.
+ *  Returns that colour (null when the palette is not Custom). */
+function resetSublatticeColour(c) {
+  if (general.polyhedraSublatticePalette !== 'custom' || !Array.isArray(general.polyhedraSublatticeCustom)) return null;
+  const from = SUBLATTICE_PALETTES[general.polyhedraSublatticeCustomFrom] ?? SUBLATTICE_PALETTES.twoHues;
+  const hex = from.colours[c % from.colours.length];
+  setSublatticeColour(c, hex);
+  return hex;
+}
+
+/** Pick or drop sublattice (colour) c. */
+function toggleSublatticePick(c) {
+  const pick = new Set(general.polyhedraSublatticePick);
+  if (pick.has(c)) pick.delete(c); else pick.add(c);
+  general.polyhedraSublatticePick = [...pick].sort((a, b) => a - b);
+  recolor();
+  requestRender();
+}
+
+/** The rest's settings changed (Tinted/Grey, face and line opacity). */
+function restyleRest() {
+  savePolyhedraColorPrefs();
+  if (restylePolyhedraSublattice()) requestRender();
 }
 
 function syncInfo() {
@@ -271,6 +374,10 @@ function syncInfo() {
   show(ui.paletteRow, sublattice);
   show(ui.legend, sublattice);
   if (sublattice) syncSublatticeLegend();
+  const picking = sublattice && !!polyhedraSublatticeInfo()?.colours.some((c) => c.picked);
+  show(ui.restRow, picking);
+  show(ui.restFacesRow, picking);
+  show(ui.restLinesRow, picking);
   const tilt = property && isOrientationProperty(id);
   show(ui.tiltRow, tilt);
   show(ui.matrix, tilt && general.polyhedraTiltFrame === 'matrix');
@@ -440,6 +547,25 @@ export function buildPolyhedraColorControls(container) {
   legend.id = 'polyhedraSublatticeLegend';
   legend.className = 'cv-polyhedra-sublattice-legend';
   root.appendChild(legend);
+  const restRow = selectRow('polyhedraSublatticeRest', 'The rest', SUBLATTICE_RESTS,
+    general.polyhedraSublatticeRest || 'tinted', (value) => {
+      general.polyhedraSublatticeRest = value;
+      restyleRest();
+    });
+  restRow.title = 'How the sublattices that are not picked are drawn';
+  root.appendChild(restRow);
+  const restFacesRow = percentRow('polyhedraSublatticeRestFaces', 'Faces', general.polyhedraSublatticeRestFaces, (v) => {
+    general.polyhedraSublatticeRestFaces = v;
+    restyleRest();
+  });
+  restFacesRow.title = 'Face opacity of the sublattices that are not picked';
+  root.appendChild(restFacesRow);
+  const restLinesRow = percentRow('polyhedraSublatticeRestLines', 'Lines', general.polyhedraSublatticeRestLines, (v) => {
+    general.polyhedraSublatticeRestLines = v;
+    restyleRest();
+  });
+  restLinesRow.title = 'Edge opacity of the sublattices that are not picked';
+  root.appendChild(restLinesRow);
   const tiltRow = selectRow('polyhedraTiltFrame', 'Tilt axes', TILT_FRAMES, general.polyhedraTiltFrame, (value) => {
     general.polyhedraTiltFrame = value;
     general.polyhedraColorMin = null;
@@ -464,7 +590,10 @@ export function buildPolyhedraColorControls(container) {
   root.appendChild(rangeNote);
   container.appendChild(root);
   const select = /** @type {HTMLSelectElement} */ (byRow.querySelector('select'));
-  ui = { root, select, mapRow, greyRow, edgesRow, tiltRow, matrix, info, barHost, rangeNote, paletteRow, legend };
+  ui = {
+    root, select, mapRow, greyRow, edgesRow, tiltRow, matrix, info, barHost, rangeNote, paletteRow, legend,
+    restRow, restFacesRow, restLinesRow,
+  };
   syncInfo();
 }
 

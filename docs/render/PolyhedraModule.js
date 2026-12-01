@@ -31,6 +31,7 @@ import { updateDisorderWarning, structureHasFractionalOccupancy } from '../ui/Di
 import { updatePolyhedraFastNotice } from '../ui/PolyhedraFastNotice.js'
 import {
   captureTopology, applyPolyhedraPropertyColors, mergeToleranceHeldPolyhedra, polyhedraToleranceSignature,
+  polyhedraSublatticeActive,
 } from './PolyhedraFrameModule.js'
 
 // Single-flight guard for the async compute. Only one compute runs at a time; any
@@ -1358,6 +1359,9 @@ export function applyFocusToPolyhedra(structure = fileBrowser.selectedStructure)
     const poly = polys[i];
     setPolyFocus(table, i, poly ? getFocusOpacityForPolyhedron(poly, structure) : 1);
   }
+  // Colour by ▸ Sublattice with a pick sets the rest's own opacity (× focus):
+  // setPolyFocus wrote the authored one, so put the rest's back.
+  if (polyhedraSublatticeActive()) applyPolyhedraPropertyColors(table, { upload: false });
   uploadPolyStyles(table);
 }
 
