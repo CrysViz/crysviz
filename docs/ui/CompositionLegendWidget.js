@@ -287,6 +287,9 @@ function collectPolyhedraEntries(structure) {
   const prop = !sub && id && id !== 'style' ? getPolyhedraProperty(id) : null;
   const c3 = new THREE.Color();
   const entries = new Map();
+  // One symbol shape per kind: every row of it is drawn alike (its first
+  // polyhedron's corners), only the colour differs.
+  const kindPoints = new Map();
   for (let i = 0; i < table.n; i++) {
     if (!table.faceCount[i] || !table.visible[i] || table.topo?.hidden?.[i]) continue;
     const poly = polys[i];
@@ -298,10 +301,14 @@ function collectPolyhedraEntries(structure) {
     const key = `poly:${catKey}:${hex}:${alpha.toFixed(2)}`;
     let entry = entries.get(key);
     if (!entry) {
-      const points = [];
-      for (let k = 0; k < table.cn[i]; k++) {
-        const v = 3 * (table.vertStart[i] + k);
-        points.push(/** @type {[number, number, number]} */ ([table.vertXYZ[v], table.vertXYZ[v + 1], table.vertXYZ[v + 2]]));
+      let points = kindPoints.get(catKey);
+      if (!points) {
+        points = [];
+        for (let k = 0; k < table.cn[i]; k++) {
+          const v = 3 * (table.vertStart[i] + k);
+          points.push(/** @type {[number, number, number]} */ ([table.vertXYZ[v], table.vertXYZ[v + 1], table.vertXYZ[v + 2]]));
+        }
+        kindPoints.set(catKey, points);
       }
       entry = {
         key, kind: /** @type {'polyhedron'} */ ('polyhedron'), label: formulaSubscripts(poly?.catLabel ?? 'Polyhedron'),

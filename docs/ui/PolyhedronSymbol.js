@@ -55,28 +55,50 @@ export function polyhedronSymbolShape(points) {
   }
   if (!hull.faces.length) return null;
   const xy = (v) => /** @type {[number, number]} */ ([v.x, v.y]);
-  const front = (f) => f.normal.z > 1e-6;
+  // The hull is triangles: the ones in one plane make one face (a hexagon,
+  // a square), drawn as one polygon — no seams inside it.
+  /** @type {Array<{normal: THREE.Vector3, faces: Set<any>}>} */
+  const groups = [];
+  const groupOf = new Map();
+  for (const face of hull.faces) {
+    let g = groups.find((x) => x.normal.dot(face.normal) > EDGE_COS);
+    if (!g) groups.push(g = { normal: face.normal.clone(), faces: new Set() });
+    g.faces.add(face);
+    groupOf.set(face, g);
+  }
+  const front = (g) => g.normal.z > 1e-6;
   const faces = [];
+  for (const g of groups) {
+    if (!front(g)) continue;
+    // its outline: the half-edges whose twin lies in another face, chained
+    const nextFrom = new Map();
+    for (const f of g.faces) {
+      let e = f.edge;
+      do { if (groupOf.get(e.twin?.face) !== g) nextFrom.set(e.tail(), e); e = e.next; } while (e !== f.edge);
+    }
+    const start = nextFrom.values().next().value;
+    if (!start) continue;
+    const pts = [];
+    let e = start;
+    for (let k = 0; k <= nextFrom.size && e; k++) {
+      pts.push(xy(e.head().point));
+      e = nextFrom.get(e.head());
+      if (e === start) break;
+    }
+    const lit = g.normal.dot(LIGHT);
+    faces.push({ pts, tone: lit > 0.78 ? 0 : lit > 0.42 ? 1 : 2 });
+  }
   const edges = [];
   const seen = new Set();
   for (const face of hull.faces) {
-    if (front(face)) {
-      const pts = [];
-      let e = face.edge;
-      do { pts.push(xy(e.head().point)); e = e.next; } while (e !== face.edge);
-      const lit = face.normal.dot(LIGHT);
-      faces.push({ pts, tone: lit > 0.78 ? 0 : lit > 0.42 ? 1 : 2 });
-    }
     let e = face.edge;
     do {
       const twin = e.twin;
-      const a = e.tail().point, b = e.head().point;
-      const id = [a, b].map((p) => `${p.x.toFixed(5)},${p.y.toFixed(5)},${p.z.toFixed(5)}`).sort().join('|');
-      if (twin && !seen.has(id)) {
-        seen.add(id);
-        const f1 = front(face), f2 = front(twin.face);
-        const crease = face.normal.dot(twin.face.normal) < EDGE_COS;
-        if ((f1 || f2) && (crease || f1 !== f2)) edges.push({ a: xy(a), b: xy(b), outline: f1 !== f2 });
+      if (twin && !seen.has(twin)) {
+        seen.add(e);
+        const g1 = groupOf.get(face), g2 = groupOf.get(twin.face);
+        const f1 = front(g1), f2 = front(g2);
+        if (g1 !== g2 && (f1 || f2)) edges.push({ a: xy(e.tail().point), b: xy(e.head().point), outline: f1 !== f2 });
       }
       e = e.next;
     } while (e !== face.edge);
@@ -137,13 +159,18 @@ function canonicalPose(vs) {
   const toScreen = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), -Math.PI / 2);
   const upScreen = up.clone().applyQuaternion(toScreen);
   const q = new THREE.Quaternion().setFromUnitVectors(upScreen, SCREEN_UP).multiply(toScreen);
-  // Turn about the vertical: the corner farthest from the axis (a corner of
-  // the "equator") goes TURN off straight towards the viewer.
-  let ref = null, far = 1e-6;
-  for (const v of vs) {
-    const w = v.clone().applyQuaternion(q);
-    const r = Math.hypot(w.x, w.z);
-    if (r > far + 1e-6) { far = r; ref = w; }
+  // Turn about the vertical: a corner farthest from the axis (a corner of
+  // the "equator") goes TURN off straight towards the viewer. Of several
+  // equally far (symmetric, or mirror pairs), the one at the smallest
+  // azimuth — the geometry decides, not the order the corners come in, so
+  // equal polyhedra always come out alike.
+  const ws = vs.map((v) => v.clone().applyQuaternion(q));
+  const far = Math.max(...ws.map((w) => Math.hypot(w.x, w.z)));
+  const azimuth = (w) => (Math.atan2(w.x, w.z) + 2 * Math.PI) % (2 * Math.PI);
+  let ref = null;
+  for (const w of ws) {
+    if (far < 1e-9 || Math.hypot(w.x, w.z) < far - 0.02 * radius) continue;
+    if (!ref || azimuth(w) < azimuth(ref) - 1e-6) ref = w;
   }
   const spin = ref ? TURN - Math.atan2(ref.x, ref.z) : TURN;
   const turn = new THREE.Quaternion().setFromAxisAngle(SCREEN_UP, spin);
@@ -192,10 +219,6 @@ export function drawPolyhedronSymbol(canvas, shape, hex, { alpha = 1 } = {}) {
     ctx.closePath();
     ctx.fillStyle = css(tones[f.tone], faceAlpha);
     ctx.fill();
-    // the same colour round each triangle: no hairline seams inside a face
-    ctx.strokeStyle = css(tones[f.tone], faceAlpha);
-    ctx.lineWidth = Math.max(0.6, s / 128);
-    ctx.stroke();
   }
   const ink = mix(base, black, 0.62);
   for (const outline of [false, true]) {
