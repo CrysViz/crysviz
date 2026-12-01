@@ -382,7 +382,9 @@ async function loadText(page, text, name) {
     const sel = document.getElementById('polyhedraColorBy');
     const set = (el, value) => { el.value = value; el.dispatchEvent(new Event('change')); };
     const out = {};
-    out.menuMatches = [...sel.options].filter((o) => o.value !== 'style')
+    // Style and Sublattice are not properties (the category colours; the
+    // categorical sublattice colouring): every other entry is a registry one.
+    out.menuMatches = [...sel.options].filter((o) => o.value !== 'style' && o.value !== 'sublattice')
       .every((o) => o.textContent === getPolyhedraProperty(o.value)?.label && o.title === getPolyhedraProperty(o.value)?.description);
     set(sel, 'rotation');
     await settle(200);

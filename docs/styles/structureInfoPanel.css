@@ -1146,6 +1146,77 @@
   box-shadow: 0 0 0 1px var(--border-color);
 }
 
+/* The first polyhedron row when atoms are listed above it (Show: Both). */
+.comp-legend-row-group {
+  margin-top: calc(6px * var(--legend-scale));
+}
+
+/* Show… in the long-press menu: a picture tile per choice. */
+.comp-legend-chooser {
+  gap: var(--sp-2);
+  padding: var(--sp-2) var(--sp-3);
+}
+
+.comp-legend-chooser-title {
+  font-size: var(--fs-sm);
+  color: var(--fg-2);
+}
+
+.comp-legend-chooser-tiles {
+  display: flex;
+  gap: var(--sp-2);
+}
+
+.comp-legend-chooser-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--sp-1);
+  min-width: 72px;
+  padding: var(--sp-2);
+  border: 1px solid var(--line-1);
+  border-radius: var(--radius-5);
+  background: none;
+  color: var(--fg-1);
+  font-size: var(--fs-md);
+  cursor: pointer;
+}
+
+.comp-legend-chooser-tile:hover,
+.comp-legend-chooser-tile:focus-visible {
+  background: var(--wash-3);
+  outline: none;
+}
+
+.comp-legend-chooser-tile[aria-pressed="true"] {
+  border-color: var(--accent-color);
+  box-shadow: 0 0 0 1px var(--accent-color);
+}
+
+.comp-legend-chooser-option {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-1);
+  font-size: var(--fs-md);
+  color: var(--fg-1);
+  cursor: pointer;
+}
+
+.comp-legend-chooser-option:has(input:disabled) {
+  color: var(--fg-50);
+  cursor: default;
+}
+
+.comp-legend-chooser-icons {
+  display: flex;
+  gap: 2px;
+}
+
+.comp-legend-chooser-icon {
+  width: 32px;
+  height: 32px;
+}
+
 .comp-legend-empty {
   font-size: var(--fs-base);
   color: var(--fg-2);

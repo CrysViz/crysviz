@@ -257,6 +257,65 @@ function transitionPressure() {
     !p4.dhShown && !p4.ev.traces.some((t) => t.name === 'dense (4 atoms)') && !ui4.tableShown
       && ui4.active === 'atom' && ui4.auto === '' && p4.ev.xTitle === 'Volume (Å³/atom)', JSON.stringify([p4.ev.xTitle, ui4.active, ui4.auto]));
 
+  // ---- the saved EOS shown as the main fit: marked, never drawn twice ------------------
+  const rowsUI = () => page.evaluate(() => [...document.querySelectorAll('#cvPanelBody-eos .eos-compare-row')].map((r) => ({
+    name: r.querySelector('.eos-compare-name').textContent, shown: !!r.querySelector('.eos-compare-shown'),
+    disabled: r.querySelector('input').disabled, checked: r.querySelector('input').checked, title: r.title,
+  })));
+  const selectRow = (name) => page.evaluate(async ({ name }) => {
+    const { selectStructure } = await import('./ui/FileBrowswerPanel.js');
+    const rows = [...document.querySelectorAll('#objectTable tbody tr')];
+    selectStructure(rows.findIndex((r) => r.querySelector('.name-inner')?.textContent === name), 0);
+  }, { name });
+  const overlaid = (p, name) => p.ev.traces.some((t) => t.name === name);
+  // the open phase ticked while its own (followed) fit is shown: an overlay
+  await page.evaluate(() => document.querySelector('#cvPanelBody-eos [data-eos-compare-row="1"]').click());
+  await until(plots, (p) => overlaid(p, 'open (2 atoms)'));
+  // selecting its row offers its saved EOS (a fit of the user's own is shown)
+  await selectRow('open (2 atoms)');
+  const offer = await until(() => page.evaluate(() => document.getElementById('eosShowOfferedBtn')?.textContent ?? ''), (t) => !!t);
+  await H.clickById(page, 'eosShowOfferedBtn');
+  const m1 = await until(rowsUI, (rows) => rows[1]?.shown);
+  const p5 = await until(plots, (p) => !overlaid(p, 'open (2 atoms)'));
+  H.check('the shown saved EOS is tagged "shown", its tick box disabled, "already shown as the main fit"',
+    offer === "Show open (2 atoms)'s saved EOS" && m1[1].shown && m1[1].disabled && !m1[1].checked
+      && m1[1].title === 'already shown as the main fit' && !m1[0].shown && !m1[0].disabled, JSON.stringify({ offer, m1 }));
+  H.check('ticked before, it is not drawn a second time as an overlay', !overlaid(p5, 'open (2 atoms)'),
+    JSON.stringify(p5.ev.traces.map((t) => t.name)));
+  await page.evaluate(() => document.querySelector('#cvPanelBody-eos [data-eos-compare-row="0"]').click());
+  const p6 = await until(plots, (p) => overlaid(p, 'dense (4 atoms)'));
+  H.check('another saved row is still drawn as an overlay', overlaid(p6, 'dense (4 atoms)') && !overlaid(p6, 'open (2 atoms)'),
+    JSON.stringify(p6.ev.traces.map((t) => t.name)));
+
+  // the main fit changes to the dense row's saved EOS: the mark moves
+  await selectRow('dense (4 atoms)');
+  const m2 = await until(rowsUI, (rows) => rows[0]?.shown);
+  const p7 = await until(plots, (p) => overlaid(p, 'open (2 atoms)') && !overlaid(p, 'dense (4 atoms)'));
+  H.check('another saved row selected: it replaces the fit at once, the mark moves, and the open phase (still ticked) is an overlay again',
+    m2[0].shown && !m2[1].shown && m2[1].checked && !m2[1].disabled && overlaid(p7, 'open (2 atoms)') && !overlaid(p7, 'dense (4 atoms)'),
+    JSON.stringify({ m2, traces: p7.ev.traces.map((t) => t.name) }));
+
+  // rename: the mark follows; delete: it goes
+  await page.evaluate(async () => {
+    const fb = await import('./ui/FileBrowswerPanel.js');
+    const row = [...document.querySelectorAll('#objectTable tbody tr')].find((r) => r.querySelector('.name-inner')?.textContent === 'dense (4 atoms)');
+    fb.renameRow(row, 'dense phase');
+  });
+  const m3 = await until(rowsUI, (rows) => rows[0]?.name === 'dense phase');
+  H.check('the shown row renamed: the mark follows it', m3[0].name === 'dense phase' && m3[0].shown, JSON.stringify(m3));
+  // deleted while another (plain) row is selected: the selection stays put
+  // (deleting the selected row would select the next one — the open phase's
+  // saved row, which would then show)
+  await selectRow(openNames[0]);
+  await page.waitForTimeout(600);
+  await page.evaluate(() => {
+    const row = [...document.querySelectorAll('#objectTable tbody tr')].find((r) => r.querySelector('.name-inner')?.textContent === 'dense phase');
+    row.querySelector('.delete').click();
+  });
+  const m4 = await until(rowsUI, (rows) => rows.length === 1);
+  H.check('the shown row deleted: the mark goes with it', m4.length === 1 && m4[0].name === 'open (2 atoms)' && !m4[0].shown && !m4[0].disabled,
+    JSON.stringify(m4));
+
   H.check('no page errors', errors.length === 0, errors[0] || '');
   await H.finish(browser);
 })().catch(H.crash);

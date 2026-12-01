@@ -1,7 +1,7 @@
 import { fileBrowser } from '../../../state/store.js';
 import { colorHexToCss, hexToRgba } from '../../../utils/ColorModule.js';
 import { createColorPicker } from '../../ColorPickerModule.js';
-import { setPolyhedronStyles, updatePolyhedraColors, resolvePolyhedronStyle } from '../../../render/index.js';
+import { setPolyhedronStyles, updatePolyhedraColors, polyhedronShownStyle, POLYHEDRA_SHOWN_COLORS } from '../../../render/index.js';
 import { elementAtomNumber, clampOpacity, applyToOtherTrajectoryFrames, wirePressHoldPopup } from './utils.js';
 import { selectPolyhedronFromRow } from '../../SelectAndHighlightModule.js';
 import { createMaterialEditor } from './MaterialEditor.js';
@@ -19,9 +19,10 @@ function safeColor(color) {
 // limits) never rebuilds these rows — refresh in place on the same event,
 // mirroring createIndividualAtomRow/createIndividualBondRow's registries.
 const polyRowSwatchUpdateFunctions = {};
-document.addEventListener('crysviz:colors-changed', () => {
-  Object.values(polyRowSwatchUpdateFunctions).forEach((updateFn) => updateFn());
-});
+const refreshPolyRowSwatches = () => Object.values(polyRowSwatchUpdateFunctions).forEach((updateFn) => updateFn());
+document.addEventListener('crysviz:colors-changed', refreshPolyRowSwatches);
+// Colour by ▸ Sublattice recolours without a style edit (render/PolyhedraModule.js)
+document.addEventListener(POLYHEDRA_SHOWN_COLORS, refreshPolyRowSwatches);
 
 /**
  * Creates a row for one individual polyhedron inside an expanded Poly-tab
@@ -90,8 +91,14 @@ export function createIndividualPolyhedronRow(poly, polyIndex, displayNumber, op
   colorBtn.className = 'atom-editor-button';
   colorBtn.dataset.editorButton = 'color';
   colorBtn.title = `Edit color and alpha for ${poly.catLabel} #${displayNumber}`;
+  // The swatch and the editor show the polyhedron as drawn (Colour by
+  // included: its colour map or sublattice palette, the light rest); an edit
+  // here is the polyhedron's own style, which wins over Colour by.
+  /** @type {null | (() => void)} */
+  let syncEditor = null;
   function updateColorBtnSwatch() {
-    const style = resolvePolyhedronStyle(
+    syncEditor?.();
+    const style = polyhedronShownStyle(
       fileBrowser.selectedStructure, key, catKey, poly.type, poly.centerIndex, poly.colorElem);
     colorBtn.style.background = hexToRgba(safeColor(style.color), 0.8);
   }
@@ -130,7 +137,7 @@ export function createIndividualPolyhedronRow(poly, polyIndex, displayNumber, op
   function buildEditor() {
     // Read when the editor opens, not when the row was built: the swatch kept
     // up with recolours since (crysviz:colors-changed), and so must the editor.
-    const resolved = resolvePolyhedronStyle(
+    const resolved = polyhedronShownStyle(
       structure, key, catKey, poly.type, poly.centerIndex, poly.colorElem);
     const currentColor = safeColor(resolved.color);
     const currentAlpha = clampOpacity(resolved.opacity);
@@ -172,6 +179,16 @@ export function createIndividualPolyhedronRow(poly, polyIndex, displayNumber, op
     }
     alphaSlider.oninput = (e) => applyPolyAlpha(/** @type {any} */ (e.target).value);
     alphaValue.oninput = (e) => applyPolyAlpha(/** @type {any} */ (e.target).value);
+    // The editor follows the polyhedron as drawn (Colour by ▸ Sublattice's
+    // rest, a pick) while open — not the control being dragged.
+    const busy = () => [alphaSlider, alphaValue].includes(/** @type {any} */ (document.activeElement));
+    syncEditor = () => {
+      if (!row.isConnected || busy()) return;
+      const now = polyhedronShownStyle(structure, key, catKey, poly.type, poly.centerIndex, poly.colorElem);
+      const a = clampOpacity(now.opacity);
+      alphaSlider.value = String(a);
+      alphaValue.value = a.toFixed(2);
+    };
 
     // --- Edge styling (color + alpha for this polyhedron's edge lines) ---
     const edgeHeader = document.createElement('div');
@@ -208,6 +225,16 @@ export function createIndividualPolyhedronRow(poly, polyIndex, displayNumber, op
     }
     edgeAlphaSlider.oninput = (e) => applyPolyEdgeAlpha(/** @type {any} */ (e.target).value);
     edgeAlphaValue.oninput = (e) => applyPolyEdgeAlpha(/** @type {any} */ (e.target).value);
+    // the edge alpha follows the drawing too (Sublattice's rest Lines)
+    const syncFace = syncEditor;
+    syncEditor = () => {
+      syncFace?.();
+      if (!row.isConnected || [edgeAlphaSlider, edgeAlphaValue].includes(/** @type {any} */ (document.activeElement))) return;
+      const now = polyhedronShownStyle(structure, key, catKey, poly.type, poly.centerIndex, poly.colorElem);
+      const a = clampOpacity(now.edgeOpacity);
+      edgeAlphaSlider.value = String(a);
+      edgeAlphaValue.value = a.toFixed(2);
+    };
     edgeAlphaRow.appendChild(edgeAlphaLabel);
     edgeAlphaRow.appendChild(edgeAlphaSlider);
     edgeAlphaRow.appendChild(edgeAlphaValue);

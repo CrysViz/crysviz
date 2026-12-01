@@ -29,7 +29,8 @@ import {
 } from '../eos/eosCompare.js';
 import { runEOSScan } from '../eos/eosCompute.js';
 import { setRedrawHandler, setPlotVisible, getShowErrorPlots, getFlipPV } from './EOSPlotsPanel.js';
-import { openPanel, closePanel, getPanel } from './panels/PanelManager.js';
+import { openPanel, closePanel, getPanel, isPanelActive } from './panels/PanelManager.js';
+import { isRestoringKeptStructures, keptRestoreSelection } from './KeepStructures.js';
 import { noticeDialog } from './ConfirmModal.js';
 import { ensureActiveCalculator, snapshotCurrentStructure } from './BackendPanel/AtomisticPanels.js';
 import { mountPotentialNotice, potentialLabel, potentialSource } from '../atomistic/potentialNotice.js';
@@ -89,7 +90,15 @@ const state = {
   structureChecks: null,
   checksRunning: false,
   branchView: false,
+  // The Files row whose saved EOS is the fit shown (showStoredEOS), or null
+  // for any other fit (a data file, loaded structures, a computed scan, a
+  // refit of the saved points in another form): Compare EOS marks it, and
+  // selecting another saved row may replace it (followSavedSelection).
+  savedRow: null,
 };
+/** A fit is running (fitAndDisplay): the user's own work, kept when a
+ *  saved row is selected meanwhile. */
+let fitRunning = false;
 
 /** Above this many points the leave-one-out and branch searches wait for
  *  the Check for jumps button (the parameter checks always run). */
@@ -186,11 +195,39 @@ function toSI(columnData, units) {
 // switch — a click on a plotted frame, too — rebuilds this window's body.
 let statusText = '';
 let dataInfoText = '';
+/** A row whose saved EOS the status line offers to show (one click), or
+ *  null: a saved row was selected while the window shows a fit of the
+ *  user's own, which stays. */
+let statusOffer = null;
 
-function setStatus(container, text) {
+/** Set the status line; `offer` (a row with a saved EOS) adds a "Show
+ *  <row>'s saved EOS" button to it. */
+function setStatus(container, text, offer = null) {
   statusText = text;
-  const el = container.querySelector('.eos-status');
-  if (el) el.textContent = text;
+  statusOffer = offer;
+  renderStatus(container);
+}
+
+/** Draw the status line (text and the offer, while its row is loaded). */
+function renderStatus(container) {
+  const el = container?.querySelector('.eos-status');
+  if (!el) return;
+  el.textContent = statusText;
+  const row = statusOffer && structureShip.container.includes(statusOffer) && savedFitOf(statusOffer) ? statusOffer : null;
+  if (!row) return;
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.id = 'eosShowOfferedBtn';
+  btn.className = 'eos-status-action';
+  btn.textContent = `Show ${row.fileName ?? 'the row'}'s saved EOS`;
+  btn.title = 'Replace the fit shown by the EOS saved with this row';
+  btn.addEventListener('click', () => {
+    showStoredEOS(row).catch((error) => {
+      setStatus(container, `Error: ${error.message}`);
+      console.error(error);
+    });
+  });
+  el.append(' ', btn);
 }
 
 function setPyodideStatus(container, text) {
@@ -366,6 +403,7 @@ function updateTrajectoryButton(container) {
 async function clearShownFit(container) {
   state.pvResult = null;
   state.evResult = null;
+  setSavedRow(null);
   clearChecks();
   container.querySelector('.eos-results').hidden = true;
   setPlotVisible('dh-plot', false);
@@ -396,6 +434,15 @@ function unconvergedStatus(fits) {
  * over while SciPy was busy.
  */
 async function fitAndDisplay(container, { openPlots = true } = {}) {
+  fitRunning = true;
+  try {
+    return await fitAndDisplayInner(container, { openPlots });
+  } finally {
+    fitRunning = false;
+  }
+}
+
+async function fitAndDisplayInner(container, { openPlots = true } = {}) {
   const generation = ++fitGeneration;
   // A dataset is loaded (or re-fit) — open the plots window BEFORE drawing so
   // the plot elements exist and the user sees the result appear.
@@ -448,6 +495,7 @@ async function fitAndDisplay(container, { openPlots = true } = {}) {
 }
 
 async function resetFit(container) {
+  setSavedRow(null);
   state.originalColumnData = null;
   state.volumes = null;
   state.energies = null;
@@ -1036,7 +1084,75 @@ onRowRename(() => {
 });
 // A selection settled (row click, step change, a plot click): the ring moves
 // to the frame on screen, and a followed source re-reads its points.
+// ---- a selected row with a saved EOS ----------------------------------------
+
+/** The selected Files row when it carries a saved EOS, else null. */
+function selectedSavedRow() {
+  const row = structureShip.container[fileBrowser.selectedRowIndex];
+  return row && savedFitOf(row) ? row : null;
+}
+
+// The row the start-up restore of kept structures selected (?experimental)
+// is not the user's pick: its saved EOS does not take the window until the
+// selection has moved once (then selecting it, or any saved row, does).
+let movedSinceRestore = false;
+function heldByRestore(row) {
+  if (isRestoringKeptStructures()) return true;
+  return row === keptRestoreSelection() && !movedSinceRestore;
+}
+/** The row whose saved EOS is being put up (showStoredEOS is async). */
+let showingSaved = null;
+// Deleting a row selects the last one (FileBrowswerPanel.js): that selection
+// is not the user's pick either, and must not swap the fit shown (whose row,
+// if it was the one deleted, just lost its Compare mark).
+let lastRowCount = structureShip.container.length;
+/** The selection now on screen came with a deletion (until the next one). */
+let selectedByDeletion = false;
+
+/**
+ * A row with a saved EOS is selected (or the window opens on one): show its
+ * fit. While the window shows nothing, or another row's saved EOS, it
+ * replaces it at once; while it shows a fit of the user's own (a data file,
+ * loaded structures, a computed scan — also while it is being fitted), that
+ * fit stays and the status line offers this row's saved EOS in one click.
+ * A closed window waits until it is opened. A selection that came with a
+ * deletion takes over nothing until the window is opened again (`opening`).
+ * @param {{opening?: boolean}} [options]
+ */
+function followSavedSelection({ opening = false } = {}) {
+  const row = selectedSavedRow();
+  const body = builtBody();
+  if (!row || !body || !isPanelActive('eos') || heldByRestore(row)) return;
+  if (selectedByDeletion && !opening) return;
+  if (row === state.savedRow || row === showingSaved) return;
+  const ownFit = !state.savedRow && (fitRunning || !!(state.evResult || state.pvResult));
+  if (ownFit) {
+    if (statusOffer !== row) {
+      setStatus(body, `${row.fileName ?? 'This row'} has a saved EOS; the fit shown stays.`, row);
+    }
+    return;
+  }
+  showingSaved = row;
+  showStoredEOS(row).catch((error) => {
+    setStatus(body, `Error: ${error.message}`);
+    console.error(error);
+  }).finally(() => { if (showingSaved === row) showingSaved = null; });
+}
+
+/** The EOS window was opened (expanded): a selected saved row shows. */
+export function eosWindowOpened() {
+  setTimeout(() => followSavedSelection({ opening: true }), 0);
+}
+
 onActiveStructureChange(() => {
+  const selectedRow = structureShip.container[fileBrowser.selectedRowIndex];
+  const restored = keptRestoreSelection();
+  if (restored && selectedRow !== restored && !isRestoringKeptStructures()) movedSinceRestore = true;
+  selectedByDeletion = structureShip.container.length < lastRowCount;
+  lastRowCount = structureShip.container.length;
+  // A row with a saved EOS shows it (or is offered, see followSavedSelection)
+  // — when the user selected it, not when a deletion did.
+  followSavedSelection();
   // The source counts and "Show saved EOS" follow the selected row; Create
   // EOS trajectory turns off once a fitted row is gone.
   updateStructControls();
@@ -1488,10 +1604,28 @@ function compareEntries() {
       compare.colors.delete(c);
     }
   }
-  return [...compare.checked].map((container) => ({
+  // The row whose saved EOS is the fit shown is drawn once, as that fit: no
+  // overlay of it on top (it stays ticked, and comes back as an overlay
+  // when another fit takes over).
+  const shown = shownSavedRow();
+  return [...compare.checked].filter((container) => container !== shown).map((container) => ({
     container, id: compareIdOf(container), fit: savedFitOf(container), name: container.fileName ?? 'EOS',
     color: compare.colors.get(container), nAtoms: atomCountOf(container),
   }));
+}
+
+/** The row whose saved EOS is the fit shown, while it is loaded; else null. */
+function shownSavedRow() {
+  const row = state.savedRow;
+  return row && structureShip.container.includes(row) && savedFitOf(row) ? row : null;
+}
+
+/** Remember which row the fit shown came from (null: none) and move the
+ *  Compare list's "shown" mark. */
+function setSavedRow(row) {
+  if (state.savedRow === row) return;
+  state.savedRow = row;
+  renderCompare();
 }
 
 /** The first overlay colour not in use. */
@@ -1595,15 +1729,20 @@ function renderCompare(body = builtBody()) {
   const count = body.querySelector('.eos-compare-count');
   if (count) count.textContent = compareRows.length ? ` (${compareRows.length} saved)` : '';
   const list = box.querySelector('.eos-compare-list');
+  const shown = shownSavedRow();
   list.innerHTML = compareRows.length ? compareRows.map((c, i) => {
     const fit = savedFitOf(c);
-    const on = compare.checked.has(c);
+    const isShown = c === shown;
+    // The fit shown is this row's saved EOS: drawn already, not again.
+    const on = compare.checked.has(c) && !isShown;
     const atoms = atomCountOf(c);
     const meta = [eosForm(fit.form).short, atoms ? `${atoms} atoms` : null, `${fit.volumes.length} points`].filter(Boolean).join(' · ');
-    return `<label class="eos-compare-row" title="Draw this saved EOS over the fit shown">`
-      + `<input type="checkbox" data-eos-compare-row="${i}"${on ? ' checked' : ''}>`
+    const title = isShown ? 'already shown as the main fit' : 'Draw this saved EOS over the fit shown';
+    return `<label class="eos-compare-row${isShown ? ' is-shown' : ''}" title="${title}">`
+      + `<input type="checkbox" data-eos-compare-row="${i}"${on ? ' checked' : ''}${isShown ? ' disabled' : ''}>`
       + `<span class="eos-compare-swatch"${on ? ` style="background:${compare.colors.get(c)}"` : ''}></span>`
       + `<span class="eos-compare-name">${escapeHtml(c.fileName ?? 'EOS')}</span>`
+      + `${isShown ? '<span class="eos-compare-shown">shown</span>' : ''}`
       + `<span class="eos-compare-meta">${escapeHtml(meta)}</span></label>`;
   }).join('') : '<div class="eos-compare-empty">No saved EOS loaded: make one with Create EOS trajectory…, or open a .crysviz session that has one.</div>';
   for (const b of box.querySelectorAll('[data-eos-norm]')) {
@@ -1783,6 +1922,8 @@ export async function showStoredEOS(container) {
   state.evResult = fit.evResult;
   state.sourceLabel = fit.source;
   state.nAtoms = atomCountOf(container);
+  // Before the plots are drawn: Compare EOS draws no overlay of this row.
+  setSavedRow(container);
   setFramePoints(fit.volumes.map((_, step) => ({ container, step })),
     fit.names ?? fit.volumes.map((_, k) => `frame ${k + 1}`));
   // The reference data saved with it replace the window's; without any,
@@ -2324,7 +2465,10 @@ export function addEOSPanel(target = 'cvPanelBody-eos') {
   // The Checks list (warnings, Fit two branches, …) of the fit shown.
   renderChecks();
   if (dataInfoText) setDataInfo(container, dataInfoText);
-  if (statusText) setStatus(container, statusText);
+  if (statusText) renderStatus(container);
+  // Built (a rebuild for a new selection, or the first opening): a selected
+  // saved row shows its fit, by the same rules.
+  setTimeout(followSavedSelection, 0);
 }
 
 export function removeEOSPanel() {

@@ -1,4 +1,4 @@
-import { app, general, groups, measurements, fileBrowser, structureShip } from '../state/store.js';
+import { app, general, groups, measurements, fileBrowser, structureShip, capturePolyhedraColourState, applyPolyhedraColourState } from '../state/store.js';
 
 /** Deep copy of a sparse style-store object, or undefined when empty/absent
  *  (keeps captured sessions small). */
@@ -563,6 +563,7 @@ export function captureState({
   // Site occupancies of the viewed structure for the frame-less capture (the
   // frames carry their own).
   const viewedSpecies = frames ? null : siteSpeciesRecord(structure.atoms.map(a => a.species));
+  const polyhedraColour = capturePolyhedraColourState();
 
   return {
     version: '2.18',
@@ -573,6 +574,9 @@ export function captureState({
     // Optional, .crysviz only: the EOS fit an EOS trajectory carries. Older
     // versions ignore the key and load the frames.
     ...(eosRecord ? { eos: eosRecord } : {}),
+    // Optional: Polyhedra ▸ Colour by ▸ Sublattice with its palette, rest,
+    // edges and pick (only while it is on; older versions ignore the key).
+    ...(polyhedraColour ? { polyhedraColor: polyhedraColour } : {}),
     // State v2.17+: the trajectory plot's series (NaN gaps saved as null).
     ...(containerSeries ? { plotSeries: containerSeries } : {}),
     // State v2.18+: the trajectory's run records (settings and outcome of each
@@ -1857,6 +1861,10 @@ function applySharedStateHeld(state, fileName, diskStore = null) {
   // Apply display/style settings before loading so parsePOSCAR renders with them
   applyDisplaySettings(state.display);
   applyStyleSettings(state.style);
+  // Colour by ▸ Sublattice (a session saved with it on): set before the
+  // polyhedra are built, so the first build draws it. Without the key the
+  // window's Colour by stays as it is.
+  applyPolyhedraColourState(state.polyhedraColor);
 
   // A saved trajectory carries every frame in `frames`; older single-frame
   // files (and the share-URL) carry only `structure`. New .crysviz files omit

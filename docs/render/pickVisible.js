@@ -4,8 +4,11 @@
 // polyhedron was picked as readily as a visible one, and an atom anywhere
 // along the ray used to beat a bond in front of it. pickScene() ranks the
 // hits the way the picture does:
-//   - instances at or below PICK_MIN_ALPHA, zero-scaled (hidden) instances and
-//     atoms behind an active cut plane are not pickable at all;
+//   - instances at or below PICK_MIN_ALPHA, zero-scaled (hidden) instances,
+//     atoms behind an active cut plane and whole meshes that are not shown
+//     (Show Atoms off: the mesh stays, hidden) are not pickable at all — a
+//     raycast does not look at .visible, so a see-through polyhedron
+//     double-clicked with the atoms off used to select the atom inside it;
 //   - atoms and bonds compete by distance — the nearer visible one wins;
 //   - a polyhedron face at PICK_OPAQUE_ALPHA or above occludes everything
 //     behind it (it is picked itself); a see-through face never hides an atom
@@ -25,6 +28,12 @@ export const PICK_OPAQUE_ALPHA = 0.999; // from here: a polyhedron face occludes
 export function instanceAlpha(mesh, i) {
   const attr = mesh?.geometry?.attributes?.instanceOpacity;
   return (attr ? attr.getX(i) : 1) * (mesh?.material?.opacity ?? 1);
+}
+
+/** Whether an object is shown: it and every parent visible. */
+function shownInScene(obj) {
+  for (let o = obj; o; o = o.parent) if (o.visible === false) return false;
+  return true;
 }
 
 /** Whether atom instance i is drawn: scaled, visible alpha, not cut away. */
@@ -64,8 +73,8 @@ export function isBondInstanceVisible(mesh, i) {
  */
 export function pickScene(raycaster, { atoms = true, bonds = true, polyhedra = true } = {}) {
   const cutPlanes = activeAtomCutPlanes();
-  const atomsMesh = groups.atomsMesh;
-  const bondsMesh = groups.bondsMesh;
+  const atomsMesh = shownInScene(groups.atomsMesh) ? groups.atomsMesh : null;
+  const bondsMesh = shownInScene(groups.bondsMesh) ? groups.bondsMesh : null;
   /** @type {{kind: 'atom'|'bond'|'polyhedron', hit: any}|null} */
   let first = null; // the nearest visible atom or bond
   if (atoms && atomsMesh) {

@@ -95,6 +95,7 @@ import {
   setPolyColorRGB, uploadPolyStyles, polyPaintOverride,
 } from './PolyhedraMesh.js';
 import { colorMapTable, colorBin } from './ColorMapBins.js';
+import { sublatticeColouring } from '../model/polyhedraSublattice.js';
 import { bondBreakTolerance, cutoffSignature, TOLERANCE_LENGTH_LIMIT } from './BondBreakTolerance.js';
 import { requestRender } from './AnimateModule.js';
 import { compactActive, cornerKey, mergeCorners, reservedCorners, cageHeld } from '../model/bondBreakTolerance.js';
@@ -1006,6 +1007,332 @@ const srgbToLinear = (c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) **
 const NO_VALUE_GREY = srgbToLinear(0x80 / 255);
 const EDGE_GREY = srgbToLinear(0x55 / 255);
 
+// ---------------------------------------------------------------- sublattice
+
+/** Colour by ▸ Sublattice palettes (data colours, sRGB). twoHues pairs a dark
+ *  and a light shade per hue: LaH10's corner and (½, ½, 0) sublattices fill
+ *  the (001) layers at z = 0, 1 (blues), the other two those in between
+ *  (browns), so each layer is a light/dark checkerboard of one hue. */
+export const SUBLATTICE_PALETTES = {
+  twoHues: { label: 'Two hues', colours: ['#4A78A8', '#A3C6EC', '#B86A3A', '#F5C9A0', '#3F7F5A', '#A8D5B5', '#7A5A9A', '#CDB8E3'] },
+  earth: { label: 'Earth tones', colours: ['#557A95', '#C8553D', '#8AA29E', '#E9C46A', '#7D5A7A', '#B5893B', '#3F7F7A', '#C9898A'] },
+  okabeIto: { label: 'Okabe–Ito', colours: ['#0072B2', '#E69F00', '#009E73', '#CC79A7', '#56B4E9', '#D55E00', '#F0E442', '#999999'] },
+};
+
+/** The CrysViz colour maps offered for the sublattices ('map:<name>' in
+ *  general.polyhedraSublatticePalette), sampled to as many colours as the
+ *  structure needs — any number of sublattices gets distinct colours. */
+export const SUBLATTICE_COLOR_MAPS = {
+  viridis: 'Viridis', batlow: 'Batlow', managua: 'Managua', spectralR: 'Spectral R',
+  hawaii: 'Hawaii', plasma: 'Plasma', heatmap: 'Heatmap', jet: 'Jet',
+};
+
+/** n colours of a fixed palette: its own first, then lighter and darker
+ *  variants of them (never the same colour twice). */
+function extendPalette(colours, n) {
+  const out = colours.slice(0, n);
+  for (let c = out.length; c < n; c++) {
+    const round = Math.floor(c / colours.length); // 1, 2, …
+    const [r, g, b] = hexToSrgb(colours[c % colours.length]);
+    const w = Math.min(0.75, 0.38 * Math.ceil(round / 2));
+    const t = round % 2 ? 1 : 0; // odd rounds lighter, even darker
+    const to = (x) => Math.round((x + (t - x) * w) * 255).toString(16).padStart(2, '0');
+    out.push(`#${to(r)}${to(g)}${to(b)}`.toUpperCase());
+  }
+  return out;
+}
+
+/** n colours of a colour map, evenly spaced, short of its ends (a map's
+ *  extremes are often near black or white). */
+function sampleColorMap(name, n) {
+  const table = colorMapTable(name);
+  if (!table.n) return extendPalette(SUBLATTICE_PALETTES.twoHues.colours, n);
+  const out = [];
+  for (let k = 0; k < n; k++) {
+    const t = n === 1 ? 0.5 : 0.08 + 0.84 * (k / (n - 1));
+    out.push(table.hex[Math.round(t * (table.n - 1))].toUpperCase());
+  }
+  return out;
+}
+
+/**
+ * n colours (hex strings) of a sublattice palette id: one of
+ * SUBLATTICE_PALETTES, 'map:<colour map>', or 'custom' (the colours changed
+ * in the legend, general.polyhedraSublatticeCustom).
+ * @param {string} id
+ * @param {number} [n] how many (default: the palette's own length, 8 for a map)
+ */
+export function sublatticePaletteColours(id, n) {
+  if (id === 'custom') {
+    const custom = general.polyhedraSublatticeCustom;
+    if (Array.isArray(custom) && custom.length) return extendPalette(custom, Math.max(n ?? custom.length, 1));
+    id = 'twoHues';
+  }
+  if (typeof id === 'string' && id.startsWith('map:') && id.slice(4) in SUBLATTICE_COLOR_MAPS) {
+    return sampleColorMap(id.slice(4), Math.max(n ?? 8, 1));
+  }
+  const fixed = (SUBLATTICE_PALETTES[id] ?? SUBLATTICE_PALETTES.twoHues).colours;
+  return extendPalette(fixed, Math.max(n ?? fixed.length, 1));
+}
+
+/** The palette in use, n colours (hex strings). */
+export function polyhedraSublatticePalette(n) {
+  return sublatticePaletteColours(general.polyhedraSublatticePalette, n);
+}
+
+const hexToSrgb = (hex) => {
+  const v = parseInt(hex.slice(1), 16);
+  return [((v >> 16) & 255) / 255, ((v >> 8) & 255) / 255, (v & 255) / 255];
+};
+const hexToLinear = (hex) => hexToSrgb(hex).map(srgbToLinear);
+
+// Picked sublattices: the other cages drawn light. Tinted: the cage's own
+// colour mixed towards white (in sRGB), the edges a little less, so a glass
+// of each sublattice's hue; grey: one light grey, the edges a mid grey.
+const REST_TINT_FACE = 0.6, REST_TINT_EDGE = 0.3;
+const REST_GREY = srgbToLinear(0xc8 / 255);
+const REST_EDGE_GREY = srgbToLinear(0x8c / 255);
+const tintLinear = (hex, t) => hexToSrgb(hex).map((c) => srgbToLinear(c + (1 - c) * t));
+const unit = (x, fallback) => (Number.isFinite(Number(x)) ? Math.min(1, Math.max(0, Number(x))) : fallback);
+
+/** Is Colour by ▸ Sublattice on? */
+export function polyhedraSublatticeActive() {
+  return general.polyhedraColor === 'sublattice';
+}
+
+// The colouring of the structure last coloured, kept per polyhedron site (its
+// groupKey): rebuilds and frames of the same structure keep their colours.
+/** @type {null | {structure: any, siteOf: Map<string, number>, home: number[][], res: any, kindLabel: string[]}} */
+let sublatticeCache = null;
+
+/** Sites (one per groupKey) of the table's polyhedra, the colouring, and per
+ *  row its site and cell. Reuses the cached colouring while the structure
+ *  and its sites are the same. */
+function sublatticeRows(table, topo) {
+  const structure = topo.structure;
+  const atoms = structure?.atoms;
+  if (!atoms?.length || !structure.lattice) return null;
+  const atomFrac = atoms.map((a) => a.position); // fractional
+  const elements = structure.elements ?? [];
+  const n = table.n;
+  const polys = topo.model?.polyhedra ?? [];
+  const rowCentre = (i) => {
+    const c = table.centerIndex[i];
+    const u = [topo.centerU[3 * i], topo.centerU[3 * i + 1], topo.centerU[3 * i + 2]];
+    if (c < 0) return u;
+    // the centre atom's image nearest the corners' centroid (the key's shift)
+    const p = atomFrac[c];
+    return [0, 1, 2].map((k) => p[k] + Math.round(u[k] - p[k]));
+  };
+  let cache = sublatticeCache;
+  const fresh = !cache || cache.structure !== structure
+    || [...Array(n).keys()].some((i) => !topo.skip[i] && table.groupKey[i] && !cache.siteOf.has(table.groupKey[i]));
+  if (fresh) {
+    const siteOf = new Map(), home = [], sites = [], kinds = [], kindLabel = [];
+    for (let i = 0; i < n; i++) {
+      const gk = table.groupKey[i];
+      if (topo.skip[i] || !gk || siteOf.has(gk)) continue;
+      const c = table.centerIndex[i];
+      const centre = rowCentre(i);
+      const h = c >= 0 ? atomFrac[c].slice() : centre.map((x) => x - Math.floor(x));
+      const d = centre.map((x, k) => Math.round(x - h[k]));
+      const verts = [];
+      const vs = table.vertStart[i];
+      for (let k = 0; k < table.cn[i]; k++) {
+        const v = vs + k, src = topo.vertSrc[v];
+        const p = atomFrac[src];
+        if (!p) continue;
+        const cell = [0, 1, 2].map((q) => Math.round(topo.vertU[3 * v + q] - p[q]) - d[q]);
+        verts.push({ src, cell });
+      }
+      siteOf.set(gk, sites.length);
+      home.push(h);
+      sites.push({ centre: h, verts });
+      const kind = c >= 0 ? `el:${elements[c]}` : `cage:${table.catKey[i]}`;
+      kinds.push(kind);
+      if (!kindLabel.includes(kind)) kindLabel.push(kind);
+    }
+    const res = sublatticeColouring({ lattice: structure.lattice, atomFrac, atomSpecies: elements, sites, kinds });
+    const labels = new Map();
+    for (let i = 0; i < n; i++) {
+      const gk = table.groupKey[i];
+      const kind = table.centerIndex[i] >= 0 ? `el:${elements[table.centerIndex[i]]}` : `cage:${table.catKey[i]}`;
+      if (gk && !labels.has(kind)) labels.set(kind, table.centerIndex[i] >= 0 ? elements[table.centerIndex[i]] : (polys[i]?.catLabel || 'Cage'));
+    }
+    cache = sublatticeCache = { structure, siteOf, home, res, kindLabel: res.kindOfColour.map((k) => labels.get(k) ?? String(k)) };
+  }
+  const colour = new Int16Array(n).fill(-1);
+  for (let i = 0; i < n; i++) {
+    if (topo.skip[i]) continue;
+    const s = cache.siteOf.get(table.groupKey[i]);
+    if (s === undefined) continue;
+    const centre = rowCentre(i);
+    const d = centre.map((x, k) => Math.round(x - cache.home[s][k]));
+    colour[i] = cache.res.colourOf(s, d);
+  }
+  return { colour, res: cache.res, kindLabel: cache.kindLabel };
+}
+
+/** What Colour by ▸ Sublattice shows (the legend): per colour its hex, its
+ *  kind (centre element or cage type), how many drawn polyhedra have it and
+ *  whether it is picked; how many single polyhedra are picked from the
+ *  selection, and whether anything is picked; null when it is off or
+ *  nothing is drawn. */
+export function polyhedraSublatticeInfo() {
+  const table = currentTable();
+  const rows = polyhedraSublatticeActive() ? table?.topo?.sublattice : null;
+  if (!rows) return null;
+  const palette = polyhedraSublatticePalette(rows.res.colourCount);
+  const counts = new Array(rows.res.colourCount).fill(0);
+  for (let i = 0; i < table.n; i++) {
+    const c = rows.colour[i];
+    if (c >= 0 && table.faceCount[i] && !table.topo.hidden[i]) counts[c]++;
+  }
+  const picked = sublatticePick(rows.res.colourCount);
+  const pickedKeys = sublatticePickKeys(table);
+  let pickedPolyhedra = 0;
+  for (let i = 0; pickedKeys && i < table.n; i++) {
+    if (table.faceCount[i] && !table.topo.hidden[i] && pickedKeys.has(table.key[i])) pickedPolyhedra++;
+  }
+  return {
+    colours: counts.map((count, c) => ({
+      hex: palette[c % palette.length], kind: rows.kindLabel[c], count, picked: !!picked?.has(c),
+    })),
+    pickedPolyhedra, picking: !!(picked || pickedKeys),
+    index: rows.res.index, regular: rows.res.regular, orbits: rows.res.orbitCount, links: rows.res.links,
+  };
+}
+
+/** The table rows' own styles (structure.polyhedraUserStyles: the Structure
+ *  window's per-polyhedron Edit and the selection bar), or null when no
+ *  polyhedron has one. An own colour, alpha, edge colour or edge alpha wins
+ *  over Colour by (its colour map or sublattice palette, and the light rest):
+ *  what is set by hand on a polyhedron is what is drawn. */
+function ownStyles(topo) {
+  const own = topo.structure?.polyhedraUserStyles;
+  if (!own) return null;
+  for (const k in own) if (own[k]) return own; // any entry at all
+  return null;
+}
+
+/** The single polyhedra picked from the selection (From selection), as keys,
+ *  when at least one of them is drawn; else null. */
+function sublatticePickKeys(table) {
+  const keys = general.polyhedraSublatticePickKeys;
+  if (!Array.isArray(keys) || !keys.length) return null;
+  const set = new Set(keys);
+  for (let i = 0; i < table.n; i++) if (table.faceCount[i] && set.has(table.key[i])) return set;
+  return null;
+}
+
+/** The picked colours of Colour by ▸ Sublattice that this colouring has
+ *  (null: none picked, every sublattice in its colour). */
+function sublatticePick(colourCount) {
+  const pick = general.polyhedraSublatticePick;
+  if (!Array.isArray(pick) || !pick.length) return null;
+  const set = new Set(pick.filter((c) => Number.isInteger(c) && c >= 0 && c < colourCount));
+  return set.size ? set : null;
+}
+
+/**
+ * Colour the drawn polyhedra by sublattice (Colour by ▸ Sublattice). With
+ * picked sublattices (general.polyhedraSublatticePick) or picked single
+ * polyhedra (…PickKeys, from the selection) every polyhedron not picked is
+ * drawn light, at the rest's own face and line opacity times the
+ * focus-region factor; every other row keeps its authored opacity (× focus). The styles
+ * are written fresh before every restyle, so leaving the mode or the pick
+ * needs no undo here.
+ */
+function applySublatticeColors(table, upload) {
+  const topo = table.topo;
+  if (!topo.sublattice) topo.sublattice = sublatticeRows(table, topo);
+  const rows = topo.sublattice;
+  if (!rows) return false;
+  const hexes = polyhedraSublatticePalette(rows.res.colourCount);
+  const palette = hexes.map(hexToLinear);
+  const picked = sublatticePick(rows.res.colourCount);
+  const pickedKeys = sublatticePickKeys(table);
+  const picking = !!(picked || pickedKeys);
+  const tinted = general.polyhedraSublatticeRest !== 'grey';
+  const restFace = picking && hexes.map((h) => (tinted ? tintLinear(h, REST_TINT_FACE) : [REST_GREY, REST_GREY, REST_GREY]));
+  const restEdge = picking && hexes.map((h) => (tinted ? tintLinear(h, REST_TINT_EDGE) : [REST_EDGE_GREY, REST_EDGE_GREY, REST_EDGE_GREY]));
+  const restFaceAlpha = unit(general.polyhedraSublatticeRestFaces, 0.2);
+  const restLineAlpha = unit(general.polyhedraSublatticeRestLines, 0.5);
+  const edges = general.polyhedraSublatticeEdges;
+  const edgeMode = edges === 'property' ? 1 : edges === 'style' ? 2 : 0; // 0: grey
+  const fc = table.color, ec = table.edgeColor, style = topo.styleColor, styleEdge = topo.styleEdgeColor;
+  const own = ownStyles(topo);
+  // Which rows are drawn as the rest (the Composition legend reads it, so it
+  // names them as the view draws them — a From-selection pick included).
+  if (!(rows.rest instanceof Uint8Array) || rows.rest.length !== table.n) rows.rest = new Uint8Array(table.n);
+  rows.rest.fill(0);
+  for (let i = 0; i < table.n; i++) {
+    const o = 3 * i, c = rows.colour[i];
+    if (c < 0) {
+      setPolyColorRGB(table, i, style[o], style[o + 1], style[o + 2], false);
+      ec[o] = styleEdge[o]; ec[o + 1] = styleEdge[o + 1]; ec[o + 2] = styleEdge[o + 2];
+      continue;
+    }
+    const rest = picking && !picked?.has(c) && !pickedKeys?.has(table.key[i]);
+    if (rest) rows.rest[i] = 1;
+    if (rest) {
+      const [r, g, b] = restFace[c % hexes.length], [er, eg, eb] = restEdge[c % hexes.length];
+      fc[o] = r; fc[o + 1] = g; fc[o + 2] = b;
+      ec[o] = er; ec[o + 1] = eg; ec[o + 2] = eb;
+      table.opacity[i] = restFaceAlpha * table.focus[i];
+      table.edgeOpacity[i] = restLineAlpha * table.focus[i];
+    } else {
+      table.opacity[i] = table.baseOpacity[i] * table.focus[i];
+      table.edgeOpacity[i] = table.baseEdgeOpacity[i] * table.focus[i];
+      const [r, g, b] = palette[c % palette.length];
+      fc[o] = r; fc[o + 1] = g; fc[o + 2] = b;
+      if (edgeMode === 1) { ec[o] = r; ec[o + 1] = g; ec[o + 2] = b; }
+      else if (edgeMode === 2) { ec[o] = styleEdge[o]; ec[o + 1] = styleEdge[o + 1]; ec[o + 2] = styleEdge[o + 2]; }
+      else { ec[o] = EDGE_GREY; ec[o + 1] = EDGE_GREY; ec[o + 2] = EDGE_GREY; }
+    }
+    // A polyhedron's own style wins (the style arrays hold it, resolved).
+    const mine = own?.[table.key[i]];
+    if (mine) {
+      if (mine.color != null) { fc[o] = style[o]; fc[o + 1] = style[o + 1]; fc[o + 2] = style[o + 2]; }
+      if (mine.edgeColor != null) { ec[o] = styleEdge[o]; ec[o + 1] = styleEdge[o + 1]; ec[o + 2] = styleEdge[o + 2]; }
+      if (mine.alpha != null) table.opacity[i] = table.baseOpacity[i] * table.focus[i];
+      if (mine.edgeAlpha != null) table.edgeOpacity[i] = table.baseEdgeOpacity[i] * table.focus[i];
+    }
+    // the hovered sublattice: cyan edges, fully drawn (over everything above)
+    if (c === sublatticeHover) {
+      ec[o] = HOVER_EDGE[0]; ec[o + 1] = HOVER_EDGE[1]; ec[o + 2] = HOVER_EDGE[2];
+      table.edgeOpacity[i] = table.focus[i];
+    }
+  }
+  if (upload) uploadPolyStyles(table);
+  return true;
+}
+
+// Hovering a sublattice's row in the Polyhedra window: its polyhedra's edges
+// in the focus-peaking cyan (render/FocusPlaneModule.js), at full opacity —
+// apart from the selection's orange glow, which stays as it is.
+const HOVER_EDGE = hexToLinear('#00D4FF');
+let sublatticeHover = -1;
+
+/** Highlight sublattice (colour) c's edges, or none (null). Restyles at
+ *  once; true when that changed anything drawn (the caller renders). */
+export function setPolyhedraSublatticeHover(c) {
+  const v = Number.isInteger(c) && c >= 0 ? c : -1;
+  if (v === sublatticeHover) return false;
+  sublatticeHover = v;
+  return restylePolyhedraSublattice();
+}
+
+/** Re-apply Colour by ▸ Sublattice to the drawn polyhedra and upload (a
+ *  legend colour, the pick, the rest's settings): no style rewrite, so it is
+ *  cheap enough for every move of a colour picker or slider. The caller
+ *  requests the render. */
+export function restylePolyhedraSublattice() {
+  const table = currentTable();
+  if (!table?.topo || !polyhedraSublatticeActive() || polyPaintOverride()) return false;
+  return applySublatticeColors(table, true);
+}
+
 /**
  * Colour the drawn polyhedra by the active property (see the header). The
  * style colours are kept per row (`saveStyle`, right after the styles were
@@ -1022,6 +1349,10 @@ export function applyPolyhedraPropertyColors(table = currentTable(), { upload = 
   if (saveStyle) {
     topo.styleColor.set(table.color);
     topo.styleEdgeColor.set(table.edgeColor);
+  }
+  if (polyhedraSublatticeActive()) {
+    if (polyPaintOverride()) return false;
+    return applySublatticeColors(table, upload);
   }
   if (!polyhedraPropertyColorActive() || !topo.propTable) return false;
   if (polyPaintOverride()) return false; // disco mode owns the colours meanwhile
@@ -1049,6 +1380,7 @@ export function applyPolyhedraPropertyColors(table = currentTable(), { upload = 
   const edges = general.polyhedraColorEdges;
   const edgeMode = edges === 'property' ? 1 : edges === 'style' ? 2 : 0; // 0: grey
   const fc = table.color, ec = table.edgeColor;
+  const own = ownStyles(topo);
   for (let i = 0; i < table.n; i++) {
     const x = values[i], o = 3 * i;
     let r, g, b;
@@ -1067,6 +1399,10 @@ export function applyPolyhedraPropertyColors(table = currentTable(), { upload = 
     if (edgeMode === 1) { ec[o] = r; ec[o + 1] = g; ec[o + 2] = b; }
     else if (edgeMode === 2) { ec[o] = styleEdge[o]; ec[o + 1] = styleEdge[o + 1]; ec[o + 2] = styleEdge[o + 2]; }
     else { ec[o] = EDGE_GREY; ec[o + 1] = EDGE_GREY; ec[o + 2] = EDGE_GREY; }
+    // a polyhedron's own colour wins over the colour map
+    const mine = own?.[table.key[i]];
+    if (mine?.color != null) { fc[o] = style[o]; fc[o + 1] = style[o + 1]; fc[o + 2] = style[o + 2]; }
+    if (mine?.edgeColor != null) { ec[o] = styleEdge[o]; ec[o + 1] = styleEdge[o + 1]; ec[o + 2] = styleEdge[o + 2]; }
   }
   if (upload) uploadPolyStyles(table);
   stats.lastColorMs = performance.now() - t0;

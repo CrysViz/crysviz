@@ -31,6 +31,7 @@ import { updateDisorderWarning, structureHasFractionalOccupancy } from '../ui/Di
 import { updatePolyhedraFastNotice } from '../ui/PolyhedraFastNotice.js'
 import {
   captureTopology, applyPolyhedraPropertyColors, mergeToleranceHeldPolyhedra, polyhedraToleranceSignature,
+  polyhedraSublatticeActive,
 } from './PolyhedraFrameModule.js'
 
 // Single-flight guard for the async compute. Only one compute runs at a time; any
@@ -325,6 +326,45 @@ export function resolvePolyhedronStyle(structure, key, catKey, type, centerIndex
     edgeColor: ind?.edgeColor ?? cat?.edgeColor ?? el?.edgeColor ?? EDGE_COLOR,
     edgeOpacity: clamp01(ind?.edgeAlpha ?? cat?.edgeAlpha ?? el?.edgeAlpha ?? EDGE_OPACITY),
   };
+}
+
+/**
+ * The style one polyhedron is DRAWN with: resolvePolyhedronStyle, except that
+ * while Colour by is on (a property's colour map, Sublattice and its light
+ * rest) the colours and alphas come from the drawn table — so the Structure
+ * window and the selection bar show what is on screen. Alphas are before the
+ * focus-region factor, as the styles are. Not drawn: the resolved style.
+ */
+export function polyhedronShownStyle(structure, key, catKey, type, centerIndex, colorElem) {
+  const style = resolvePolyhedronStyle(structure, key, catKey, type, centerIndex, colorElem);
+  if (general.polyhedraColor === 'style' || !key) return style;
+  const table = polyhedraTable();
+  const i = polyIndexOfKey(table, key);
+  if (i < 0 || !table.faceCount[i] || table.topo?.structure !== structure) return style;
+  const f = table.focus[i];
+  return {
+    ...style,
+    color: polyColorHex(table, i),
+    edgeColor: polyColorHex(table, i, true),
+    opacity: f > 0 ? clamp01(table.opacity[i] / f) : style.opacity,
+    edgeOpacity: f > 0 ? clamp01(table.edgeOpacity[i] / f) : style.edgeOpacity,
+  };
+}
+
+// The drawn polyhedra colours changed without a style edit (Colour by ▸
+// Sublattice: a legend colour, the pick, the rest): the Structure window's
+// swatches follow. Lighter than crysviz:colors-changed (which also rebuilds
+// the inspectors), and at most once a frame — a colour picker drag fires it
+// per move.
+export const POLYHEDRA_SHOWN_COLORS = 'crysviz:polyhedra-shown-colors';
+let shownColorsQueued = false;
+export function notifyPolyhedraShownColors() {
+  if (shownColorsQueued) return;
+  shownColorsQueued = true;
+  requestAnimationFrame(() => {
+    shownColorsQueued = false;
+    document.dispatchEvent(new CustomEvent(POLYHEDRA_SHOWN_COLORS));
+  });
 }
 
 // Framework bond for cage detection (chemical filter on). A cage is a shell of
@@ -1358,6 +1398,9 @@ export function applyFocusToPolyhedra(structure = fileBrowser.selectedStructure)
     const poly = polys[i];
     setPolyFocus(table, i, poly ? getFocusOpacityForPolyhedron(poly, structure) : 1);
   }
+  // Colour by ▸ Sublattice with a pick sets the rest's own opacity (× focus):
+  // setPolyFocus wrote the authored one, so put the rest's back.
+  if (polyhedraSublatticeActive()) applyPolyhedraPropertyColors(table, { upload: false });
   uploadPolyStyles(table);
 }
 
@@ -1394,6 +1437,10 @@ export function updatePolyhedraColors() {
   applyPolyhedraPropertyColors(table, { upload: false, saveStyle: true });
   repaintOverride(table);
   uploadPolyStyles(table);
+  // crysviz:colors-changed (above) went out before these colours were
+  // written: what shows them as drawn (the Structure window's swatches, the
+  // legend's polyhedron rows) re-reads them once they are in.
+  notifyPolyhedraShownColors();
   // Complete Polyhedra adds the corner atoms of the DRAWN polyhedra
   // (syncCompletingAtoms); a show/hide edit changes that set, so recompute —
   // only then: a colour or alpha edit must not rebuild (the rebuild re-renders

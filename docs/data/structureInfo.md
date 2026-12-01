@@ -10,7 +10,11 @@ categories beneath it. A category's own switch, colour or alpha overrides its el
 category of a hidden element, switch that category on; the element's switch then reads half-way).
 
 The buttons beside the box's title: **✎** opens Modify Structure, **❖** puts a colour legend of the
-composition on the view (for figures), and **Aₓ** shows **atom labels**: each atom's name, as its
+composition on the view (for figures; long-press it for its menu: **Show…** picks *Atoms*,
+*Polyhedra* or *Both* — the polyhedra as small symbols of their shapes in their drawn colours, one
+row per kind and colour, and under Polyhedra ▸ Colour by ▸ Sublattice one row per sublattice; **Merge
+similar colours** in the same chooser puts shades of one hue, and the light rest of a pick, in one row
+with a strip of their colours), and **Aₓ** shows **atom labels**: each atom's name, as its
 row in the Atoms tab names it (`Fe1`, `O3`, a mixed site `(Fe,Ni)2`), written on the atom in the 3D
 view and in the Selection and Polyhedron Inspectors. With a Wyckoff lock active every atom of an
 orbit carries the orbit's name from the Wyckoff tab (`N6 4e`). Press it again to hide them (it
