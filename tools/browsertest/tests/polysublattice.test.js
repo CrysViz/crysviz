@@ -256,7 +256,7 @@ function lah10Session() {
     out.showAllHidden = document.getElementById('polyhedraSublatticeShowAll')?.style.display === 'none';
     btn().click();
     await settle(300);
-    out.warned = warn().style.display !== 'none' && /No polyhedron selected/.test(warn().textContent);
+    out.warned = !warn().hidden && /No polyhedron selected/.test(warn().textContent);
     out.nothingPicked = general.polyhedraSublatticePickKeys.length === 0 && rows.every(asStyle);
 
     const target = rows[5];
@@ -271,7 +271,7 @@ function lah10Session() {
     out.targetPicked = picked.includes(target);
     out.pickedAsStyle = picked.every(asStyle);
     out.othersRest = rows.filter((i) => !keys.has(t.key[i])).every(isRest);
-    out.warnGone = warn().style.display === 'none';
+    out.warnGone = warn().hidden === true;
     out.restShown = document.getElementById('polyhedraSublatticeRest')?.closest('.control-row')?.style.display !== 'none';
     out.note = document.querySelector('#polyhedraSublatticeLegend .cv-polyhedra-mode-note')?.textContent ?? '';
     S.clearAllHighlights();
