@@ -1258,7 +1258,7 @@ function applySublatticeColors(table, upload) {
   const restEdge = picking && hexes.map((h) => (tinted ? tintLinear(h, REST_TINT_EDGE) : [REST_EDGE_GREY, REST_EDGE_GREY, REST_EDGE_GREY]));
   const restFaceAlpha = unit(general.polyhedraSublatticeRestFaces, 0.2);
   const restLineAlpha = unit(general.polyhedraSublatticeRestLines, 0.5);
-  const edges = general.polyhedraColorEdges;
+  const edges = general.polyhedraSublatticeEdges;
   const edgeMode = edges === 'property' ? 1 : edges === 'style' ? 2 : 0; // 0: grey
   const fc = table.color, ec = table.edgeColor, style = topo.styleColor, styleEdge = topo.styleEdgeColor;
   const own = ownStyles(topo);

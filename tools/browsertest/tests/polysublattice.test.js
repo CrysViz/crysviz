@@ -15,6 +15,9 @@
 //   8. more picks add; unpicking all shows every colour again
 //   9. From selection: the selected polyhedra are the pick (a warning when
 //      none is selected); Show all drops every pick
+//  10. Sublattice keeps its own Edges (the style's, black, by default; a
+//      property keeps grey); a .crysviz session keeps Colour by ▸ Sublattice
+//      with its palette, rest and pick, and one without it changes nothing
 'use strict';
 const H = require('../harness');
 
@@ -291,6 +294,89 @@ function lah10Session() {
       && /Picked from the selection: \d+ polyhedr/.test(q.note),
     JSON.stringify(q));
   H.check('the pick stays when the selection is cleared; Show all drops it', q.keptAfterDeselect && q.allBack, JSON.stringify(q));
+
+  // 10. edges, sessions
+  const e = await page.evaluate(async ({ plain }) => {
+    const { general } = await import('./state/store.js');
+    const R = await import('./render/index.js');
+    const sm = await import('./ui/ShareModule.js');
+    const S = await import('./ui/SelectAndHighlightModule.js');
+    const settle = (ms) => new Promise((res) => setTimeout(res, ms));
+    const set = (id, value, ev = 'change') => { const el = document.getElementById(id); el.value = value; el.dispatchEvent(new Event(ev)); };
+    const out = {};
+    set('polyhedraColorBy', 'sublattice');
+    await settle(800);
+    let t = R.polyhedraTable();
+    const row = [...Array(t.n).keys()].find((i) => t.faceCount[i]);
+    out.subEdges = { setting: general.polyhedraSublatticeEdges, select: document.getElementById('polyhedraColorEdges').value,
+      black: [0, 1, 2].every((k) => t.edgeColor[3 * row + k] < 0.01),
+      label: document.querySelector('#polyhedraColorEdges option[value="property"]').textContent };
+    set('polyhedraColorBy', 'volume');
+    await settle(800);
+    out.propEdges = { setting: general.polyhedraColorEdges, select: document.getElementById('polyhedraColorEdges').value,
+      label: document.querySelector('#polyhedraColorEdges option[value="property"]').textContent };
+    // a session saved with Sublattice: Viridis, a grey rest at 30 % faces, La 2 picked
+    set('polyhedraColorBy', 'sublattice');
+    await settle(800);
+    set('polyhedraSublatticePalette', 'map:viridis');
+    await settle(300);
+    document.querySelectorAll('#polyhedraSublatticeLegend .cv-polyhedra-sublattice-pick')[1].click();
+    await settle(500);
+    set('polyhedraSublatticeRest', 'grey');
+    set('polyhedraSublatticeRestFaces', '30', 'input');
+    await settle(300);
+    S.clearAllHighlights();
+    const saved = JSON.stringify({ format: 'crysviz', ...(await sm.captureStateAsync({ includeFrames: true })) });
+    out.block = JSON.parse(saved).polyhedraColor ?? null;
+    // everything back to how a fresh window has it, then open the session
+    set('polyhedraSublatticeRest', 'tinted');
+    set('polyhedraSublatticeRestFaces', '20', 'input');
+    document.getElementById('polyhedraSublatticeShowAll').click();
+    set('polyhedraSublatticePalette', 'twoHues');
+    set('polyhedraColorBy', 'style');
+    await settle(600);
+    await sm.loadCrysvizFile(saved, 'LaH10_sublattice.crysviz');
+    for (let k = 0; k < 60 && !(R.polyhedraTable()?.topo?.sublattice); k++) await settle(250);
+    await settle(1200);
+    t = R.polyhedraTable();
+    const col = t.topo?.sublattice?.colour;
+    const rows = [...Array(t.n).keys()].filter((i) => t.faceCount[i] && col?.[i] >= 0);
+    out.restored = {
+      colorBy: general.polyhedraColor, palette: general.polyhedraSublatticePalette, rest: general.polyhedraSublatticeRest,
+      faces: general.polyhedraSublatticeRestFaces, pick: general.polyhedraSublatticePick,
+      select: document.getElementById('polyhedraColorBy')?.value, paletteSelect: document.getElementById('polyhedraSublatticePalette')?.value,
+      facesSlider: document.getElementById('polyhedraSublatticeRestFaces')?.value,
+      pickedAsStyle: rows.filter((i) => col[i] === 1).every((i) => t.opacity[i] === t.baseOpacity[i] * t.focus[i]),
+      restLight: rows.filter((i) => col[i] !== 1).every((i) => Math.abs(t.opacity[i] - 0.3) < 1e-6),
+      greyRest: rows.filter((i) => col[i] !== 1).every((i) => { const o = 3 * i; return t.color[o] === t.color[o + 1] && t.color[o + 1] === t.color[o + 2]; }),
+      viridis: rows.filter((i) => col[i] === 1).every((i) => R.polyhedronInfo(i).color.toLowerCase() === R.sublatticePaletteColours('map:viridis', 4)[1].toLowerCase()),
+    };
+    // a session without the key: Colour by stays as it is
+    set('polyhedraColorBy', 'style');
+    await settle(400);
+    await sm.loadCrysvizFile(plain, 'LaH10_plain.crysviz');
+    await settle(2500);
+    out.plainKeeps = general.polyhedraColor;
+    // tidy up
+    general.polyhedraSublatticePick = [];
+    general.polyhedraSublatticePalette = 'twoHues';
+    general.polyhedraSublatticeRest = 'tinted';
+    general.polyhedraSublatticeRestFaces = 0.2;
+    return out;
+  }, { plain: lah10Session() });
+  H.check('Sublattice edges: the style\'s (black) by default, the Edges row showing it; "Property" reads "Sublattice colour"',
+    e.subEdges.setting === 'style' && e.subEdges.select === 'style' && e.subEdges.black && e.subEdges.label === 'Sublattice colour', JSON.stringify(e.subEdges));
+  H.check('a property keeps its own edges (grey), the same row showing them', e.propEdges.setting === 'grey' && e.propEdges.select === 'grey'
+    && e.propEdges.label === 'Property', JSON.stringify(e.propEdges));
+  H.check('a session saved with Sublattice carries it: palette, rest, pick, edges',
+    e.block?.colorBy === 'sublattice' && e.block.palette === 'map:viridis' && e.block.rest === 'grey' && Math.abs(e.block.restFaces - 0.3) < 1e-9
+      && JSON.stringify(e.block.pick) === '[1]' && e.block.edges === 'style', JSON.stringify(e.block));
+  H.check('opening it restores Colour by ▸ Sublattice: Viridis, La 2 picked, a grey rest at 30 %, and the window shows it',
+    e.restored.colorBy === 'sublattice' && e.restored.palette === 'map:viridis' && e.restored.rest === 'grey' && Math.abs(e.restored.faces - 0.3) < 1e-9
+      && JSON.stringify(e.restored.pick) === '[1]' && e.restored.select === 'sublattice' && e.restored.paletteSelect === 'map:viridis'
+      && e.restored.facesSlider === '30' && e.restored.pickedAsStyle && e.restored.restLight && e.restored.greyRest && e.restored.viridis,
+    JSON.stringify(e.restored));
+  H.check('a session without it leaves Colour by as it is', e.plainKeeps === 'style', e.plainKeeps);
   H.check('no console/page errors', errors.length === 0, errors[0] || '');
   await H.finish(browser);
 })().catch(H.crash);

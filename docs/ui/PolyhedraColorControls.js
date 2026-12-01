@@ -146,6 +146,7 @@ function percentRow(id, label, value, onInput) {
   const sync = () => { shown.textContent = `${input.value} %`; };
   sync();
   input.addEventListener('input', () => { sync(); onInput(Number(input.value) / 100); });
+  input.addEventListener('cv-synced', sync);
   row.append(lab, input);
   return row;
 }
@@ -432,11 +433,36 @@ function restyleRest() {
   if (restylePolyhedraSublattice()) { requestRender(); notifyPolyhedraShownColors(); }
 }
 
+/** The controls' values from the settings (a session or share link can set
+ *  them while the window stays built). */
+function syncControlValues(sublattice) {
+  const setValue = (id, value) => {
+    const el = /** @type {HTMLInputElement | HTMLSelectElement | null} */ (ui?.root.querySelector(`#${id}`));
+    if (el && value != null && el.value !== String(value)) {
+      el.value = String(value);
+      el.dispatchEvent(new Event('cv-synced')); // labels that show the value follow (percentRow)
+    }
+  };
+  if (ui.select.value !== general.polyhedraColor) {
+    ui.select.value = general.polyhedraColor;
+    ui.select.title = ui.select.selectedOptions[0]?.title ?? '';
+  }
+  setValue('polyhedraSublatticePalette', general.polyhedraSublatticePalette);
+  setValue('polyhedraSublatticeRest', general.polyhedraSublatticeRest);
+  setValue('polyhedraSublatticeRestFaces', Math.round(general.polyhedraSublatticeRestFaces * 100));
+  setValue('polyhedraSublatticeRestLines', Math.round(general.polyhedraSublatticeRestLines * 100));
+  setValue('polyhedraColorEdges', sublattice ? general.polyhedraSublatticeEdges : general.polyhedraColorEdges);
+  // "Property" is the face colour: under Sublattice that is the sublattice's
+  const prop = ui.edgesRow.querySelector('option[value="property"]');
+  if (prop) prop.textContent = sublattice ? 'Sublattice colour' : 'Property';
+}
+
 function syncInfo() {
   if (!ui) return;
   const id = general.polyhedraColor;
   const sublattice = id === 'sublattice';
   const property = id && id !== 'style' && !sublattice;
+  syncControlValues(sublattice);
   // display, not [hidden]: .control-row sets display: grid, which wins
   // over the attribute.
   const show = (el, on) => { el.style.display = on ? '' : 'none'; };
@@ -603,12 +629,15 @@ export function buildPolyhedraColorControls(container) {
   }).row;
   greyRow.title = 'Polyhedra the property does not apply to (cages for the distortions, CN 8 for the tilts) in grey; off: in their style colour';
   root.appendChild(greyRow);
+  // One Edges row, two settings: a property's (grey by default) and
+  // Sublattice's (the style's, black by default); syncInfo shows the active one.
   const edgesRow = selectRow('polyhedraColorEdges', 'Edges', EDGE_MODES, general.polyhedraColorEdges || 'grey', (value) => {
-    general.polyhedraColorEdges = value;
+    if (general.polyhedraColor === 'sublattice') general.polyhedraSublatticeEdges = value;
+    else general.polyhedraColorEdges = value;
     savePolyhedraColorPrefs();
     recolor();
   });
-  edgesRow.title = 'Edge colour of the coloured polyhedra';
+  edgesRow.title = 'Edge colour of the coloured polyhedra (Sublattice keeps its own: the style\'s by default)';
   root.appendChild(edgesRow);
   const paletteRow = selectRow('polyhedraSublatticePalette', 'Colours', SUBLATTICE_PALETTE_OPTIONS,
     general.polyhedraSublatticePalette || 'twoHues', (value) => {

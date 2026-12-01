@@ -43,8 +43,12 @@ nothing selected it says so. It takes the selection as it is: while “Link colo
 copies” is on, a polyhedron stands for all its periodic copies, and a note says how many came
 along. **Show all** drops every pick. **The rest** is *Tinted* (each polyhedron's own colour mixed
 towards white) or *Grey*, with its own **Faces** and **Lines** opacity (focus regions still apply on
-top). The pick stays when the selection is cleared; it belongs to the structure on screen and is
-not saved, while the colours and the rest's settings are kept in this browser.
+top). The pick stays when the selection is cleared. **Edges** under Sublattice is its own setting,
+the style's (black) by default — a property's colouring keeps grey — and *Sublattice colour* draws
+each polyhedron's edges in its face colour. A .crysviz session or share link saved with Colour by ▸
+Sublattice opens with it: the palette (Custom colours too), the rest, the edges and the pick; one
+saved with any other Colour by leaves the window's as it is. The colours and the rest's settings
+are also kept in this browser.
 
 A polyhedron's own style wins over every Colour by: a colour, alpha or edge set in the Structure
 window (Edit on its row) or in the selection bar is drawn as set, over the sublattice colour, the
