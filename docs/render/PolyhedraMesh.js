@@ -84,6 +84,16 @@ const GLOW_UNIFORM = { value: new THREE.Color(0xFF8C00) };
 // Opaque faces (pass 'o') and the edges are drawn exactly as before.
 const SEE_THROUGH_DEPTH_BIAS_UNIFORM = { value: 4e-6 };
 
+// Edge lift, in line widths. A world-units fat line is a flat band drawn at
+// the depth of its centre line (LineMaterial: clip.z = clipPose.z * clip.w),
+// so where a face rises towards the camera from the edge (the valley between
+// two face-sharing cages) it covers part of the band, and wide edges looked
+// cut into wedges. The band's depth is taken from the edge point moved this
+// many widths towards the camera instead: faces up to ~45° steeper than the
+// view stay behind it. Only the depth changes, never the band on screen; at
+// the default width (0.03 Å) the lift is 0.03 Å.
+const EDGE_LIFT_UNIFORM = { value: 1 };
+
 let tableSerial = 0;
 
 // ---------------------------------------------------------------- materials
@@ -135,8 +145,17 @@ function patchFaceMaterial(material, pass) {
 function patchEdgeMaterial(material, pass) {
   material.customProgramCacheKey = () => `cv-poly-edge-${pass}`;
   material.onBeforeCompile = (shader) => {
-    shader.vertexShader = 'attribute float instancePolyAlpha;\nvarying float vPolyAlpha;\n'
-      + shader.vertexShader.replace('void main() {', 'void main() {\n\tvPolyAlpha = instancePolyAlpha;');
+    shader.uniforms.uPolyEdgeLift = EDGE_LIFT_UNIFORM;
+    shader.vertexShader = 'attribute float instancePolyAlpha;\nvarying float vPolyAlpha;\nuniform float uPolyEdgeLift;\n'
+      + shader.vertexShader
+        .replace('void main() {', 'void main() {\n\tvPolyAlpha = instancePolyAlpha;')
+        // world-units path (edgeMaterial sets worldUnits): see EDGE_LIFT_UNIFORM
+        .replace('clip.z = clipPose.z * clip.w;', `{
+					vec3 polyEdgePoint = ( position.y < 0.5 ) ? start.xyz : end.xyz;
+					vec3 polyToCamera = perspective ? normalize( - polyEdgePoint ) : vec3( 0.0, 0.0, 1.0 );
+					vec4 polyLifted = projectionMatrix * vec4( polyEdgePoint + polyToCamera * ( uPolyEdgeLift * linewidth ), 1.0 );
+					clip.z = ( polyLifted.z / polyLifted.w ) * clip.w;
+				}`);
     shader.fragmentShader = 'varying float vPolyAlpha;\n'
       + shader.fragmentShader.replace('gl_FragColor = vec4( diffuseColor.rgb, alpha );',
         `${EDGE_DISCARD[pass]}\n\tgl_FragColor = vec4( diffuseColor.rgb, alpha * vPolyAlpha );`);
@@ -154,6 +173,18 @@ export function setPolySeeThroughDepthBias(value) {
 /** @returns {number} the current see-through face depth bias */
 export function polySeeThroughDepthBias() {
   return SEE_THROUGH_DEPTH_BIAS_UNIFORM.value;
+}
+
+/** Edge lift towards the camera, in line widths; 0 draws the edge bands at
+ *  their centre line's depth as before (tests compare the two). Next frame.
+ *  @param {number} value */
+export function setPolyEdgeLift(value) {
+  EDGE_LIFT_UNIFORM.value = Math.max(0, Number(value) || 0);
+}
+
+/** @returns {number} the current edge lift (line widths) */
+export function polyEdgeLift() {
+  return EDGE_LIFT_UNIFORM.value;
 }
 
 function faceMaterial(pass) {

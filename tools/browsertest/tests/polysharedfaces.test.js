@@ -12,6 +12,9 @@
 //      same with and without the bias (no crack or gap along its edges, as an
 //      inset along the normal had opened)
 //   4. opaque cages: pixel-identical with and without the bias
+//   5. wide edges (width 4): not cut into wedges by the faces meeting there —
+//      the edge bands are lifted towards the camera in depth
+//      (PolyhedraMesh EDGE_LIFT_UNIFORM), so more of every edge shows
 'use strict';
 const fs = require('fs');
 const { PNG } = require(`${__dirname}/../env/node_modules/pngjs`);
@@ -197,6 +200,32 @@ async function load(page, session, name) {
   const opaqueB = await shoot('polysharedfaces_opaque_nobias', 'opaque', 0);
   const diff = differingPixels(opaqueA, opaqueB);
   H.check('opaque polyhedra: identical with and without the bias', diff === 0, `${diff} pixels differ`);
+
+  // 5. Wide edges (width 4): the faces meeting at an edge no longer cut its
+  //    band into wedges, so more of every edge shows with the lift.
+  const edgeShot = async (name, lift) => {
+    await page.evaluate(async ({ lift }) => {
+      const pm = await import('./render/PolyhedraModule.js');
+      const mesh = await import('./render/PolyhedraMesh.js');
+      const { requestRender } = await import('./render/index.js');
+      pm.setPolyEdgeWidth(4);
+      mesh.setPolyEdgeLift(lift);
+      requestRender();
+      await new Promise((r) => setTimeout(r, 1500));
+      requestRender();
+      await new Promise((r) => setTimeout(r, 1500));
+    }, { lift });
+    return H.shotCanvas(page, name);
+  };
+  const defaultLift = await page.evaluate(async () => (await import('./render/PolyhedraMesh.js')).polyEdgeLift());
+  const liftedDark = H.darkFraction(await edgeShot('polysharedfaces_edges_lift', defaultLift), 40);
+  const flatDark = H.darkFraction(await edgeShot('polysharedfaces_edges_nolift', 0), 40);
+  H.check('wide edges: not cut by the faces meeting there (more edge shows with the lift)',
+    defaultLift > 0 && liftedDark >= 1.05 * flatDark, `dark fraction ${liftedDark.toFixed(4)} lifted, ${flatDark.toFixed(4)} flat`);
+  await page.evaluate(async (lift) => {
+    (await import('./render/PolyhedraModule.js')).setPolyEdgeWidth(1);
+    (await import('./render/PolyhedraMesh.js')).setPolyEdgeLift(lift);
+  }, defaultLift);
 
   // 3. Close up at an 8c corner of the cage at C, from outside it.
   const corner = C.map((v) => (v + 0.25) * A);
