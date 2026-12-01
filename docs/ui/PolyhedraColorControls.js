@@ -19,9 +19,9 @@ import { general, savePolyhedraColorPrefs } from '../state/store.js';
 import {
   updatePolyhedraColors, polyhedraTiltFrameInfo, polyhedraColorMapName, polyhedraColorRangeInfo,
   SUBLATTICE_PALETTES, polyhedraSublatticeInfo, restylePolyhedraSublattice,
-  requestRender, polyhedraTable,
+  requestRender, polyhedraTable, notifyPolyhedraShownColors, polyhedraSublatticeKeys,
 } from '../render/index.js';
-import { getSelectionViewSets } from './SelectAndHighlightModule.js';
+import { getSelectionViewSets, getDirectSelection, selectPolyhedraDirect } from './SelectAndHighlightModule.js';
 import { getPolyhedraProperty, isOrientationProperty } from '../model/polyhedraProperties.js';
 import { createColorBar } from './ColorBarWidget.js';
 import { registerColorBarSource } from './ColorBarRegistry.js';
@@ -321,20 +321,34 @@ function syncSublatticeLegend() {
   legend.appendChild(note);
 }
 
+/** The note under From selection (the .pi-warn banner of the inspectors),
+ *  or hide it with null. */
+function pickNote(text) {
+  if (!ui) return;
+  ui.pickWarn.textContent = text ?? '';
+  ui.pickWarn.hidden = !text;
+}
+
 /** From selection: the selected polyhedra (picked in the view, or those of
  *  the selected atoms) are the pick, kept as they are; everything else is
- *  the rest. Nothing selected: a warning, the pick stays. */
+ *  the rest. It takes the selection as it is: with "Link colors of periodic
+ *  copies" on, a selected polyhedron stands for all its copies, and the
+ *  note says how many copies came along. Nothing selected: a warning, the
+ *  pick stays. */
 function pickFromSelection() {
   const table = polyhedraTable();
-  const rows = getSelectionViewSets().polyhedra;
-  const keys = [...new Set(rows.map((i) => table?.key?.[i]).filter(Boolean))];
+  const rows = getSelectionViewSets().polyhedra.filter((i) => table?.faceCount?.[i]);
+  const keys = [...new Set(rows.map((i) => table.key[i]).filter(Boolean))];
   if (!ui) return;
   if (!keys.length) {
-    ui.pickWarn.textContent = 'No polyhedron selected: double-click one in the view first (Shift+double-click adds more), or select atoms to use their polyhedra.';
-    ui.pickWarn.style.display = '';
+    pickNote('⚠ No polyhedron selected: double-click one in the view first (Shift+double-click adds more), or select atoms to use their polyhedra.');
     return;
   }
-  ui.pickWarn.style.display = 'none';
+  const groups = new Set(rows.map((i) => table.groupKey[i] ?? table.key[i]));
+  const copies = general.linkPeriodicCopies !== false ? rows.length - groups.size : 0;
+  pickNote(copies > 0
+    ? `⚠ Periodic copies are linked: ${copies} periodic cop${copies === 1 ? 'y' : 'ies'} of the selected polyhedra ${copies === 1 ? 'is' : 'are'} kept too. Switch off “Link colors of periodic copies” (Structure window) to keep only the ones you clicked.`
+    : null);
   general.polyhedraSublatticePickKeys = keys;
   general.polyhedraSublatticePick = [];
   recolor();
@@ -345,7 +359,7 @@ function pickFromSelection() {
 function clearSublatticePick() {
   general.polyhedraSublatticePick = [];
   general.polyhedraSublatticePickKeys = [];
-  if (ui) ui.pickWarn.style.display = 'none';
+  pickNote(null);
   recolor();
   requestRender();
 }
@@ -365,7 +379,7 @@ function setSublatticeColour(c, hex) {
   custom[c % custom.length] = hex;
   general.polyhedraSublatticeCustom = custom;
   savePolyhedraColorPrefs();
-  if (restylePolyhedraSublattice()) requestRender();
+  if (restylePolyhedraSublattice()) { requestRender(); notifyPolyhedraShownColors(); }
 }
 
 /** Reset of a swatch: colour c back to the palette Custom was copied from.
@@ -378,20 +392,27 @@ function resetSublatticeColour(c) {
   return hex;
 }
 
-/** Pick or drop sublattice (colour) c. */
+/** Pick or drop sublattice (colour) c: the picked sublattices stay in
+ *  colour, the rest is light, and they are the selection — they glow, the
+ *  selection bar edits them (an own colour or alpha, which wins over the
+ *  sublattice colour) and the Structure window shows them. Exactly those
+ *  polyhedra: a periodic copy in another sublattice is not selected. */
 function toggleSublatticePick(c) {
   const pick = new Set(general.polyhedraSublatticePick);
   if (pick.has(c)) pick.delete(c); else pick.add(c);
   general.polyhedraSublatticePick = [...pick].sort((a, b) => a - b);
-  if (ui) ui.pickWarn.style.display = 'none';
+  pickNote(null);
   recolor();
+  const keys = polyhedraSublatticeKeys(general.polyhedraSublatticePick);
+  if (keys.length) selectPolyhedraDirect(keys, { mode: 'replace', exact: true });
+  else if (getDirectSelection().kind === 'polyhedra') selectPolyhedraDirect([], { mode: 'replace', keepEmpty: true });
   requestRender();
 }
 
 /** The rest's settings changed (Tinted/Grey, face and line opacity). */
 function restyleRest() {
   savePolyhedraColorPrefs();
-  if (restylePolyhedraSublattice()) requestRender();
+  if (restylePolyhedraSublattice()) { requestRender(); notifyPolyhedraShownColors(); }
 }
 
 function syncInfo() {
@@ -411,7 +432,7 @@ function syncInfo() {
   const picking = sublattice && !!polyhedraSublatticeInfo()?.picking;
   show(ui.pickActions, sublattice);
   show(ui.showAll, picking);
-  if (!sublattice) show(ui.pickWarn, false);
+  if (!sublattice) ui.pickWarn.hidden = true;
   show(ui.restRow, picking);
   show(ui.restFacesRow, picking);
   show(ui.restLinesRow, picking);
@@ -604,9 +625,9 @@ export function buildPolyhedraColorControls(container) {
   root.appendChild(pickActions);
   const pickWarn = document.createElement('div');
   pickWarn.id = 'polyhedraSublatticePickWarn';
-  pickWarn.className = 'cv-polyhedra-mode-note cv-polyhedra-matrix-warn';
-  pickWarn.setAttribute('role', 'status');
-  pickWarn.style.display = 'none';
+  pickWarn.className = 'pi-warn';
+  pickWarn.setAttribute('role', 'note');
+  pickWarn.hidden = true;
   root.appendChild(pickWarn);
   const restRow = selectRow('polyhedraSublatticeRest', 'The rest', SUBLATTICE_RESTS,
     general.polyhedraSublatticeRest || 'tinted', (value) => {

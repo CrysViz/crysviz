@@ -328,6 +328,45 @@ export function resolvePolyhedronStyle(structure, key, catKey, type, centerIndex
   };
 }
 
+/**
+ * The style one polyhedron is DRAWN with: resolvePolyhedronStyle, except that
+ * while Colour by is on (a property's colour map, Sublattice and its light
+ * rest) the colours and alphas come from the drawn table — so the Structure
+ * window and the selection bar show what is on screen. Alphas are before the
+ * focus-region factor, as the styles are. Not drawn: the resolved style.
+ */
+export function polyhedronShownStyle(structure, key, catKey, type, centerIndex, colorElem) {
+  const style = resolvePolyhedronStyle(structure, key, catKey, type, centerIndex, colorElem);
+  if (general.polyhedraColor === 'style' || !key) return style;
+  const table = polyhedraTable();
+  const i = polyIndexOfKey(table, key);
+  if (i < 0 || !table.faceCount[i] || table.topo?.structure !== structure) return style;
+  const f = table.focus[i];
+  return {
+    ...style,
+    color: polyColorHex(table, i),
+    edgeColor: polyColorHex(table, i, true),
+    opacity: f > 0 ? clamp01(table.opacity[i] / f) : style.opacity,
+    edgeOpacity: f > 0 ? clamp01(table.edgeOpacity[i] / f) : style.edgeOpacity,
+  };
+}
+
+// The drawn polyhedra colours changed without a style edit (Colour by ▸
+// Sublattice: a legend colour, the pick, the rest): the Structure window's
+// swatches follow. Lighter than crysviz:colors-changed (which also rebuilds
+// the inspectors), and at most once a frame — a colour picker drag fires it
+// per move.
+export const POLYHEDRA_SHOWN_COLORS = 'crysviz:polyhedra-shown-colors';
+let shownColorsQueued = false;
+export function notifyPolyhedraShownColors() {
+  if (shownColorsQueued) return;
+  shownColorsQueued = true;
+  requestAnimationFrame(() => {
+    shownColorsQueued = false;
+    document.dispatchEvent(new CustomEvent(POLYHEDRA_SHOWN_COLORS));
+  });
+}
+
 // Framework bond for cage detection (chemical filter on). A cage is a shell of
 // atoms bonded to EACH OTHER: Si–Si in a clathrate, B–B, C–C in cubane, P–P,
 // or metal–metal in an intermetallic. Not framework: a metal–nonmetal bond

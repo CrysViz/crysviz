@@ -1150,6 +1150,18 @@ export function polyhedraSublatticeInfo() {
   };
 }
 
+/** The table rows' own styles (structure.polyhedraUserStyles: the Structure
+ *  window's per-polyhedron Edit and the selection bar), or null when no
+ *  polyhedron has one. An own colour, alpha, edge colour or edge alpha wins
+ *  over Colour by (its colour map or sublattice palette, and the light rest):
+ *  what is set by hand on a polyhedron is what is drawn. */
+function ownStyles(topo) {
+  const own = topo.structure?.polyhedraUserStyles;
+  if (!own) return null;
+  for (const k in own) if (own[k]) return own; // any entry at all
+  return null;
+}
+
 /** The single polyhedra picked from the selection (From selection), as keys,
  *  when at least one of them is drawn; else null. */
 function sublatticePickKeys(table) {
@@ -1196,6 +1208,7 @@ function applySublatticeColors(table, upload) {
   const edges = general.polyhedraColorEdges;
   const edgeMode = edges === 'property' ? 1 : edges === 'style' ? 2 : 0; // 0: grey
   const fc = table.color, ec = table.edgeColor, style = topo.styleColor, styleEdge = topo.styleEdgeColor;
+  const own = ownStyles(topo);
   for (let i = 0; i < table.n; i++) {
     const o = 3 * i, c = rows.colour[i];
     if (c < 0) {
@@ -1203,24 +1216,46 @@ function applySublatticeColors(table, upload) {
       ec[o] = styleEdge[o]; ec[o + 1] = styleEdge[o + 1]; ec[o + 2] = styleEdge[o + 2];
       continue;
     }
-    if (picking && !picked?.has(c) && !pickedKeys?.has(table.key[i])) {
+    const rest = picking && !picked?.has(c) && !pickedKeys?.has(table.key[i]);
+    if (rest) {
       const [r, g, b] = restFace[c % hexes.length], [er, eg, eb] = restEdge[c % hexes.length];
       fc[o] = r; fc[o + 1] = g; fc[o + 2] = b;
       ec[o] = er; ec[o + 1] = eg; ec[o + 2] = eb;
       table.opacity[i] = restFaceAlpha * table.focus[i];
       table.edgeOpacity[i] = restLineAlpha * table.focus[i];
-      continue;
+    } else {
+      table.opacity[i] = table.baseOpacity[i] * table.focus[i];
+      table.edgeOpacity[i] = table.baseEdgeOpacity[i] * table.focus[i];
+      const [r, g, b] = palette[c % palette.length];
+      fc[o] = r; fc[o + 1] = g; fc[o + 2] = b;
+      if (edgeMode === 1) { ec[o] = r; ec[o + 1] = g; ec[o + 2] = b; }
+      else if (edgeMode === 2) { ec[o] = styleEdge[o]; ec[o + 1] = styleEdge[o + 1]; ec[o + 2] = styleEdge[o + 2]; }
+      else { ec[o] = EDGE_GREY; ec[o + 1] = EDGE_GREY; ec[o + 2] = EDGE_GREY; }
     }
-    table.opacity[i] = table.baseOpacity[i] * table.focus[i];
-    table.edgeOpacity[i] = table.baseEdgeOpacity[i] * table.focus[i];
-    const [r, g, b] = palette[c % palette.length];
-    fc[o] = r; fc[o + 1] = g; fc[o + 2] = b;
-    if (edgeMode === 1) { ec[o] = r; ec[o + 1] = g; ec[o + 2] = b; }
-    else if (edgeMode === 2) { ec[o] = styleEdge[o]; ec[o + 1] = styleEdge[o + 1]; ec[o + 2] = styleEdge[o + 2]; }
-    else { ec[o] = EDGE_GREY; ec[o + 1] = EDGE_GREY; ec[o + 2] = EDGE_GREY; }
+    // A polyhedron's own style wins (the style arrays hold it, resolved).
+    const mine = own?.[table.key[i]];
+    if (!mine) continue;
+    if (mine.color != null) { fc[o] = style[o]; fc[o + 1] = style[o + 1]; fc[o + 2] = style[o + 2]; }
+    if (mine.edgeColor != null) { ec[o] = styleEdge[o]; ec[o + 1] = styleEdge[o + 1]; ec[o + 2] = styleEdge[o + 2]; }
+    if (mine.alpha != null) table.opacity[i] = table.baseOpacity[i] * table.focus[i];
+    if (mine.edgeAlpha != null) table.edgeOpacity[i] = table.baseEdgeOpacity[i] * table.focus[i];
   }
   if (upload) uploadPolyStyles(table);
   return true;
+}
+
+/** Keys of the drawn (shown) polyhedra in the given sublattice colours, e.g.
+ *  to select a sublattice; [] when Sublattice is off. */
+export function polyhedraSublatticeKeys(colours) {
+  const table = currentTable();
+  const rows = polyhedraSublatticeActive() ? table?.topo?.sublattice : null;
+  if (!rows) return [];
+  const want = new Set(colours);
+  const out = [];
+  for (let i = 0; i < table.n; i++) {
+    if (table.faceCount[i] && !table.topo.hidden[i] && table.visible[i] && want.has(rows.colour[i])) out.push(table.key[i]);
+  }
+  return out;
 }
 
 /** Re-apply Colour by ▸ Sublattice to the drawn polyhedra and upload (a
@@ -1280,6 +1315,7 @@ export function applyPolyhedraPropertyColors(table = currentTable(), { upload = 
   const edges = general.polyhedraColorEdges;
   const edgeMode = edges === 'property' ? 1 : edges === 'style' ? 2 : 0; // 0: grey
   const fc = table.color, ec = table.edgeColor;
+  const own = ownStyles(topo);
   for (let i = 0; i < table.n; i++) {
     const x = values[i], o = 3 * i;
     let r, g, b;
@@ -1298,6 +1334,10 @@ export function applyPolyhedraPropertyColors(table = currentTable(), { upload = 
     if (edgeMode === 1) { ec[o] = r; ec[o + 1] = g; ec[o + 2] = b; }
     else if (edgeMode === 2) { ec[o] = styleEdge[o]; ec[o + 1] = styleEdge[o + 1]; ec[o + 2] = styleEdge[o + 2]; }
     else { ec[o] = EDGE_GREY; ec[o + 1] = EDGE_GREY; ec[o + 2] = EDGE_GREY; }
+    // a polyhedron's own colour wins over the colour map
+    const mine = own?.[table.key[i]];
+    if (mine?.color != null) { fc[o] = style[o]; fc[o + 1] = style[o + 1]; fc[o + 2] = style[o + 2]; }
+    if (mine?.edgeColor != null) { ec[o] = styleEdge[o]; ec[o + 1] = styleEdge[o + 1]; ec[o + 2] = styleEdge[o + 2]; }
   }
   if (upload) uploadPolyStyles(table);
   stats.lastColorMs = performance.now() - t0;

@@ -1,7 +1,7 @@
 import { fileBrowser } from '../../../state/store.js';
 import { colorHexToCss, hexToRgba } from '../../../utils/ColorModule.js';
 import { createColorPicker } from '../../ColorPickerModule.js';
-import { setPolyhedronStyles, updatePolyhedraColors, resolvePolyhedronStyle } from '../../../render/index.js';
+import { setPolyhedronStyles, updatePolyhedraColors, polyhedronShownStyle, POLYHEDRA_SHOWN_COLORS } from '../../../render/index.js';
 import { elementAtomNumber, clampOpacity, applyToOtherTrajectoryFrames, wirePressHoldPopup } from './utils.js';
 import { selectPolyhedronFromRow } from '../../SelectAndHighlightModule.js';
 import { createMaterialEditor } from './MaterialEditor.js';
@@ -19,9 +19,10 @@ function safeColor(color) {
 // limits) never rebuilds these rows — refresh in place on the same event,
 // mirroring createIndividualAtomRow/createIndividualBondRow's registries.
 const polyRowSwatchUpdateFunctions = {};
-document.addEventListener('crysviz:colors-changed', () => {
-  Object.values(polyRowSwatchUpdateFunctions).forEach((updateFn) => updateFn());
-});
+const refreshPolyRowSwatches = () => Object.values(polyRowSwatchUpdateFunctions).forEach((updateFn) => updateFn());
+document.addEventListener('crysviz:colors-changed', refreshPolyRowSwatches);
+// Colour by ▸ Sublattice recolours without a style edit (render/PolyhedraModule.js)
+document.addEventListener(POLYHEDRA_SHOWN_COLORS, refreshPolyRowSwatches);
 
 /**
  * Creates a row for one individual polyhedron inside an expanded Poly-tab
@@ -90,8 +91,11 @@ export function createIndividualPolyhedronRow(poly, polyIndex, displayNumber, op
   colorBtn.className = 'atom-editor-button';
   colorBtn.dataset.editorButton = 'color';
   colorBtn.title = `Edit color and alpha for ${poly.catLabel} #${displayNumber}`;
+  // The swatch and the editor show the polyhedron as drawn (Colour by
+  // included: its colour map or sublattice palette, the light rest); an edit
+  // here is the polyhedron's own style, which wins over Colour by.
   function updateColorBtnSwatch() {
-    const style = resolvePolyhedronStyle(
+    const style = polyhedronShownStyle(
       fileBrowser.selectedStructure, key, catKey, poly.type, poly.centerIndex, poly.colorElem);
     colorBtn.style.background = hexToRgba(safeColor(style.color), 0.8);
   }
@@ -130,7 +134,7 @@ export function createIndividualPolyhedronRow(poly, polyIndex, displayNumber, op
   function buildEditor() {
     // Read when the editor opens, not when the row was built: the swatch kept
     // up with recolours since (crysviz:colors-changed), and so must the editor.
-    const resolved = resolvePolyhedronStyle(
+    const resolved = polyhedronShownStyle(
       structure, key, catKey, poly.type, poly.centerIndex, poly.colorElem);
     const currentColor = safeColor(resolved.color);
     const currentAlpha = clampOpacity(resolved.opacity);

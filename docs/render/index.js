@@ -105,7 +105,8 @@ export {
 
 export {
   updatePolyhedra, updatePolyhedraColors, setPolyhedronStyles, groupPolyhedraByCategory, holdPolyhedra, releasePolyhedra,
-  resolvePolyhedronStyle, polyhedraElementKeyOf, polyhedronGroupKey, setPolyEdgeWidth, notifyColorsChanged,
+  resolvePolyhedronStyle, polyhedronShownStyle, notifyPolyhedraShownColors, POLYHEDRA_SHOWN_COLORS,
+  polyhedraElementKeyOf, polyhedronGroupKey, setPolyEdgeWidth, notifyColorsChanged,
   polyhedronFaceColor, applyFocusToPolyhedra, effectivePolyhedraMode,
   polyhedraTable, polyhedraDrawnCount, polyhedraInScene, polyhedronInfo, polyhedraInfo, polyhedronIndexOfKey,
   polyhedronIndicesOfGroup, setPolyhedraGlow,
@@ -115,7 +116,7 @@ export {
   polyhedraFastFrameStats, polyhedraPropertyValues, polyhedraTiltFrameInfo, polyhedraColorMapName,
   polyhedraPropertyColorActive, polyhedraColorRangeInfo,
   SUBLATTICE_PALETTES, polyhedraSublatticeInfo, polyhedraSublatticeActive, polyhedraSublatticePalette,
-  restylePolyhedraSublattice,
+  restylePolyhedraSublattice, polyhedraSublatticeKeys,
 } from './PolyhedraFrameModule.js';
 
 export {

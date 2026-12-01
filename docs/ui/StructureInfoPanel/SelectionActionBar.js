@@ -637,7 +637,11 @@ function buildPolyhedraView(container) {
     }
     return seen;
   };
-  const firstAlpha = structure?.polyhedraUserStyles?.[table.key[rows[0]]]?.alpha ?? table.baseOpacity[rows[0]];
+  // the alpha as drawn (Colour by ▸ Sublattice's light rest included; an
+  // own alpha wins over it, so an edit here shows), before focus regions
+  const r0 = rows[0];
+  const firstAlpha = structure?.polyhedraUserStyles?.[table.key[r0]]?.alpha
+    ?? (table.focus[r0] > 0 ? table.opacity[r0] / table.focus[r0] : table.baseOpacity[r0]);
   container.appendChild(buildColorRow({
     colors, hex: colors()[0] ?? '#808080',
     onPick: (hex) => applyBulkPolyStyle(rows, { color: hex }),

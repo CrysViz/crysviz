@@ -31,13 +31,21 @@ only corners or edges count as apart (a perovskite's octahedra are all one colou
 Click a swatch in the legend to change that colour with the colour picker: the palette becomes
 *Custom*, copied from the one you started from, and **Reset** in the picker takes the colour back
 to it. Click a name to pick that sublattice (click more names to add them, a picked name again to
-drop it): the picked polyhedra stay as they are, the rest is drawn light so you see how the picked
-ones sit in the bulk. **From selection** picks single polyhedra instead: double-click one in the
+drop it): its polyhedra are selected (they glow, the selection bar counts them and the Structure
+window shows them) and stay in colour, while the rest is drawn light so you see how they sit in
+the bulk. **From selection** keeps the polyhedra you selected instead: double-click one in the
 view (Shift+double-click adds more, or select atoms to use their polyhedra), then click it; with
-nothing selected it says so. **Show all** drops every pick. **The rest** is *Tinted* (each polyhedron's own colour mixed towards white) or
-*Grey*, with its own **Faces** and **Lines** opacity (focus regions still apply on top). The pick
-belongs to the structure on screen and is not saved; the colours and the rest's settings are kept
-in this browser.
+nothing selected it says so. It takes the selection as it is: while “Link colors of periodic
+copies” is on, a polyhedron stands for all its periodic copies, and a note says how many came
+along. **Show all** drops every pick. **The rest** is *Tinted* (each polyhedron's own colour mixed
+towards white) or *Grey*, with its own **Faces** and **Lines** opacity (focus regions still apply on
+top). The pick stays when the selection is cleared; it belongs to the structure on screen and is
+not saved, while the colours and the rest's settings are kept in this browser.
+
+A polyhedron's own style wins over every Colour by: a colour, alpha or edge set in the Structure
+window (Edit on its row) or in the selection bar is drawn as set, over the sublattice colour, the
+light rest or a property's colour map. The Structure window and the selection bar show the colours
+and alphas as drawn.
 
 While frames play (a trajectory, a relaxation, an MD run) a polyhedron corner follows its bond: a
 corner breaks off only once its bond is longer than the cutoff by the **Bond breaking tolerance**
