@@ -37,7 +37,7 @@ Currently it is possible to view the following file types:
 
 - **SHELX / AIRSS `.res`**: structure only. A single `.res` may hold many structures back to back (e.g. an AIRSS search dump); they load as a stepped set you can page through, with each candidate's enthalpy shown as its energy.
 
-- **.xyz and .exzy format**: Currently under implementation
+- **XYZ and extended XYZ (`.xyz`, `.extxyz`)**: single structures and multi-frame trajectories; the extended XYZ comment line gives the cell and per-atom properties.
 
 - **ASE trajectory (`.traj`)**: the frames ASE writes (MD runs, relaxations, MLIP trajectories), with per-frame cell, energy, forces, stress and magnetic moments. A frame without a cell (a molecule) loads in a centered box.
 
@@ -55,7 +55,7 @@ changed does not count for the reload warning. Searching for *examples* (Ctrl+F)
 gallery too.
 
 To open one at start-up, add `#example=<id>` to the address, e.g.
-`https://crysviz.org/#example=ybco-polyhedra` (the ids are in `examples/catalog.json`).
+`https://crysviz.org/#example=ybco-polyhedra` (the ids are in `docs/examples/catalog.json`).
 
 ## Selection menu (≡)
 

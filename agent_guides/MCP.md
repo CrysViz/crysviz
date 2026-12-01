@@ -15,9 +15,6 @@ pip install 'crysviz[mcp,qt]'          # or crysviz[mcp,gtk]
 uv venv --system-site-packages .venv && uv pip install --python .venv/bin/python -e '.[mcp]'
 ```
 
-The `mcp` extra is newer than the latest release: until the next release,
-install from a checkout (`pip install -e '.[mcp,qt]'`).
-
 What `crysviz-mcp` is (a program in your environment's `bin` folder, given to
 the client by its full path), and how to add it to Claude Code, Claude Desktop,
 Codex, VS Code or another MCP client, is in the README:

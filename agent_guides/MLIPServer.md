@@ -533,7 +533,7 @@ about 40 ms for a delayed TCP acknowledgement.
 
 | message | cause and fix |
 |---|---|
-| `ASE backend not found. Start the server and reconnect.`, and no **server** field | The page is CrysViz 0.11.0 or older, whose ASE client speaks an older protocol. Use a newer page: the desktop app (`crysviz`) from this version, or crysviz.org once it is updated. |
+| `ASE backend not found. Start the server and reconnect.`, and no **server** field | The page is CrysViz 0.11.0 or older, whose ASE client speaks an older protocol. Use a newer page: the desktop app (`crysviz`) from this version, or crysviz.org. |
 | `no ASE server at http://localhost:5001 (websocket error)` | No server at that address: start `crysviz-mlip-server`, or fix the **server** field (another port, a tunnel that closed). |
 | `... is not a CrysViz MLIP server` | Something else answers on that port, or a server of your own sends a wrong `server` field or no `models` (see [the protocol](#writing-a-server-without-crysviz)). |
 | `the MLIP server at ... speaks protocol N, this page 3` | A server of your own sends another `protocol`. |

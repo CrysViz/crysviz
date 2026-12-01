@@ -18,25 +18,25 @@ Manual: [crysviz.github.io/manual](https://crysviz.github.io/manual/#home)
 
 
 ## Key Features
-- No backend required; runs entirely in the browser, no data leaves your machine. Runs in nearly every device (in particular smartphons and tablets) and in every browser. 
+- No backend required; runs entirely in the browser, no data leaves your machine. Runs in nearly every device (in particular smartphones and tablets) and in every browser. 
 - Visualise Input and output from VASP, Quantum Espresso, and CIF files.
 - Measure distances and angles.
 - Use custom bond lengths with the optional ability to display atoms outside the unit cell that are bonded neighbours.
-- Customizable color schemes can be choosen for any individual atoms 
-- Forces and spin visualisation. Dynamically for relaxaton or MD trajectories
+- Customizable color schemes can be chosen for any individual atoms 
+- Forces and spin visualisation. Dynamically for relaxation or MD trajectories
 - Trajectory player. Load VASP OUTCARs and Quantum Espresso vc-relax output files directly and visualise the trajectories. A trajectory larger than the memory limit in Settings asks what to load (every n-th frame, the first frames, or everything).
-- Symmetry anlysis and structure refinement (powered by Moyo WASM)
-- Relxations and molecular dynamics simulations directly on your device with NEP potentials with upt to several hundred atoms. 
-- Possibility to activate a calculation backend. This allows structural relaxations with any ASE compatible calculater, e.g., MACE, UPET, VASP, QE; trajectory is added and can be played using the trajectory player.
-- Bond length histogram (angles and coordiantion numbers are comming soon).
+- Symmetry analysis and structure refinement (powered by Moyo WASM)
+- Relaxations and molecular dynamics simulations directly on your device with the NEP and PET-MAD potentials (up to 15,000 and 1,000 atoms). 
+- Possibility to activate a calculation backend. This allows structural relaxations with any ASE compatible calculator, e.g., MACE, UPET, VASP, QE; trajectory is added and can be played using the trajectory player.
+- Bond length, force, coordination and polyhedra histograms.
 - and many more...
 
 
 ## Notes
 If you are looking for a desktop application with more features →[VESTA](https://jp-minerals.org/vesta/en/).
 If you look for Jupyter Notebook support → [Matterviz](https://matterviz.janosh.dev/).
-If you want a JS tool that you can embedd in your webpage → [JSmol](https://jmol.sourceforge.net)
-This project is under very active delevopment and an early beta phase with some bugs that we are trying to fix. Please report them on github or directly to Abhijith Parackal (abhijith.s.parackal@liu.se) and Florian Trybel (florian.trybel@liu.se)
+If you want a JS tool that you can embed in your webpage → [JSmol](https://jmol.sourceforge.net)
+This project is under very active development and an early beta phase with some bugs that we are trying to fix. Please report them on github or directly to Abhijith Parackal (abhijith.s.parackal@liu.se) and Florian Trybel (florian.trybel@liu.se)
 
 ## Legal and privacy information
 
@@ -66,7 +66,7 @@ Software used in our projects, e.g., as part of this website, and otherwise for 
 - [Three.js](https://threejs.org/) for the WebGL rendering pipeline, with rendering pipelines options built on [three-wboit](https://github.com/stevinz/three-wboit), [three-depthpeeling-demo](https://github.com/gkjohnson/three-depthpeeling-demo), [THREE.js-RayTracing-Renderer](https://github.com/erichlof/THREE.js-RayTracing-Renderer), [THREE.js-PathTracing-Renderer](https://github.com/erichlof/THREE.js-PathTracing-Renderer).
 - Symmetry analysis is based on [moyo](https://github.com/spglib/moyo).
 - Video export writes its MP4 and WebM files with [Mediabunny](https://github.com/Vanilagy/mediabunny) (MPL-2.0).
-- ON-the-fly relaxations and moleceular dynamics uses [NEP-CPU](https://github.com/brucefan1983/NEP_CPU) and the NEP89 weigths from [GPUMD](https://github.com/brucefan1983/GPUMD).
+- ON-the-fly relaxations and molecular dynamics uses [NEP-CPU](https://github.com/brucefan1983/NEP_CPU) and the NEP89 weights from [GPUMD](https://github.com/brucefan1983/GPUMD).
 
 ## Other credits
 

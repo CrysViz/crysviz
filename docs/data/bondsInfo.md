@@ -7,7 +7,7 @@ which distances count as a bond; expand a pair to color, resize or hide individu
 its own window, in the wide dock on the right of the 3D scene (drag it out to float, or into the
 left bar) — click a bar to highlight the bonds or atoms it represents.
 
-**Complete Rings & Fragments** (Features window) draws whole every bonded fragment — a dimer, a
+**Complete Rings & Fragments** (Features window) draws every bonded fragment whole — a dimer, a
 molecule, a molecular ion — that a cell face cuts, using these bonds: every fragment with an atom
 in the cell is drawn complete, so one that sits on a face appears on both sides. A layer or
 framework has no finite fragments, so there it closes the rings of up to six atoms that cross the

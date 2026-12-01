@@ -23,10 +23,6 @@ python3 -m venv --system-site-packages .venv
 .venv/bin/python -m pip install crysviz
 ```
 
-The commands these examples use are newer than the latest release. Until the
-next release, install from a checkout of this repository instead:
-`pip install -e '.[qt]'` (or `uv pip install --python .venv/bin/python -e .`).
-
 If no window opens, check that pywebview works on its own:
 
 ```python

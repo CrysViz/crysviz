@@ -49,7 +49,7 @@ site's data in the browser removes it as well.
 settings and kept structures are there at the next start. If another program uses that port, it takes
 another one for that start, which does not see them.
 
-**Important:** No data is leaving your device unless you connnect to the backend server hosted by the Theoretical Physics Division at Linköping University. If you do so we can at this point not guarantee that filenames or information about your structure are not saved on our server in log files. However, these log files are only used for performance analysis and error tracking, and will be periodically deleted. 
+**Important:** No data is leaving your device unless you connect to the backend server hosted by the Theoretical Physics Division at Linköping University. If you do so we can at this point not guarantee that filenames or information about your structure are not saved on our server in log files. However, these log files are only used for performance analysis and error tracking, and will be periodically deleted. 
 
 
 **Trajectory memory** (Memory): how much memory a loaded trajectory's frames may take. A larger
