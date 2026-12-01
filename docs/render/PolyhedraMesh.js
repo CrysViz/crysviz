@@ -69,17 +69,20 @@ const STATE_HIDDEN = 2;
 // face programs.
 const GLOW_UNIFORM = { value: new THREE.Color(0xFF8C00) };
 
-// See-through faces are drawn this far (Å) inside their own polyhedron, along
-// the face normal. Two polyhedra that share a face (the H32 cages of LaH10, any
-// face-sharing octahedra) otherwise put two see-through faces at one depth, and
-// depth peeling (likewise the sorted blend) keeps one copy or the other pixel
-// by pixel: stripes and blocks that change with every camera move. Inset, the
-// two copies are two layers in a fixed order and each polyhedron keeps its own
-// colour. Only the see-through pass moves its faces: opaque faces are drawn
-// exactly as before, and the edges stay at the true corners, just outside the
-// inset faces. 0.004 Å is far below a pixel at any usual zoom, and narrower
-// than the edge lines (0.03 Å) that cover it at an outline.
-const SEE_THROUGH_INSET_UNIFORM = { value: 0.004 };
+// Depth bias (clip-space z, times w) of see-through faces. Two polyhedra that
+// share a face (the H32 cages of LaH10, any face-sharing octahedra) put two
+// see-through faces at one depth, and depth peeling (likewise the sorted
+// blend) kept one copy or the other pixel by pixel: stripes and blocks that
+// changed with every camera move. The two copies always face opposite ways
+// (each normal points out of its own polyhedron), so a face turned towards the
+// camera is pushed back by this bias and one turned away is pulled forward:
+// the copies become two layers in a fixed order, the nearer polyhedron's in
+// front, and each polyhedron keeps its own colour. Only the depth changes,
+// never the position on screen, so no crack or gap can open at any zoom (an
+// inset along the normal did, close up). 4e-6 is 4× the peel's own 1e-6
+// threshold in window depth, a few thousandths of an Å at usual distances.
+// Opaque faces (pass 'o') and the edges are drawn exactly as before.
+const SEE_THROUGH_DEPTH_BIAS_UNIFORM = { value: 4e-6 };
 
 let tableSerial = 0;
 
@@ -106,11 +109,19 @@ function patchFaceMaterial(material, pass) {
     shader.vertexShader = 'attribute float polyState;\nvarying float vPolyState;\n'
       + shader.vertexShader.replace('#include <color_vertex>', '#include <color_vertex>\n\tvPolyState = polyState;');
     if (pass === 't') {
-      // `normal` is the flat, outward face normal (updatePolyGeometry)
-      shader.uniforms.uPolySeeThroughInset = SEE_THROUGH_INSET_UNIFORM;
-      shader.vertexShader = 'uniform float uPolySeeThroughInset;\n'
-        + shader.vertexShader.replace('#include <begin_vertex>',
-          '#include <begin_vertex>\n\ttransformed -= normal * uPolySeeThroughInset;');
+      // transformedNormal: the flat, outward face normal (updatePolyGeometry)
+      // in view space. Facing the camera → +bias (further), away → −bias.
+      shader.uniforms.uPolySeeThroughDepthBias = SEE_THROUGH_DEPTH_BIAS_UNIFORM;
+      shader.vertexShader = 'uniform float uPolySeeThroughDepthBias;\n'
+        + shader.vertexShader.replace('#include <project_vertex>', `#include <project_vertex>
+	{
+		vec3 polyToCamera = isOrthographic ? vec3( 0.0, 0.0, 1.0 ) : - mvPosition.xyz;
+		float polyFacing = sign( dot( transformedNormal, polyToCamera ) );
+		#ifdef USE_REVERSED_DEPTH_BUFFER
+			polyFacing = - polyFacing;
+		#endif
+		gl_Position.z += polyFacing * uPolySeeThroughDepthBias * gl_Position.w;
+	}`);
     }
     // glow bit: state 1 or 3 → fract(state/2) = 0.5
     shader.fragmentShader = 'uniform vec3 uPolyGlowColor;\nvarying float vPolyState;\n'
@@ -132,17 +143,17 @@ function patchEdgeMaterial(material, pass) {
   };
 }
 
-/** Inset (Å) of see-through faces into their polyhedron; 0 draws them on the
- *  hull like the opaque ones (tests compare the two). Takes effect on the next
- *  frame (a uniform, no rebuild).
+/** Depth bias of see-through faces (clip-space z per w); 0 draws them at
+ *  their true depth like the opaque ones (tests compare the two). Takes effect
+ *  on the next frame (a uniform, no rebuild).
  *  @param {number} value */
-export function setPolySeeThroughInset(value) {
-  SEE_THROUGH_INSET_UNIFORM.value = Math.max(0, Number(value) || 0);
+export function setPolySeeThroughDepthBias(value) {
+  SEE_THROUGH_DEPTH_BIAS_UNIFORM.value = Math.max(0, Number(value) || 0);
 }
 
-/** @returns {number} the current see-through face inset (Å) */
-export function polySeeThroughInset() {
-  return SEE_THROUGH_INSET_UNIFORM.value;
+/** @returns {number} the current see-through face depth bias */
+export function polySeeThroughDepthBias() {
+  return SEE_THROUGH_DEPTH_BIAS_UNIFORM.value;
 }
 
 function faceMaterial(pass) {

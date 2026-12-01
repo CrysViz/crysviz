@@ -1,13 +1,17 @@
 // See-through polyhedra that share a face (the H32 cages of LaH10 share every
 // hexagon) drew both copies of the face at one depth, and depth peeling kept
 // one copy or the other pixel by pixel: a fine grid of stripes and blocks that
-// changed with every camera move. See-through faces are now drawn a little
-// inside their own polyhedron (PolyhedraMesh SEE_THROUGH_INSET_UNIFORM), so the
-// two copies are two layers in a fixed order.
-//   1. every face normal points out of its polyhedron (the inset moves inward)
+// changed with every camera move. See-through faces now get a small depth bias
+// by facing (PolyhedraMesh SEE_THROUGH_DEPTH_BIAS_UNIFORM): towards the camera
+// a little further, away a little nearer, so the two copies are two layers in
+// a fixed order. Only depth changes, never the position on screen.
+//   1. every face normal points out of its polyhedron (the bias reads it)
 //   2. three see-through cages sharing faces: far less of that grid with the
-//      inset than with it at 0, same frame otherwise
-//   3. opaque cages: pixel-identical with and without the inset
+//      bias than with it at 0, same frame otherwise
+//   3. close up at a cage corner: the pixels a see-through cage covers are the
+//      same with and without the bias (no crack or gap along its edges, as an
+//      inset along the normal had opened)
+//   4. opaque cages: pixel-identical with and without the bias
 'use strict';
 const fs = require('fs');
 const { PNG } = require(`${__dirname}/../env/node_modules/pngjs`);
@@ -15,9 +19,9 @@ const H = require('../harness');
 
 const A = 5.09, X = 0.12053, N = 2; // LaH10 Fm-3m: a near 172 GPa, H on 8c and 32f (x)
 
-/** LaH10 2×2×2 conventional cells as a .crysviz session, perspective camera
- *  on the cage at conventional (1,1,1). Also the conventional coordinates. */
-function lah10Session() {
+/** LaH10 2×2×2 conventional cells as a .crysviz session (perspective camera
+ *  given), and the conventional coordinates of every atom. */
+function lah10Session(camera) {
   const fcc = [[0, 0, 0], [0.5, 0.5, 0], [0.5, 0, 0.5], [0, 0.5, 0.5]];
   const conv = fcc.map((t) => ['La', t]);
   for (const x of [0.25, 0.75]) for (const y of [0.25, 0.75]) for (const z of [0.25, 0.75]) conv.push(['H', [x, y, z]]);
@@ -34,12 +38,6 @@ function lah10Session() {
       elements.push(el); fconv.push(f); positions.push(f.map((v) => v / N));
     }
   }
-  const dir = [0.62, -1.0, 0.52]; const len = Math.hypot(...dir);
-  const target = [A, A, A];
-  const camera = {
-    position: target.map((v, k) => v + (dir[k] / len) * 16.5), target, up: [0, 0, 1],
-    pan: [0, 0], zoom: 1, orthographic: false,
-  };
   const session = {
     format: 'crysviz', version: '2.17',
     frames: [{ elements, lattice: [[A * N, 0, 0], [0, A * N, 0], [0, 0, A * N]], positions }],
@@ -53,6 +51,15 @@ function lah10Session() {
     camera,
   };
   return { session: JSON.stringify(session), fconv };
+}
+
+/** A perspective camera `dist` Å from `target` (Cartesian), looking back along `dir`. */
+function cameraAt(target, dir, dist) {
+  const len = Math.hypot(...dir);
+  return {
+    position: target.map((v, k) => v + (dir[k] / len) * dist), target, up: [0, 0, 1],
+    pan: [0, 0], zoom: 1, orthographic: false,
+  };
 }
 
 /** Thin-line pixels: grey value 6–60 away from its 3×3 median (the grid the
@@ -86,14 +93,28 @@ function differingPixels(fileA, fileB) {
   return n;
 }
 
-(async () => {
-  const { browser, page, errors } = await H.launchApp();
-  const { session, fconv } = lah10Session();
+/** Pixels covered in one image and not the other: covered = differs from the
+ *  background (the top-left pixel) by more than a little. */
+function coverageDifference(fileA, fileB) {
+  const a = PNG.sync.read(fs.readFileSync(fileA)), b = PNG.sync.read(fs.readFileSync(fileB));
+  if (a.width !== b.width || a.height !== b.height) return { diff: Infinity, covered: 0 };
+  const covered = (png, i) => Math.abs(png.data[i] - png.data[0]) + Math.abs(png.data[i + 1] - png.data[1])
+    + Math.abs(png.data[i + 2] - png.data[2]) > 6;
+  let diff = 0, n = 0;
+  for (let i = 0; i < a.data.length; i += 4) {
+    const ca = covered(a, i), cb = covered(b, i);
+    if (ca) n++;
+    if (ca !== cb) diff++;
+  }
+  return { diff, covered: n };
+}
 
-  const loaded = await page.evaluate(async ({ session }) => {
+/** Open a session and wait for its 32 cages. */
+async function load(page, session, name) {
+  return page.evaluate(async ({ session, name }) => {
     const sm = await import('./ui/ShareModule.js');
     const { fileBrowser } = await import('./state/store.js');
-    await sm.loadCrysvizFile(session, 'LaH10.crysviz');
+    await sm.loadCrysvizFile(session, name);
     const t0 = performance.now();
     while (!(fileBrowser.selectedStructure?.polyhedra?.polyhedra?.length) && performance.now() - t0 < 60000) {
       await new Promise((r) => setTimeout(r, 200));
@@ -101,10 +122,18 @@ function differingPixels(fileA, fileB) {
     await new Promise((r) => setTimeout(r, 3000));
     const ps = fileBrowser.selectedStructure?.polyhedra?.polyhedra ?? [];
     return { n: ps.length, cn: ps.map((p) => p.vertices?.length ?? 0) };
-  }, { session });
+  }, { session, name });
+}
+
+(async () => {
+  const { browser, page, errors } = await H.launchApp();
+  const C = [1, 1, 1]; // conventional coordinates of the cage the views centre on
+  const { session, fconv } = lah10Session(cameraAt(C.map((v) => v * A), [0.62, -1.0, 0.52], 16.5));
+
+  const loaded = await load(page, session, 'LaH10.crysviz');
   H.check('LaH10: 32 cages of 32 H', loaded.n === 32 && loaded.cn.every((c) => c === 32), JSON.stringify({ n: loaded.n }));
 
-  // 1. Outward normals: the shader moves see-through faces by -normal.
+  // 1. Outward normals: the bias reads which way a face looks from its normal.
   const normals = await page.evaluate(async () => {
     const pm = await import('./render/PolyhedraModule.js');
     const t = pm.polyhedraTable();
@@ -123,52 +152,63 @@ function differingPixels(fileA, fileB) {
   });
   H.check('every face normal points out of its polyhedron', normals.faces > 0 && normals.inward === 0, JSON.stringify(normals));
 
-  /** Style the cages, set the inset, draw, and grab the canvas. */
-  const shoot = async (name, mode, inset) => {
-    await page.evaluate(async ({ fconv, mode, inset }) => {
+  /** Style the cages (mode), set the bias, draw, and grab the canvas. */
+  const shoot = async (name, mode, bias) => {
+    await page.evaluate(async ({ fconv, C, mode, bias }) => {
       const pm = await import('./render/PolyhedraModule.js');
       const mesh = await import('./render/PolyhedraMesh.js');
       const { requestRender } = await import('./render/index.js');
       const { fileBrowser } = await import('./state/store.js');
       const st = fileBrowser.selectedStructure;
-      const C = [1, 1, 1]; const sumC = 3;
+      const sumC = C[0] + C[1] + C[2];
       const colors = ['#4A78A8', '#E0A040', '#9A6FC0'];
       let k = 0;
       for (const p of st.polyhedra.polyhedra) {
         const f = fconv[p.centerIndex];
         const d2 = f.reduce((t, x, j) => t + (x - C[j]) ** 2, 0);
-        let style;
+        let style = { alpha: 0, edgeAlpha: 0 };
         if (mode === 'opaque') style = { alpha: 1, edgeAlpha: 1 };
-        else if (Math.abs(d2 - 0.5) < 1e-9 && f[0] + f[1] + f[2] - sumC > 0.5) {
+        else if (mode === 'single' && d2 < 1e-9) style = { alpha: 0.5, edgeAlpha: 1, color: '#4A78A8' };
+        else if (mode === 'shared' && Math.abs(d2 - 0.5) < 1e-9 && f[0] + f[1] + f[2] - sumC > 0.5) {
           style = { alpha: 0.3, edgeAlpha: 1, color: colors[k++ % 3] }; // three cages, each sharing a face with the other two
-        } else style = { alpha: 0, edgeAlpha: 0 };
+        }
         pm.setPolyhedronStyles(st, [p.key], style);
       }
-      mesh.setPolySeeThroughInset(inset);
+      mesh.setPolySeeThroughDepthBias(bias);
       requestRender();
       await new Promise((r) => setTimeout(r, 1500));
       requestRender();
       await new Promise((r) => setTimeout(r, 1500));
-    }, { fconv, mode, inset });
+    }, { fconv, C, mode, bias });
     return H.shotCanvas(page, name);
   };
 
-  const defaultInset = await page.evaluate(async () => (await import('./render/PolyhedraMesh.js')).polySeeThroughInset());
-  H.check('see-through faces are inset by default', defaultInset > 0 && defaultInset < 0.02, `${defaultInset} Å`);
+  const defaultBias = await page.evaluate(async () => (await import('./render/PolyhedraMesh.js')).polySeeThroughDepthBias());
+  H.check('see-through faces get a depth bias by default', defaultBias > 1e-6 && defaultBias < 1e-4, `${defaultBias}`);
 
   // 2. Three see-through cages sharing faces.
-  const withInset = gridPixels(await shoot('polysharedfaces_inset', 'seeThrough', defaultInset));
-  const without = gridPixels(await shoot('polysharedfaces_noinset', 'seeThrough', 0));
-  H.check('shared see-through faces: far less grid with the inset',
-    withInset <= Math.max(0.5 * without, 150), `grid pixels ${withInset} with, ${without} without`);
+  const withBias = gridPixels(await shoot('polysharedfaces_bias', 'shared', defaultBias));
+  const without = gridPixels(await shoot('polysharedfaces_nobias', 'shared', 0));
+  H.check('shared see-through faces: far less grid with the bias',
+    withBias <= Math.max(0.5 * without, 150), `grid pixels ${withBias} with, ${without} without`);
 
-  // 3. Opaque cages are untouched by the inset.
-  const opaqueA = await shoot('polysharedfaces_opaque_inset', 'opaque', defaultInset);
-  const opaqueB = await shoot('polysharedfaces_opaque_noinset', 'opaque', 0);
+  // 4. Opaque cages are untouched by the bias.
+  const opaqueA = await shoot('polysharedfaces_opaque_bias', 'opaque', defaultBias);
+  const opaqueB = await shoot('polysharedfaces_opaque_nobias', 'opaque', 0);
   const diff = differingPixels(opaqueA, opaqueB);
-  H.check('opaque polyhedra: identical with and without the inset', diff === 0, `${diff} pixels differ`);
+  H.check('opaque polyhedra: identical with and without the bias', diff === 0, `${diff} pixels differ`);
 
-  await page.evaluate(async (v) => (await import('./render/PolyhedraMesh.js')).setPolySeeThroughInset(v), defaultInset);
+  // 3. Close up at an 8c corner of the cage at C, from outside it.
+  const corner = C.map((v) => (v + 0.25) * A);
+  const out = [1, 1, 1].map((v) => v / Math.sqrt(3)), side = [1, -1, 0].map((v) => v / Math.sqrt(2));
+  const closeup = lah10Session(cameraAt(corner, out.map((v, k) => 0.8 * v + 0.6 * side[k]), 2.5)).session;
+  await load(page, closeup, 'LaH10-closeup.crysviz');
+  const single = coverageDifference(await shoot('polysharedfaces_corner_bias', 'single', defaultBias),
+    await shoot('polysharedfaces_corner_nobias', 'single', 0));
+  H.check('close up: a see-through cage covers the same pixels with and without the bias',
+    single.covered > 1000 && single.diff === 0, JSON.stringify(single));
+
+  await page.evaluate(async (v) => (await import('./render/PolyhedraMesh.js')).setPolySeeThroughDepthBias(v), defaultBias);
   H.check('no console/page errors', errors.length === 0, errors[0] || '');
   await H.finish(browser);
 })().catch(H.crash);
