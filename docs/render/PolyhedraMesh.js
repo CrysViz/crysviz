@@ -69,6 +69,18 @@ const STATE_HIDDEN = 2;
 // face programs.
 const GLOW_UNIFORM = { value: new THREE.Color(0xFF8C00) };
 
+// See-through faces are drawn this far (Å) inside their own polyhedron, along
+// the face normal. Two polyhedra that share a face (the H32 cages of LaH10, any
+// face-sharing octahedra) otherwise put two see-through faces at one depth, and
+// depth peeling (likewise the sorted blend) keeps one copy or the other pixel
+// by pixel: stripes and blocks that change with every camera move. Inset, the
+// two copies are two layers in a fixed order and each polyhedron keeps its own
+// colour. Only the see-through pass moves its faces: opaque faces are drawn
+// exactly as before, and the edges stay at the true corners, just outside the
+// inset faces. 0.004 Å is far below a pixel at any usual zoom, and narrower
+// than the edge lines (0.03 Å) that cover it at an outline.
+const SEE_THROUGH_INSET_UNIFORM = { value: 0.004 };
+
 let tableSerial = 0;
 
 // ---------------------------------------------------------------- materials
@@ -93,6 +105,13 @@ function patchFaceMaterial(material, pass) {
     shader.uniforms.uPolyGlowColor = GLOW_UNIFORM;
     shader.vertexShader = 'attribute float polyState;\nvarying float vPolyState;\n'
       + shader.vertexShader.replace('#include <color_vertex>', '#include <color_vertex>\n\tvPolyState = polyState;');
+    if (pass === 't') {
+      // `normal` is the flat, outward face normal (updatePolyGeometry)
+      shader.uniforms.uPolySeeThroughInset = SEE_THROUGH_INSET_UNIFORM;
+      shader.vertexShader = 'uniform float uPolySeeThroughInset;\n'
+        + shader.vertexShader.replace('#include <begin_vertex>',
+          '#include <begin_vertex>\n\ttransformed -= normal * uPolySeeThroughInset;');
+    }
     // glow bit: state 1 or 3 → fract(state/2) = 0.5
     shader.fragmentShader = 'uniform vec3 uPolyGlowColor;\nvarying float vPolyState;\n'
       + shader.fragmentShader
@@ -111,6 +130,19 @@ function patchEdgeMaterial(material, pass) {
       + shader.fragmentShader.replace('gl_FragColor = vec4( diffuseColor.rgb, alpha );',
         `${EDGE_DISCARD[pass]}\n\tgl_FragColor = vec4( diffuseColor.rgb, alpha * vPolyAlpha );`);
   };
+}
+
+/** Inset (Å) of see-through faces into their polyhedron; 0 draws them on the
+ *  hull like the opaque ones (tests compare the two). Takes effect on the next
+ *  frame (a uniform, no rebuild).
+ *  @param {number} value */
+export function setPolySeeThroughInset(value) {
+  SEE_THROUGH_INSET_UNIFORM.value = Math.max(0, Number(value) || 0);
+}
+
+/** @returns {number} the current see-through face inset (Å) */
+export function polySeeThroughInset() {
+  return SEE_THROUGH_INSET_UNIFORM.value;
 }
 
 function faceMaterial(pass) {
