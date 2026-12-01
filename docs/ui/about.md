@@ -18,7 +18,7 @@ Manual: [crysviz.github.io/manual](https://crysviz.github.io/manual/#home)
 
 
 ## Key Features
-- No backend required; runs entirely in the browser, no data leaves your machine. Runs in nearly every device (in particular smartphones and tablets) and in every browser. 
+- No backend required; runs entirely in the browser. Runs in nearly every device (in particular smartphones and tablets) and in every browser. 
 - Visualise Input and output from VASP, Quantum Espresso, and CIF files.
 - Measure distances and angles.
 - Use custom bond lengths with the optional ability to display atoms outside the unit cell that are bonded neighbours.
@@ -93,7 +93,7 @@ Copyright (C) 2025-2026 Florian Trybel, Abhijith S Parackal, Oscar Bulancea-Lind
 
 This project is licensed under the GNU Affero General Public License v3.0 (AGPL-3.0).
 
-CrysViz is a standalone visualisation tool built on top of Three.js. Paste a POSCAR/OUTCAR/CIF snippet, drop a local file (POSCAR, OUTCAR, CIF or QE input/output), or grab a structure by its OPTIMADE URL (Materials Project and other providers) or its Alexandria ID (`agm…`). Your crystal structures will NOT leave your device!
+CrysViz is a standalone visualisation tool built on top of Three.js. Paste a POSCAR/OUTCAR/CIF snippet, drop a local file (POSCAR, OUTCAR, CIF or QE input/output), or grab a structure by its OPTIMADE URL (Materials Project and other providers) or its Alexandria ID (`agm…`). Your structures stay on your device unless you connect to a calculation server or share a link.
 
 This program is free software: you can redistribute it and/or modify it under the terms of the GNU Affero General Public License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version.
 

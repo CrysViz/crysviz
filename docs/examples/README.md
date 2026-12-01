@@ -10,8 +10,8 @@ Code: `docs/io/ExampleCatalog.js` (manifest, loading, the `#example=` link),
 `docs/ui/ExamplesCatalog.js` (the gallery). This folder ships with the web app and the Python
 package as it is; nothing else needs registering.
 
-The three examples here now are placeholders made from structures already in the repository
-(the built-in YBCO, the SrB₃C₃ clathrate, a synthetic Si trajectory). Replace them freely.
+The examples are made from structures already in the repository (the built-in YBCO, the SrB₃C₃
+clathrate, a synthetic Si trajectory).
 
 ## Adding an example
 

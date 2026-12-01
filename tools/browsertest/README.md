@@ -1,12 +1,12 @@
 # Browser tests (playwright-Firefox + Xvfb)
 
 End-to-end tests that run the real app with real WebGL and assert on both the
-live scene state and the rendered pixels. Built to work in sandboxed agent
-environments without root and without a display:
+live scene state and the rendered pixels. Built to work in sandboxed
+environments (CI containers) without root and without a display:
 
 - **Chrome/Chromium cannot run** where the virtual address space is capped
-  (agent sandboxes): V8's sandbox needs a ~1 TB reservation, renderers die
-  with "V8 process OOM". Don't try to fix this; use Firefox.
+  (some sandboxes and containers): V8's sandbox needs a ~1 TB reservation, renderers die
+  with "V8 process OOM". Use Firefox there.
 - **Headless Firefox has no WebGL** ("Exhausted GL driver options"), so
   playwright's Firefox runs **non-headless against a private Xvfb** with Mesa
   software GL. The `MOZ_DISABLE_*_SANDBOX` env vars are required (content

@@ -10,13 +10,13 @@ Run it in your browser at [crysviz.org](https://crysviz.org). The manual is at [
 <img width="600" alt="Screenshot_crysviz" src="https://raw.githubusercontent.com/CrysViz/crysviz/deploy/docs/data/CrysViz_screenshot.png" />
 
 
-CrysViz is a standalone visualisation and analysis tool built on top of Three.js. Paste a POSCAR/CIF snippet, drop a local file, or paste an OPTIMADE structure URL or an Alexandria ID. Everything runs on your device: your crystal structures do NOT leave it.
+CrysViz is a standalone visualisation and analysis tool built on top of Three.js. Paste a POSCAR/CIF snippet, drop a local file, or paste an OPTIMADE structure URL or an Alexandria ID. Everything runs on your device: your structures stay on it unless you connect to a calculation server or share a link.
 
 Copyright (C) 2025-2026 Florian Trybel, Abhijith S Parackal, Oscar Bulancea-Lindvall, Henricus R.A. ten Eikelder and Rickard Armiento
 
 
 ## Key Features
-- No backend required: runs entirely in the browser, and no data leaves your machine. Works in nearly every browser and on nearly every device, including phones and tablets.
+- No backend required: runs entirely in the browser. Works in nearly every browser and on nearly every device, including phones and tablets.
 - Reads VASP, Quantum ESPRESSO, CIF, XYZ, CASTEP, FHI-aims, phonopy and more; exports CIF, POSCAR and other formats, and images (raster or ray-traced).
 - Measure distances and angles; custom bond lengths, colours and radii for any atom.
 - Coordination polyhedra, charge densities and other volumetric fields as isosurfaces.

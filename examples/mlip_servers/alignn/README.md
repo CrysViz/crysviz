@@ -30,11 +30,11 @@ then in CrysViz: Atomistic window, potential **ASE**, server
 | a folder | your model: `best_model.pt` and `config.json` |
 
 Models download from figshare (`ndownloader.figshare.com`) on first use and
-are unzipped into `~/.cache/atomgptlab/alignn_ff` (`$ATOMGPTLAB_CACHE`). Code: MIT per PyPI (NIST). The licence of the figshare
-models and their sizes were not checked here.
+are unzipped into `~/.cache/atomgptlab/alignn_ff` (`$ATOMGPTLAB_CACHE`). Code: MIT per PyPI (NIST). For the models' licences, see
+their figshare pages.
 
-Not checked with real weights (figshare was unreachable from the test
-machine): the sign convention of ALIGNN-FF's stress. `AlignnAtomwiseCalculator`
+Not yet tested with the released weights: the sign convention of
+ALIGNN-FF's stress. `AlignnAtomwiseCalculator`
 reports (1/V) Σ r ⊗ ∂E/∂r over the graph's edges, in eV/Å³, which is ASE's
 sign if the model's `stress_multiplier` is 1; `check_server.py` settles it.
 

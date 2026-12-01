@@ -26,8 +26,8 @@ Start with [`template/`](template/) to serve your own model.
 | [`mattersim`](mattersim/) | MatterSim v1 1M, 5M | `mattersim` | GitHub (microsoft/mattersim), 18 / 91 MB | MIT |
 | [`fairchem`](fairchem/) | UMA (s 1.1, 1.2, 1.2.1; m 1.1), eSEN and AllScAIP (OMol25, OC25, ODAC25) | `fairchem-core` | Hugging Face facebook/UMA, **gated**, 1.2-11 GB | FAIR Chemistry License v1 |
 | [`deepmd`](deepmd/) | DPA-2.4, DPA-3.1/3.2/3.3, DPA-4 (OMat24); any DeePMD model | `deepmd-kit[torch]` | Hugging Face deepmodelingcommunity, 2-224 MB | CC-BY-4.0 (DPA-2, DPA-3), CC-BY-NC-4.0 (DPA-4) |
-| [`nequip`](nequip/) | NequIP-OAM, Allegro-OAM (nequip.net); your models | `nequip`, `nequip-allegro` | nequip.net, via `nequip-compile` | not checked |
-| [`alignn`](alignn/) | ALIGNN-FF: MPtrj, OMat24, MatPES, JARVIS | `alignn` | figshare | not checked |
+| [`nequip`](nequip/) | NequIP-OAM, Allegro-OAM (nequip.net); your models | `nequip`, `nequip-allegro` | nequip.net, via `nequip-compile` | code MIT; models: see nequip.net |
+| [`alignn`](alignn/) | ALIGNN-FF: MPtrj, OMat24, MatPES, JARVIS | `alignn` | figshare | code MIT; models: see figshare |
 | [`xtb`](xtb/) | GFN2-xTB, GFN1-xTB (semi-empirical, not ML) | `tblite` | none | LGPL-3.0 |
 
 Checked in November 2026 on a CPU with Python 3.12, each example in a fresh
@@ -36,9 +36,9 @@ forces and stress against finite differences): `nep`, `mace`, `chgnet`,
 `matgl`, `sevennet`, `pet`, `mattersim`, `orb`, `deepmd` and `grace` pass
 with their default model and at least one other; `xtb` passes except GFN2's
 NaCl stress (0.03-0.06 GPa off, see its README); `nequip` passes with a small
-model trained and compiled locally (nequip.net was unreachable). `alignn`
-and `fairchem` were installed and imported only: figshare was unreachable,
-and UMA and the eSEN checkpoints are gated.
+model trained and compiled locally; the OAM models are not yet tested. `alignn`
+and `fairchem` were installed and imported only; their released weights are
+not yet tested (UMA and the eSEN checkpoints are gated).
 
 Versions and sizes as of November 2026. ASL, CC-BY-NC and the FAIR Chemistry
 License restrict use (non-commercial, or an acceptable-use policy): read them
