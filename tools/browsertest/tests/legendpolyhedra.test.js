@@ -132,8 +132,8 @@ async function rowsWhen(page, ok, ms = 8000) {
       && c1.chooser.tiles.map((t) => t.icons).join() === '1,1,2' && c1.closed,
     JSON.stringify(c1));
   const polyRows = await rowsOf(page);
-  H.check('Polyhedra: La 1 … La 4 (LaH32 below), each a painted symbol',
-    polyRows.map((r) => r.label).join() === 'La 1,La 2,La 3,La 4' && polyRows.every((r) => r.symbol && r.sub === 'LaH32'
+  H.check('Polyhedra: La 1 … La 4 (LaH₃₂ below, subscript counts), each a painted symbol',
+    polyRows.map((r) => r.label).join() === 'La 1,La 2,La 3,La 4' && polyRows.every((r) => r.symbol && r.sub === 'LaH₃₂'
       && r.painted > 0.15 && r.painted < 0.9),
     JSON.stringify(polyRows));
   const pref = await page.evaluate(async () => (await import('./ui/panels/PanelManager.js')).getPanelPref('legendContent'));
@@ -171,9 +171,9 @@ async function rowsWhen(page, ok, ms = 8000) {
     by.value = 'style';
     by.dispatchEvent(new Event('change'));
   });
-  const style = await rowsWhen(page, (rows) => rows.filter((r) => r.symbol).map((r) => r.label).join() === 'LaH32');
-  H.check('Style: one row for the cage category, in its style colour',
-    style.filter((r) => r.symbol).map((r) => r.label).join() === 'LaH32', JSON.stringify(style));
+  const style = await rowsWhen(page, (rows) => rows.filter((r) => r.symbol).map((r) => r.label).join() === 'LaH₃₂');
+  H.check('Style: one row for the cage category (LaH₃₂), in its style colour',
+    style.filter((r) => r.symbol).map((r) => r.label).join() === 'LaH₃₂', JSON.stringify(style));
 
   // 4. export repaint
   const exp = await page.evaluate(async () => {

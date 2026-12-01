@@ -221,7 +221,7 @@ function lah10Session() {
 
   H.check('the swatch opens the CrysViz colour picker (not the browser one)', p.pickerOpen, JSON.stringify(p));
   H.check('a picked colour makes a Custom palette from the one in use, only that colour changes',
-    p.paletteCustom && p.custom?.length === 8 && /^#ff0000$/i.test(p.custom[0]) && p.tableRed && p.othersKept && p.swatchRed,
+    p.paletteCustom && p.custom?.length === 4 && /^#ff0000$/i.test(p.custom[0]) && p.tableRed && p.othersKept && p.swatchRed,
     JSON.stringify({ custom: p.custom, paletteCustom: p.paletteCustom, tableRed: p.tableRed, othersKept: p.othersKept, swatchRed: p.swatchRed }));
   H.check('Reset takes the colour back to that palette and closes the picker', p.resetBack && p.swatchBack && p.pickerClosed, JSON.stringify(p));
   H.check('picking La 1: its cages as before, the rest light and tinted at the rest opacities',

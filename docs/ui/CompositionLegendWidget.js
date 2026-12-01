@@ -243,6 +243,15 @@ function collectEntries(structure) {
 // they have no one colour then (the colour bar is their legend).
 const POLY_SYMBOL_NEUTRAL = '#9AA4AE';
 
+const SUBSCRIPT_DIGITS = '₀₁₂₃₄₅₆₇₈₉';
+/** A formula's counts as subscripts (SN6 → SN₆, LaH32 → LaH₃₂): digits right
+ *  after a letter or bracket only, so "La 1" and "CN 32" stay. Unicode
+ *  subscripts, not markup: the labels are plain editable text, and the
+ *  image export draws them as they read. */
+export function formulaSubscripts(text) {
+  return String(text).replace(/([A-Za-z)\]])(\d+)/g, (_, a, d) => a + [...d].map((c) => SUBSCRIPT_DIGITS[Number(c)]).join(''));
+}
+
 /** Which rows the legend shows: 'atoms' | 'polyhedra' | 'both'. */
 function legendContent() {
   const v = getPanelPref('legendContent');
@@ -295,7 +304,7 @@ function collectPolyhedraEntries(structure) {
         points.push(/** @type {[number, number, number]} */ ([table.vertXYZ[v], table.vertXYZ[v + 1], table.vertXYZ[v + 2]]));
       }
       entry = {
-        key, kind: /** @type {'polyhedron'} */ ('polyhedron'), label: poly?.catLabel ?? 'Polyhedron',
+        key, kind: /** @type {'polyhedron'} */ ('polyhedron'), label: formulaSubscripts(poly?.catLabel ?? 'Polyhedron'),
         sub: prop ? `Coloured by ${prop.label}` : null, hex, alpha, points, order: i, names: new Set(),
       };
       entries.set(key, entry);

@@ -11,9 +11,19 @@
 import * as THREE from '../external/three/three.module.js';
 import { ConvexHull } from '../external/three/ConvexHull.js';
 
-// The one view every symbol is drawn from: turned so no face is seen edge-on
-// for the usual shapes (an octahedron shows three faces, a cube three).
-const VIEW = new THREE.Quaternion().setFromEuler(new THREE.Euler(-0.52, 0.66, 0.08, 'XYZ'));
+// Every symbol is drawn in a canonical pose, whatever its tilt in the
+// crystal: its most symmetric corner or face axis (the highest n-fold
+// rotation that maps the corners onto themselves) is turned straight up — an
+// octahedron stands on a corner (4-fold), a cube on a face (4-fold), a
+// tetrahedron on a corner, a trigonal prism on a triangle; ties go to a
+// corner, then to the axis nearest the crystal's up — then the shape is
+// turned a little about the vertical (seen square on, an octahedron is a
+// flat diamond) and tipped slightly towards the viewer: a gentle
+// three-quarter view rather than a steep one.
+const UP = new THREE.Vector3(0, 0, 1);       // crystal up
+const SCREEN_UP = new THREE.Vector3(0, 1, 0);
+const TURN = 0.42;  // rad about the vertical, off square-on
+const TILT = 0.26;  // rad, the top tipped towards the viewer
 const LIGHT = new THREE.Vector3(-0.45, 0.7, 1).normalize();
 const EDGE_COS = Math.cos(THREE.MathUtils.degToRad(2)); // flatter: a seam, not an edge
 
@@ -30,7 +40,9 @@ export function polyhedronSymbolShape(points) {
   const centre = new THREE.Vector3();
   for (const p of points) centre.add(new THREE.Vector3(p[0], p[1], p[2]));
   centre.multiplyScalar(1 / points.length);
-  const vs = points.map((p) => new THREE.Vector3(p[0], p[1], p[2]).sub(centre).applyQuaternion(VIEW));
+  const vs = points.map((p) => new THREE.Vector3(p[0], p[1], p[2]).sub(centre));
+  const pose = canonicalPose(vs);
+  if (pose) for (const v of vs) v.applyQuaternion(pose);
   let radius = 0;
   for (const v of vs) radius = Math.max(radius, Math.hypot(v.x, v.y));
   if (!(radius > 1e-9)) return null;
@@ -70,6 +82,78 @@ export function polyhedronSymbolShape(points) {
     } while (e !== face.edge);
   }
   return { faces, edges };
+}
+
+/**
+ * The rotation to the canonical pose (see UP above) for corner vectors about
+ * the centre, or null when they have no hull.
+ * @param {THREE.Vector3[]} vs
+ */
+function canonicalPose(vs) {
+  let hull;
+  try {
+    hull = new ConvexHull().setFromPoints(vs);
+  } catch {
+    return null;
+  }
+  if (!hull.faces.length) return null;
+  // Up: the candidate axis (corner directions, then face normals) of the
+  // highest rotational symmetry; ties keep the earlier (a corner), then the
+  // one nearest the crystal's up.
+  let radius = 0;
+  for (const v of vs) radius = Math.max(radius, v.length());
+  const tol = 0.08 * radius;
+  /** @type {THREE.Vector3[]} */
+  const axes = [];
+  const addAxis = (a) => {
+    if (a.length() < 1e-9) return;
+    const u = a.clone().normalize();
+    if (!axes.some((b) => b.dot(u) > 0.999)) axes.push(u);
+  };
+  for (const v of vs) addAxis(v);
+  for (const f of hull.faces) addAxis(f.normal);
+  const order = (u) => {
+    for (const n of [6, 5, 4, 3, 2]) {
+      const q = new THREE.Quaternion().setFromAxisAngle(u, (2 * Math.PI) / n);
+      const maps = vs.every((v) => {
+        const w = v.clone().applyQuaternion(q);
+        return vs.some((x) => x.distanceTo(w) < tol);
+      });
+      if (maps) return n;
+    }
+    return 1;
+  };
+  let up = null, bestOrder = 0, bestZ = -Infinity;
+  for (const u of axes) {
+    const n = order(u);
+    if (n > bestOrder || (n === bestOrder && u.z > bestZ + 1e-6 && n === 1)) {
+      up = u; bestOrder = n; bestZ = u.z;
+    } else if (n === bestOrder && n > 1 && u.z > bestZ + 1e-6 && up && axisKind(up, vs) === axisKind(u, vs)) {
+      up = u; bestZ = u.z; // same symmetry and kind: the one nearest crystal up
+    }
+  }
+  if (!up) up = UP.clone();
+  // crystal → screen: x stays, z (up) becomes y, -y comes towards the viewer
+  const toScreen = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), -Math.PI / 2);
+  const upScreen = up.clone().applyQuaternion(toScreen);
+  const q = new THREE.Quaternion().setFromUnitVectors(upScreen, SCREEN_UP).multiply(toScreen);
+  // Turn about the vertical: the corner farthest from the axis (a corner of
+  // the "equator") goes TURN off straight towards the viewer.
+  let ref = null, far = 1e-6;
+  for (const v of vs) {
+    const w = v.clone().applyQuaternion(q);
+    const r = Math.hypot(w.x, w.z);
+    if (r > far + 1e-6) { far = r; ref = w; }
+  }
+  const spin = ref ? TURN - Math.atan2(ref.x, ref.z) : TURN;
+  const turn = new THREE.Quaternion().setFromAxisAngle(SCREEN_UP, spin);
+  const tilt = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), TILT);
+  return tilt.multiply(turn).multiply(q);
+}
+
+/** Whether an axis runs through a corner ('corner') or not ('face'). */
+function axisKind(u, vs) {
+  return vs.some((v) => v.length() > 1e-9 && v.clone().normalize().dot(u) > 0.999) ? 'corner' : 'face';
 }
 
 /** sRGB hex → [r, g, b] in 0..1. */
