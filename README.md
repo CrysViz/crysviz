@@ -7,7 +7,7 @@
 
 Run it in your browser at [crysviz.org](https://crysviz.org). The manual is at [crysviz.github.io/manual](https://crysviz.github.io/manual/#home).
 
-<img width="600" alt="Screenshot_crysviz" src="https://raw.githubusercontent.com/CrysViz/crysviz/deploy/docs/data/CrysViz_screenshot.png" />
+<img width="900" alt="CrysViz: fields, forces, polyhedra, relaxation and MD, spins, the selection inspector, phone mode, light and dark mode" src="https://raw.githubusercontent.com/CrysViz/crysviz/main/docs/data/CrysViz_summary.png" />
 
 
 CrysViz is a standalone visualisation and analysis tool built on top of Three.js. Paste a POSCAR/CIF snippet, drop a local file, or paste an OPTIMADE structure URL or an Alexandria ID. Everything runs on your device: your structures stay on it unless you connect to a calculation server or share a link.
