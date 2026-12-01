@@ -19,8 +19,9 @@ import { general, savePolyhedraColorPrefs } from '../state/store.js';
 import {
   updatePolyhedraColors, polyhedraTiltFrameInfo, polyhedraColorMapName, polyhedraColorRangeInfo,
   SUBLATTICE_PALETTES, polyhedraSublatticeInfo, restylePolyhedraSublattice,
-  requestRender,
+  requestRender, polyhedraTable,
 } from '../render/index.js';
+import { getSelectionViewSets } from './SelectAndHighlightModule.js';
 import { getPolyhedraProperty, isOrientationProperty } from '../model/polyhedraProperties.js';
 import { createColorBar } from './ColorBarWidget.js';
 import { registerColorBarSource } from './ColorBarRegistry.js';
@@ -80,7 +81,8 @@ let barProperty = null;
 /** @type {{ root: HTMLElement, select: HTMLSelectElement, mapRow: HTMLElement, greyRow: HTMLElement,
  *   edgesRow: HTMLElement, tiltRow: HTMLElement, matrix: HTMLElement, info: HTMLElement,
  *   barHost: HTMLElement, rangeNote: HTMLElement, paletteRow: HTMLElement, legend: HTMLElement,
- *   restRow: HTMLElement, restFacesRow: HTMLElement, restLinesRow: HTMLElement } | null} */
+ *   restRow: HTMLElement, restFacesRow: HTMLElement, restLinesRow: HTMLElement,
+ *   pickActions: HTMLElement, showAll: HTMLElement, pickWarn: HTMLElement } | null} */
 let ui = null;
 
 registerColorBarSource('polyhedra', 'Polyhedra', () => colorBar);
@@ -313,8 +315,39 @@ function syncSublatticeLegend() {
     : info.regular
       ? `${n} colours: polyhedra sharing a face never share one (sublattices of the crystal lattice).`
       : `${n} colours: polyhedra sharing a face never share one. The structure repeats only with its cell, so the colours follow the polyhedra of the cell.`;
-  note.textContent = `${found} ${anyPicked ? 'Click a name again to drop it.' : 'Click a name to pick it; click a swatch to change its colour.'}`;
+  const single = info.pickedPolyhedra
+    ? ` Picked from the selection: ${info.pickedPolyhedra} polyhedr${info.pickedPolyhedra === 1 ? 'on' : 'a'}.` : '';
+  note.textContent = `${found}${single} ${anyPicked ? 'Click a name again to drop it.' : 'Click a name to pick it; click a swatch to change its colour.'}`;
   legend.appendChild(note);
+}
+
+/** From selection: the selected polyhedra (picked in the view, or those of
+ *  the selected atoms) are the pick, kept as they are; everything else is
+ *  the rest. Nothing selected: a warning, the pick stays. */
+function pickFromSelection() {
+  const table = polyhedraTable();
+  const rows = getSelectionViewSets().polyhedra;
+  const keys = [...new Set(rows.map((i) => table?.key?.[i]).filter(Boolean))];
+  if (!ui) return;
+  if (!keys.length) {
+    ui.pickWarn.textContent = 'No polyhedron selected: double-click one in the view first (Shift+double-click adds more), or select atoms to use their polyhedra.';
+    ui.pickWarn.style.display = '';
+    return;
+  }
+  ui.pickWarn.style.display = 'none';
+  general.polyhedraSublatticePickKeys = keys;
+  general.polyhedraSublatticePick = [];
+  recolor();
+  requestRender();
+}
+
+/** Show all: drop every pick (sublattices and single polyhedra). */
+function clearSublatticePick() {
+  general.polyhedraSublatticePick = [];
+  general.polyhedraSublatticePickKeys = [];
+  if (ui) ui.pickWarn.style.display = 'none';
+  recolor();
+  requestRender();
 }
 
 /** A legend swatch changed colour c: the palette becomes Custom (copied
@@ -350,6 +383,7 @@ function toggleSublatticePick(c) {
   const pick = new Set(general.polyhedraSublatticePick);
   if (pick.has(c)) pick.delete(c); else pick.add(c);
   general.polyhedraSublatticePick = [...pick].sort((a, b) => a - b);
+  if (ui) ui.pickWarn.style.display = 'none';
   recolor();
   requestRender();
 }
@@ -374,7 +408,10 @@ function syncInfo() {
   show(ui.paletteRow, sublattice);
   show(ui.legend, sublattice);
   if (sublattice) syncSublatticeLegend();
-  const picking = sublattice && !!polyhedraSublatticeInfo()?.colours.some((c) => c.picked);
+  const picking = sublattice && !!polyhedraSublatticeInfo()?.picking;
+  show(ui.pickActions, sublattice);
+  show(ui.showAll, picking);
+  if (!sublattice) show(ui.pickWarn, false);
   show(ui.restRow, picking);
   show(ui.restFacesRow, picking);
   show(ui.restLinesRow, picking);
@@ -547,6 +584,30 @@ export function buildPolyhedraColorControls(container) {
   legend.id = 'polyhedraSublatticeLegend';
   legend.className = 'cv-polyhedra-sublattice-legend';
   root.appendChild(legend);
+  const pickActions = document.createElement('div');
+  pickActions.className = 'cv-polyhedra-pick-actions';
+  const fromSelection = document.createElement('button');
+  fromSelection.type = 'button';
+  fromSelection.id = 'polyhedraSublatticeFromSelection';
+  fromSelection.className = 'btn-mini';
+  fromSelection.textContent = 'From selection';
+  fromSelection.title = 'Keep the selected polyhedra (double-click one in the view; Shift+double-click adds more) as they are and draw the rest light';
+  fromSelection.addEventListener('click', pickFromSelection);
+  const showAll = document.createElement('button');
+  showAll.type = 'button';
+  showAll.id = 'polyhedraSublatticeShowAll';
+  showAll.className = 'btn-mini';
+  showAll.textContent = 'Show all';
+  showAll.title = 'Drop the pick: every polyhedron in its colour again';
+  showAll.addEventListener('click', clearSublatticePick);
+  pickActions.append(fromSelection, showAll);
+  root.appendChild(pickActions);
+  const pickWarn = document.createElement('div');
+  pickWarn.id = 'polyhedraSublatticePickWarn';
+  pickWarn.className = 'cv-polyhedra-mode-note cv-polyhedra-matrix-warn';
+  pickWarn.setAttribute('role', 'status');
+  pickWarn.style.display = 'none';
+  root.appendChild(pickWarn);
   const restRow = selectRow('polyhedraSublatticeRest', 'The rest', SUBLATTICE_RESTS,
     general.polyhedraSublatticeRest || 'tinted', (value) => {
       general.polyhedraSublatticeRest = value;
@@ -592,7 +653,7 @@ export function buildPolyhedraColorControls(container) {
   const select = /** @type {HTMLSelectElement} */ (byRow.querySelector('select'));
   ui = {
     root, select, mapRow, greyRow, edgesRow, tiltRow, matrix, info, barHost, rangeNote, paletteRow, legend,
-    restRow, restFacesRow, restLinesRow,
+    restRow, restFacesRow, restLinesRow, pickActions, showAll, pickWarn,
   };
   syncInfo();
 }

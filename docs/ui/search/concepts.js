@@ -175,7 +175,8 @@ export const CONCEPTS = [
     'octahedral tilt colour', 'tilt angle', 'tilt axes', 'pseudo-cubic axes', 'octahedral rotation', 'total rotation', 'bond angle variance',
     'quadratic elongation', 'polyhedron volume colour', 'glazer tilt',
     'sublattice colours', 'colour by sublattice', 'every other polyhedron', 'face-sharing polyhedra colours', 'clathrate cages colours',
-    'pick a sublattice', 'one sublattice in colour', 'custom sublattice colours', 'change sublattice colour'] },
+    'pick a sublattice', 'one sublattice in colour', 'custom sublattice colours', 'change sublattice colour',
+    'one polyhedron in colour', 'polyhedra from selection'] },
   { to: { panel: 'focusRegions' }, phrases: [
     'highlight defect', 'focus on molecule', 'focus on defect', 'fade surroundings', 'dim the rest',
     'transparent surroundings', 'region of interest', 'local environment', 'dopant', 'impurity', 'adsorbate',

@@ -1122,7 +1122,9 @@ function sublatticeRows(table, topo) {
 
 /** What Colour by ▸ Sublattice shows (the legend): per colour its hex, its
  *  kind (centre element or cage type), how many drawn polyhedra have it and
- *  whether it is picked; null when it is off or nothing is drawn. */
+ *  whether it is picked; how many single polyhedra are picked from the
+ *  selection, and whether anything is picked; null when it is off or
+ *  nothing is drawn. */
 export function polyhedraSublatticeInfo() {
   const table = currentTable();
   const rows = polyhedraSublatticeActive() ? table?.topo?.sublattice : null;
@@ -1134,12 +1136,28 @@ export function polyhedraSublatticeInfo() {
     if (c >= 0 && table.faceCount[i] && !table.topo.hidden[i]) counts[c]++;
   }
   const picked = sublatticePick(rows.res.colourCount);
+  const pickedKeys = sublatticePickKeys(table);
+  let pickedPolyhedra = 0;
+  for (let i = 0; pickedKeys && i < table.n; i++) {
+    if (table.faceCount[i] && !table.topo.hidden[i] && pickedKeys.has(table.key[i])) pickedPolyhedra++;
+  }
   return {
     colours: counts.map((count, c) => ({
       hex: palette[c % palette.length], kind: rows.kindLabel[c], count, picked: !!picked?.has(c),
     })),
+    pickedPolyhedra, picking: !!(picked || pickedKeys),
     index: rows.res.index, regular: rows.res.regular, orbits: rows.res.orbitCount, links: rows.res.links,
   };
+}
+
+/** The single polyhedra picked from the selection (From selection), as keys,
+ *  when at least one of them is drawn; else null. */
+function sublatticePickKeys(table) {
+  const keys = general.polyhedraSublatticePickKeys;
+  if (!Array.isArray(keys) || !keys.length) return null;
+  const set = new Set(keys);
+  for (let i = 0; i < table.n; i++) if (table.faceCount[i] && set.has(table.key[i])) return set;
+  return null;
 }
 
 /** The picked colours of Colour by ▸ Sublattice that this colouring has
@@ -1153,9 +1171,10 @@ function sublatticePick(colourCount) {
 
 /**
  * Colour the drawn polyhedra by sublattice (Colour by ▸ Sublattice). With
- * picked sublattices (general.polyhedraSublatticePick) the others are drawn
- * light, at the rest's own face and line opacity times the focus-region
- * factor; every other row keeps its authored opacity (× focus). The styles
+ * picked sublattices (general.polyhedraSublatticePick) or picked single
+ * polyhedra (…PickKeys, from the selection) every polyhedron not picked is
+ * drawn light, at the rest's own face and line opacity times the
+ * focus-region factor; every other row keeps its authored opacity (× focus). The styles
  * are written fresh before every restyle, so leaving the mode or the pick
  * needs no undo here.
  */
@@ -1167,9 +1186,11 @@ function applySublatticeColors(table, upload) {
   const hexes = polyhedraSublatticePalette();
   const palette = hexes.map(hexToLinear);
   const picked = sublatticePick(rows.res.colourCount);
+  const pickedKeys = sublatticePickKeys(table);
+  const picking = !!(picked || pickedKeys);
   const tinted = general.polyhedraSublatticeRest !== 'grey';
-  const restFace = picked && hexes.map((h) => (tinted ? tintLinear(h, REST_TINT_FACE) : [REST_GREY, REST_GREY, REST_GREY]));
-  const restEdge = picked && hexes.map((h) => (tinted ? tintLinear(h, REST_TINT_EDGE) : [REST_EDGE_GREY, REST_EDGE_GREY, REST_EDGE_GREY]));
+  const restFace = picking && hexes.map((h) => (tinted ? tintLinear(h, REST_TINT_FACE) : [REST_GREY, REST_GREY, REST_GREY]));
+  const restEdge = picking && hexes.map((h) => (tinted ? tintLinear(h, REST_TINT_EDGE) : [REST_EDGE_GREY, REST_EDGE_GREY, REST_EDGE_GREY]));
   const restFaceAlpha = unit(general.polyhedraSublatticeRestFaces, 0.2);
   const restLineAlpha = unit(general.polyhedraSublatticeRestLines, 0.5);
   const edges = general.polyhedraColorEdges;
@@ -1182,7 +1203,7 @@ function applySublatticeColors(table, upload) {
       ec[o] = styleEdge[o]; ec[o + 1] = styleEdge[o + 1]; ec[o + 2] = styleEdge[o + 2];
       continue;
     }
-    if (picked && !picked.has(c)) {
+    if (picking && !picked?.has(c) && !pickedKeys?.has(table.key[i])) {
       const [r, g, b] = restFace[c % hexes.length], [er, eg, eb] = restEdge[c % hexes.length];
       fc[o] = r; fc[o + 1] = g; fc[o + 2] = b;
       ec[o] = er; ec[o + 1] = eg; ec[o + 2] = eb;

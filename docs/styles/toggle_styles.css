@@ -354,6 +354,13 @@ body.cv-busy * {
   background: var(--accent-color);
 }
 
+/* Colour by ▸ Sublattice: From selection / Show all under the legend. */
+.cv-polyhedra-pick-actions {
+  display: flex;
+  gap: var(--sp-2);
+  margin-top: var(--sp-2);
+}
+
 /* The rest's Faces / Lines sliders: as wide as the menus above them (a
    range input is content-box, so its padding would overflow the column). */
 .cv-polyhedra-percent-row > input[type="range"] {

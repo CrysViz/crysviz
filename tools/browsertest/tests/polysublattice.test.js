@@ -13,6 +13,8 @@
 //      light (tinted or grey) at their own face and line opacity
 //   7. the rest's controls apply, and a focus-region update keeps them
 //   8. more picks add; unpicking all shows every colour again
+//   9. From selection: the selected polyhedra are the pick (a warning when
+//      none is selected); Show all drops every pick
 'use strict';
 const H = require('../harness');
 
@@ -230,6 +232,65 @@ function lah10Session() {
     p.restDefaults.rest === 'tinted' && p.restDefaults.faces === 0.2 && p.restDefaults.lines === 0.5, JSON.stringify(p.restDefaults));
   H.check('the rest sliders and Grey apply; a focus-region update keeps the rest', p.sliders && p.grey && p.afterFocus, JSON.stringify(p));
   H.check('a second pick adds; unpicking all shows every colour again', p.twoPicks && p.allBack, JSON.stringify(p));
+
+  // 9. From selection: nothing selected warns and picks nothing; one selected
+  //    polyhedron is kept as it is and every other one is the rest; Show all
+  const q = await page.evaluate(async () => {
+    const { general } = await import('./state/store.js');
+    const R = await import('./render/index.js');
+    const S = await import('./ui/SelectAndHighlightModule.js');
+    const settle = (ms) => new Promise((res) => setTimeout(res, ms));
+    const set = (id, value) => { const el = document.getElementById(id); el.value = value; el.dispatchEvent(new Event('change')); };
+    const out = {};
+    S.clearAllHighlights();
+    set('polyhedraColorBy', 'sublattice');
+    await settle(800);
+    const t = R.polyhedraTable();
+    const rows = [...Array(t.n).keys()].filter((i) => t.faceCount[i]);
+    const asStyle = (i) => t.opacity[i] === t.baseOpacity[i] * t.focus[i] && t.edgeOpacity[i] === t.baseEdgeOpacity[i] * t.focus[i];
+    const faces = general.polyhedraSublatticeRestFaces, lines = general.polyhedraSublatticeRestLines;
+    const isRest = (i) => Math.abs(t.opacity[i] - faces) < 1e-6 && Math.abs(t.edgeOpacity[i] - lines) < 1e-6;
+    const btn = () => document.getElementById('polyhedraSublatticeFromSelection');
+    const warn = () => document.getElementById('polyhedraSublatticePickWarn');
+    out.buttonShown = btn()?.parentElement?.style.display !== 'none';
+    out.showAllHidden = document.getElementById('polyhedraSublatticeShowAll')?.style.display === 'none';
+    btn().click();
+    await settle(300);
+    out.warned = warn().style.display !== 'none' && /No polyhedron selected/.test(warn().textContent);
+    out.nothingPicked = general.polyhedraSublatticePickKeys.length === 0 && rows.every(asStyle);
+
+    const target = rows[5];
+    S.selectPolyhedraDirect([t.key[target]]);
+    await settle(500);
+    out.selected = S.getSelectionViewSets().polyhedra.length;
+    btn().click();
+    await settle(600);
+    const keys = new Set(general.polyhedraSublatticePickKeys);
+    const picked = rows.filter((i) => keys.has(t.key[i]));
+    out.picked = picked.length;
+    out.targetPicked = picked.includes(target);
+    out.pickedAsStyle = picked.every(asStyle);
+    out.othersRest = rows.filter((i) => !keys.has(t.key[i])).every(isRest);
+    out.warnGone = warn().style.display === 'none';
+    out.restShown = document.getElementById('polyhedraSublatticeRest')?.closest('.control-row')?.style.display !== 'none';
+    out.note = document.querySelector('#polyhedraSublatticeLegend .cv-polyhedra-mode-note')?.textContent ?? '';
+    S.clearAllHighlights();
+    await settle(300);
+    out.keptAfterDeselect = picked.every(asStyle) && rows.filter((i) => !keys.has(t.key[i])).every(isRest);
+    document.getElementById('polyhedraSublatticeShowAll').click();
+    await settle(500);
+    out.allBack = general.polyhedraSublatticePickKeys.length === 0 && rows.every(asStyle)
+      && document.getElementById('polyhedraSublatticeShowAll').style.display === 'none';
+    set('polyhedraColorBy', 'style');
+    return out;
+  });
+  H.check('From selection with nothing selected: a warning, nothing picked',
+    q.buttonShown && q.showAllHidden && q.warned && q.nothingPicked, JSON.stringify(q));
+  H.check('From selection with one polyhedron selected: it stays as it is, all others are the rest',
+    q.selected >= 1 && q.picked >= 1 && q.targetPicked && q.pickedAsStyle && q.othersRest && q.warnGone && q.restShown
+      && /Picked from the selection: \d+ polyhedr/.test(q.note),
+    JSON.stringify(q));
+  H.check('the pick stays when the selection is cleared; Show all drops it', q.keptAfterDeselect && q.allBack, JSON.stringify(q));
   H.check('no console/page errors', errors.length === 0, errors[0] || '');
   await H.finish(browser);
 })().catch(H.crash);

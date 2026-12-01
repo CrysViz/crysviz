@@ -32,7 +32,9 @@ Click a swatch in the legend to change that colour with the colour picker: the p
 *Custom*, copied from the one you started from, and **Reset** in the picker takes the colour back
 to it. Click a name to pick that sublattice (click more names to add them, a picked name again to
 drop it): the picked polyhedra stay as they are, the rest is drawn light so you see how the picked
-ones sit in the bulk. **The rest** is *Tinted* (each polyhedron's own colour mixed towards white) or
+ones sit in the bulk. **From selection** picks single polyhedra instead: double-click one in the
+view (Shift+double-click adds more, or select atoms to use their polyhedra), then click it; with
+nothing selected it says so. **Show all** drops every pick. **The rest** is *Tinted* (each polyhedron's own colour mixed towards white) or
 *Grey*, with its own **Faces** and **Lines** opacity (focus regions still apply on top). The pick
 belongs to the structure on screen and is not saved; the colours and the rest's settings are kept
 in this browser.

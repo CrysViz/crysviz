@@ -594,12 +594,15 @@ export const general = {
   // palette polyhedraSublatticeCustomFrom (Reset goes back to its colour).
   // Pick: the colours (indices) shown as they are; the other sublattices
   // drawn light ('tinted' towards white or 'grey') at their own face and line
-  // opacity, on top of focus regions. The pick is per structure, not saved.
+  // opacity, on top of focus regions. PickKeys: single polyhedra picked from
+  // the selection (From selection), also kept as they are. The pick is per
+  // structure, not saved.
   polyhedraColor:'style',
   polyhedraSublatticePalette:'twoHues', // 'twoHues' | 'earth' | 'okabeIto' | 'custom'
   polyhedraSublatticeCustom:null, // 8 hex colours, or null before a swatch was changed
   polyhedraSublatticeCustomFrom:'twoHues',
   polyhedraSublatticePick:[],
+  polyhedraSublatticePickKeys:[], // single polyhedra picked (Pick ▸ From selection), by key
   polyhedraSublatticeRest:'tinted', // 'tinted' | 'grey'
   polyhedraSublatticeRestFaces:0.2,
   polyhedraSublatticeRestLines:0.5,
